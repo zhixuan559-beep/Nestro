@@ -34,7 +34,9 @@ class ContentPageInteractionTest {
             composeRule.onNodeWithText("测试知识库检索").assertIsNotEnabled()
             composeRule.onNodeWithText("＋ 导入文档").assertIsEnabled()
         } finally {
-            database.close()
+            // #1731/#1747/#1781：close() 偶发卡在 ProcessLock 上（120 秒上限才变成具名失败），
+            // 内存库随进程丢弃，不在测试线程上等它；后台线程仍尝试关闭。
+            Thread { runCatching { database.close() } }.start()
         }
     }
 
