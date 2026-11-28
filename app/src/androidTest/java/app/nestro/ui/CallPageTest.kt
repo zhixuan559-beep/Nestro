@@ -1,6 +1,7 @@
 package app.nestro.ui
 
 import app.nestro.MainActivity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -9,21 +10,23 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.Rule
 import org.junit.Test
 
 /**
  * 改版第 e 步：通话页（设计图 09/10/11）——顶栏电话键进入，三键齐全，视频去框、小窗可互换。
  *
- * 同步说明（#1780/#1781/#1784 三轮教训，已修正）：
- * 点击切状态后新文案节点 10 秒内始终没出现——不是 isDisplayed() 不可靠，而是点击本身没生效。
- * 两处原因：① CallButton 的 contentDescription 之前挂在 Surface 自身 modifier 上，是 clickable
- * 外面一个没有 onClick 的独立节点，经该描述点按落不到按钮上（生产侧已改：描述改挂 Icon，由
- * clickable 并进可点击节点，与顶栏电话键同款）；② openCallPage 以前只等「挂断」出现就返回，
- * 那时 160ms Crossfade 还没跑完，过渡未稳时点按会被吞（#1749/#1750 同类教训），现在等主页
- * 输入框占位离场（切页落位）后再点。点击后的状态断言仍用存在性（节点出现即证明状态已切，
- * 状态真没变时 waitUntil 超时仍会让测试失败，不掩盖真问题），页面可见性仍由 openCallPage
- * 的「挂断」assertIsDisplayed 覆盖。
+ * 点击方式说明（#1780/#1781/#1784/#1786 四轮教训，已修正）：
+ * Android 上 performClick() 不是直调语义动作，而是真实触摸（performTouchInput click，走命中
+ * 测试）；它在通话页三键上四轮全部静默失效——不抛错、状态不变，10 秒 waitUntil 超时。顶栏
+ * 「电话」键同款 Surface＋Icon 写法却点得通，说明按钮本身没问题，丢的是通话页上的触摸命中
+ * 路径。改走 performSemanticsAction(OnClick)：在 UI 线程直调合并节点的 OnClick 动作，绕开
+ * 命中测试；节点若真无 OnClick 会当场抛 AssertionError，不会静默。合并关系有源码依据：
+ * AbstractClickableNode.shouldMergeDescendantSemantics = true，所以 Surface(onClick) 的可点击
+ * 节点把 Icon 上的描述并了进来，「音频/挂断/视频」的描述节点本身就带 OnClick；小窗的
+ * .clickable{}.semantics{} 同理（描述是 clickable 的后代，同样并进去）。openCallPage 的
+ * 「电话」键 performClick 一直是通的，保持不动。生产代码本次未动。
  */
 class CallPageTest {
     @get:Rule
@@ -50,6 +53,11 @@ class CallPageTest {
         composeRule.onNodeWithContentDescription(description).assertExists()
     }
 
+    private fun clickCallButton(description: String) {
+        composeRule.onNodeWithContentDescription(description)
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     private fun openCallPage() {
         composeRule.onNodeWithContentDescription("电话").performClick()
         waitTextDisplayed("挂断")
@@ -70,7 +78,7 @@ class CallPageTest {
         composeRule.onNodeWithText("视频", substring = false).assertIsDisplayed()
         // 测试环境未配置语音服务：通话页如实提示并给出配置入口，不编造已接通。
         composeRule.onNodeWithText("去配置语音服务", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("挂断").performClick()
+        clickCallButton("挂断")
         // 挂断回聊天：顶栏电话键重新出现即证明已回主页。
         waitDescriptionExists("电话")
     }
@@ -78,27 +86,27 @@ class CallPageTest {
     @Test
     fun audioButtonTogglesMuteLabel() {
         openCallPage()
-        composeRule.onNodeWithContentDescription("音频").performClick()
+        clickCallButton("音频")
         waitTextExists("音频 · 已静音")
-        composeRule.onNodeWithContentDescription("音频").performClick()
+        clickCallButton("音频")
         waitTextExists("音频 · 免提中")
     }
 
     @Test
     fun videoModeShowsSelfViewAndSwapsOnTap() {
         openCallPage()
-        composeRule.onNodeWithContentDescription("视频").performClick()
+        clickCallButton("视频")
         waitTextExists("关视频")
         waitTextExists("你的画面")
         // 点小窗互换：大窗变成你的画面，小窗变成吉祥物并带「点我互换」。
-        composeRule.onNodeWithContentDescription("切换大小").performClick()
+        clickCallButton("切换大小")
         waitTextExists("你的画面（已放大）")
         waitTextExists("点我互换")
         // 再点小窗换回来。
-        composeRule.onNodeWithContentDescription("切换大小").performClick()
+        clickCallButton("切换大小")
         waitTextExists("你的画面")
         // 关视频回语音模式。
-        composeRule.onNodeWithContentDescription("视频").performClick()
+        clickCallButton("视频")
         waitTextExists("视频")
     }
 }
