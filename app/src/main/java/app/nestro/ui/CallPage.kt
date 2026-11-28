@@ -436,12 +436,15 @@ private fun CallButton(
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
             onClick = onClick,
-            modifier = Modifier.size(64.dp).semantics { this.contentDescription = contentDescription },
+            modifier = Modifier.size(64.dp),
             shape = CircleShape,
             color = if (red) Color(0xFFE5484D) else Color(0xFF262626)
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(23.dp))
+                // 描述挂在 Icon 上，由 Surface 的 clickable 并进可点击节点（与顶栏电话键、抽屉菜单键同款）。
+                // 之前描述挂在 Surface 自身 modifier 上，是 clickable 外面一个没有 onClick 的独立节点，
+                // 经该描述点按的三处点击在 #1780/#1781/#1784 三轮里全部失效。
+                Icon(icon, contentDescription = contentDescription, tint = Color.White, modifier = Modifier.size(23.dp))
             }
         }
         Spacer(Modifier.height(7.dp))
