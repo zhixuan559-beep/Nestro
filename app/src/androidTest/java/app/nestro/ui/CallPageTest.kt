@@ -15,14 +15,15 @@ import org.junit.Test
 /**
  * 改版第 e 步：通话页（设计图 09/10/11）——顶栏电话键进入，三键齐全，视频去框、小窗可互换。
  *
- * 同步说明（#1780/#1781 教训）：切页有 160ms Crossfade、通话页有常驻波形动画与 1 秒计时器。
- * 实测：点击切状态后新文案节点已出现，但 isDisplayed() 在 10 秒内始终为 false
- * （#1781 三处全是 waitUntil 超时；#1780 直接断言报 "The component is not displayed!"），
- * 而点击本身已生效（performClick 无报错，节点文本确实变了；同款 Surface＋semantics 点击
- * 在 NestroAppSmokeTest「打开资料页」上是通的）。模拟器上帧/空闲判定不稳，
- * isDisplayed() 在这页上不可靠——点击后的状态断言改用存在性（节点出现即证明状态已切，
- * 状态真没变时 waitUntil 超时仍会让测试失败，不掩盖真问题），
- * 页面可见性仍由 openCallPage 的「挂断」assertIsDisplayed 覆盖。
+ * 同步说明（#1780/#1781/#1784 三轮教训，已修正）：
+ * 点击切状态后新文案节点 10 秒内始终没出现——不是 isDisplayed() 不可靠，而是点击本身没生效。
+ * 两处原因：① CallButton 的 contentDescription 之前挂在 Surface 自身 modifier 上，是 clickable
+ * 外面一个没有 onClick 的独立节点，经该描述点按落不到按钮上（生产侧已改：描述改挂 Icon，由
+ * clickable 并进可点击节点，与顶栏电话键同款）；② openCallPage 以前只等「挂断」出现就返回，
+ * 那时 160ms Crossfade 还没跑完，过渡未稳时点按会被吞（#1749/#1750 同类教训），现在等主页
+ * 输入框占位离场（切页落位）后再点。点击后的状态断言仍用存在性（节点出现即证明状态已切，
+ * 状态真没变时 waitUntil 超时仍会让测试失败，不掩盖真问题），页面可见性仍由 openCallPage
+ * 的「挂断」assertIsDisplayed 覆盖。
  */
 class CallPageTest {
     @get:Rule
@@ -52,6 +53,13 @@ class CallPageTest {
     private fun openCallPage() {
         composeRule.onNodeWithContentDescription("电话").performClick()
         waitTextDisplayed("挂断")
+        // 等切页 Crossfade（160ms）跑完、主页输入框真正离场再点通话页按钮：
+        // 过渡未稳时点按会被吞（#1749/#1750 同类教训）。输入框占位只在主页出现，
+        // 若占位本来就不在树里（极少数环境），该等待立即返回，不阻塞。
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("长按说话，轻触输入", substring = false)
+                .fetchSemanticsNodes().isEmpty()
+        }
     }
 
     @Test
