@@ -174,4 +174,52 @@ class NestroWindowSizeTest {
             avatarTopPx + tolerancePx >= statusBarPx,
         )
     }
+
+    // 真机回归第 9 项：抽屉照设计图 02 排整齐——顶部吃系统 insets（搜索圆钮不撞状态栏），
+    // 底部连接/设置区钉在抽屉底部，不随列表滚动、不被折到屏外。
+    // 坐标系用 boundsInWindow（窗口坐标，见 #1858 注释）；测试 activity 非全面屏，
+    // decor 已把内容区顶到状态栏下方，statusBarsPadding 在此是空操作，窗口坐标下
+    // 搜索钮 top = 状态栏高 + 12dp；真机全面屏时 statusBarsPadding 同样把它顶到
+    // 状态栏高之下，同一断言在两种窗口模式下都成立。
+    // 钉底断言：设置行 bottom 应落在窗口底部 80dp 以内（手势条＋16dp 垫底，允差放足）；
+    // 旧布局里设置行跟在专家列表后面，短列表时只到半屏高，必然失败。
+    @Test(timeout = 300_000)
+    fun drawerTopStaysBelowStatusBarAndBottomActionsStayPinned() {
+        var contentView: View? = null
+        composeRule.setContent {
+            contentView = LocalView.current
+            NestroApp()
+        }
+        waitForNodeWithContentDescription("菜单")
+        composeRule.onNodeWithContentDescription("菜单").performClick()
+        // 抽屉开合是 if/else 二选一：等「我的专家」出现再断言，避免动画时序抖动。
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            runCatching {
+                composeRule.onNodeWithText("我的专家", substring = true).assertIsDisplayed()
+            }.isSuccess
+        }
+        composeRule.waitForIdle()
+        val statusBarPx = contentView?.rootWindowInsets
+            ?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
+        assertTrue("测试环境应有状态栏高度，否则本用例无法验证抽屉是否避开挖孔", statusBarPx > 0)
+        val searchTopPx = composeRule.onAllNodesWithContentDescription("搜索")
+            .fetchSemanticsNodes().first().boundsInWindow.top
+        val tolerancePx = with(composeRule.density) { 2.dp.toPx() }
+        assertTrue(
+            "抽屉搜索钮 top=${searchTopPx}px 应不小于状态栏高 ${statusBarPx}px（允差 ${tolerancePx}px）",
+            searchTopPx + tolerancePx >= statusBarPx,
+        )
+        // 底部区钉在抽屉底部：设置行不经 performScrollTo 即直接可见，且贴近窗口底部。
+        composeRule.onNodeWithText("设置", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("连接你的应用", substring = true).assertIsDisplayed()
+        val windowHeightPx = statusBarPx + (contentView?.height ?: 0)
+        assertTrue("测试环境应有内容高度，否则钉底断言无法验证", (contentView?.height ?: 0) > 0)
+        val settingsBottomPx = composeRule.onAllNodesWithText("设置")
+            .fetchSemanticsNodes().first().boundsInWindow.bottom
+        val bottomTolerancePx = with(composeRule.density) { 80.dp.toPx() }
+        assertTrue(
+            "抽屉设置行 bottom=${settingsBottomPx}px 应贴近窗口底部 ${windowHeightPx}px（允差 ${bottomTolerancePx}px）",
+            settingsBottomPx + bottomTolerancePx >= windowHeightPx,
+        )
+    }
 }
