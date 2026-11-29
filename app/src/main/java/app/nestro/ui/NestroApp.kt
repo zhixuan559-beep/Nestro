@@ -2344,7 +2344,7 @@ fun NestroApp(initialPage: String = "home") {
                     // 专家团暂停与历史引用移到对话区（忙碌行与列表末尾）；手机任务页仍可从虚拟屏小窗的「展开」进入。
                     // 头像说明：2026-11-28 新定版 Logo 为白底＋蓝色立体 N＋卡皮巴拉趴在 N 上（黑底白 N 版作废）；
                     // 应用图标已换新版 Logo（第 a 步，见 AndroidManifest）；顶栏中间是吉祥物主场（第 f 步）：
-                    // 卡皮巴拉本尊住圆润软框里随状态动，大小五档在设置 › 虚拟形象里选。
+                    // 卡皮巴拉本尊住圆形框里随状态动，大小五档在设置 › 虚拟形象里选。
                     // 改版第 e 步：通话页（设计图 09/10/11）全屏独占，不显示聊天顶栏。
                     // 改版第 f 步：顶栏吉祥物状态——用户输入时聆听、计划执行时干活、忙碌时思考、刚完成时开心、久置时打盹。
                     val mascotState = deriveMascotState(
@@ -2374,7 +2374,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         val capsuleName = if (selectedExpert != "通用助手") selectedExpert else assistantDisplayName
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆润软框），点头像进虚拟形象设置；
+                            // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆形框），点头像进虚拟形象设置；
                             // 最大档住在顶栏下方大窗、关闭档顶栏中间彻底空（形象与名字都不出现，只留左右两个圆钮）。
                             if (mascotDisplaySize != MascotDisplaySize.Off && mascotDisplaySize != MascotDisplaySize.Max) {
                                 Box(
@@ -4015,7 +4015,7 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text("框做成圆润的软框，边框淡淡的、带一点暖色阴影，它在框里眨眼、聆听、敲键盘，像养在窗台上的一只小宠物。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                Text("框是圆的，边框淡淡的、带一点暖色阴影，它在框里眨眼、聆听、敲键盘，像养在窗台上的一只小宠物。", color = Muted, style = MaterialTheme.typography.bodySmall)
                                             }
                                         }
                                     }
