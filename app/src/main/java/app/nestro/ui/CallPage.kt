@@ -14,7 +14,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,15 +54,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import app.nestro.R
 import app.nestro.speech.OpenAiRealtimeVoiceProvider
 import app.nestro.speech.RealtimeVoiceAudioController
 import app.nestro.speech.RealtimeVoiceListener
@@ -97,7 +94,9 @@ private enum class CallConnectionStatus {
 fun CallPage(
     calleeName: String,
     onHangup: () -> Unit,
-    onOpenVoiceSettings: () -> Unit
+    onOpenVoiceSettings: () -> Unit,
+    // 改版第 f 步：通话页的吉祥物与顶栏/小窗是同一只、同一状态；用户上传的造型图也传进来。
+    customImage: ImageBitmap? = null,
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -246,6 +245,13 @@ fun CallPage(
         CallConnectionStatus.ERROR -> connectionError.ifBlank { "语音连接失败" }
     }
 
+    // 改版第 f 步：通话页吉祥物状态与顶栏/小窗一致——接通后说话、连接中思考、其余待机。
+    val callMascotState = when (connectionStatus) {
+        CallConnectionStatus.CONNECTED -> MascotState.Speaking
+        CallConnectionStatus.CONNECTING -> MascotState.Thinking
+        else -> MascotState.Idle
+    }
+
     Column(
         modifier = Modifier.fillMaxSize().background(Bg),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -254,11 +260,10 @@ fun CallPage(
             // 视频模式（设计图 10/11）：去框大窗 + 右上小窗，点小窗互换大小。
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (!swapped) {
-                    Image(
-                        painter = painterResource(R.drawable.mascot_capybara),
-                        contentDescription = "虚拟形象",
+                    MascotFullscreenImage(
+                        state = callMascotState,
+                        customImage = customImage,
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
                     )
                     Surface(
                         modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp),
@@ -294,11 +299,10 @@ fun CallPage(
                     if (!swapped) {
                         Text("你的画面", color = Muted, style = MaterialTheme.typography.labelSmall)
                     } else {
-                        Image(
-                            painter = painterResource(R.drawable.mascot_capybara),
-                            contentDescription = "虚拟形象",
+                        MascotFullscreenImage(
+                            state = callMascotState,
+                            customImage = customImage,
                             modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
                         )
                         Surface(
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
@@ -319,7 +323,7 @@ fun CallPage(
             // 语音模式（设计图 09）：卡皮巴拉本尊住软框。
             Spacer(Modifier.height(66.dp))
             Box(Modifier.shadow(18.dp, RoundedCornerShape(48.dp))) {
-                MascotAvatar(mascot = "capybara", avatar = "✦", name = calleeName, size = 150.dp)
+                MascotAvatar(mascot = "capybara", avatar = "✦", name = calleeName, size = 150.dp, state = callMascotState, customImage = customImage)
             }
         }
         Spacer(Modifier.height(22.dp))
