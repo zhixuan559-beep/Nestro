@@ -422,8 +422,10 @@ fun NestroApp(initialPage: String = "home") {
         prevBusy = busy
     }
     // 改版新 a 步（设计图 01/01b/07）：输入胶囊与语音消息的状态。
-    // 助手显示名默认「小轩」（设计图 01 顶栏名字胶囊；首开取名在 06 号图，届时改这里）。
-    val assistantDisplayName by remember(prefs) { mutableStateOf(prefs.getString("assistant_display_name_v1", "小轩") ?: "小轩") }
+    // 助手显示名默认「小轩」（设计图 01 顶栏名字胶囊）；首开取名在 06 号图，名字由首开页写进 assistant_display_name_v1。
+    var assistantDisplayName by remember(prefs) { mutableStateOf(prefs.getString("assistant_display_name_v1", "小轩") ?: "小轩") }
+    // P0 验收补（06 首开页）：首次打开先起名＋给一件工作，完成后才进主界面。
+    var firstRunDone by remember(prefs) { mutableStateOf(prefs.getBoolean("first_run_done_v1", false)) }
     var pendingVoiceDurationMs by remember { mutableLongStateOf(0L) }
     var voiceRecordStartedAtMs by remember { mutableLongStateOf(0L) }
     val inputFocusRequester = remember { FocusRequester() }
@@ -2375,12 +2377,27 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
                     Crossfade(
-                        targetState = if (page == "teams") "experts" else page,
+                        targetState = if (!firstRunDone) "first-run" else if (page == "teams") "experts" else page,
                         modifier = Modifier.weight(1f),
                         animationSpec = tween(NestroMotion.STANDARD),
                         label = "page-transition"
                     ) { targetPage ->
                     when (targetPage) {
+                        "first-run" -> {
+                            // P0 验收补（06 首开页）：起名＋第一件工作；名字写进 assistant_display_name_v1，
+                            // 完成后进主界面，有第一件工作就直接派活（Key 在派活时再填，不堵门）。
+                            FirstRunPage(
+                                onStart = { name, firstTask ->
+                                    prefs.edit()
+                                        .putString("assistant_display_name_v1", name)
+                                        .putBoolean("first_run_done_v1", true)
+                                        .apply()
+                                    assistantDisplayName = name
+                                    firstRunDone = true
+                                    if (firstTask.isNotBlank()) sendPrompt(firstTask)
+                                }
+                            )
+                        }
                         "home", "chat" -> {
                             // 对话区与输入框纵向排列：内容占剩余高度，输入框贴底（此前两者是 Crossfade 内 Box 的重叠孩子，输入框盖住了内容顶部）。
                             // 步骤 b：单对话主界面——对话即主屏，虚拟屏小窗叠在对话上，底部双板块保留。
