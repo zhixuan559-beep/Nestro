@@ -530,8 +530,20 @@ internal fun NavigationDrawerContent(
             label = "通讯应用",
             onClick = { onNavigate("phone-agent") }
         )
-        // 改版第 c 步：过渡组已撤——最近对话/项目空间/设置改走资料页（点顶栏名字胶囊进），
-        // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、我的专家、连接。
+        // 真机回归第 8 项（2026-11-29 Adrian）：抽屉底部明摆一个「设置」入口，与点头像进设置并存，两处都可达；
+        // 点它直接进设置总页（第一层），进子页再从设置页里点。
+        Spacer(Modifier.height(8.dp))
+        DrawerChatRow(
+            avatar = {
+                Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Settings, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                }
+            },
+            label = "设置",
+            onClick = { onNavigate("settings") }
+        )
+        // 改版第 c 步：过渡组已撤——最近对话/项目空间改走资料页（点顶栏名字胶囊进），
+        // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、我的专家、连接，底部再加一个设置入口。
         Spacer(Modifier.height(12.dp))
         Text("本地优先 · 免注册", color = Muted, style = MaterialTheme.typography.labelSmall)
     }
