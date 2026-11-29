@@ -4,7 +4,9 @@ import android.content.SharedPreferences
 import androidx.compose.ui.unit.dp
 import app.nestro.R
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MascotSystemTest {
@@ -76,6 +78,47 @@ class MascotSystemTest {
             saveMascotDisplaySize(prefs, size)
             assertEquals(size, loadMascotDisplaySize(prefs))
         }
+    }
+
+    @Test
+    fun blinkOpennessIsOpenMostOfCycleAndClosesBriefly() {
+        assertEquals(1f, blinkOpenness(0L), 0.001f)
+        assertEquals(1f, blinkOpenness(2999L), 0.001f)
+        assertEquals(0f, blinkOpenness(3090L), 0.001f)
+        assertEquals(0f, blinkOpenness(3179L), 0.001f)
+        assertEquals(1f, blinkOpenness(3270L), 0.001f)
+        assertEquals(1f, blinkOpenness(3400L), 0.001f)
+        // 闭合中点 3045ms 时张开度约一半。
+        assertEquals(0.5f, blinkOpenness(3045L), 0.01f)
+        // 任意时刻都在 [0, 1] 内。
+        (0L..6800L step 137).forEach { elapsed ->
+            val openness = blinkOpenness(elapsed)
+            assertTrue(openness in 0f..1f)
+        }
+    }
+
+    @Test
+    fun mouthOpennessOscillatesWithinZeroAndOne() {
+        assertEquals(0.5f, mouthOpenness(0L), 0.001f)
+        assertEquals(1f, mouthOpenness(65L), 0.01f)
+        assertEquals(0.5f, mouthOpenness(130L), 0.01f)
+        assertEquals(0f, mouthOpenness(195L), 0.01f)
+        assertEquals(0.5f, mouthOpenness(260L), 0.001f)
+        (0L..2600L step 13).forEach { elapsed ->
+            assertTrue(mouthOpenness(elapsed) in 0f..1f)
+        }
+    }
+
+    @Test
+    fun faceOverlaysOnlyOnDefaultCapybaraImage() {
+        assertTrue(faceOverlaysVisible(MascotState.Idle, hasCustomImage = false))
+        assertTrue(faceOverlaysVisible(MascotState.Speaking, hasCustomImage = false))
+        assertTrue(faceOverlaysVisible(MascotState.Dozing, hasCustomImage = false))
+        // 聆听/干活姿态图构图不同，不叠加脸部层。
+        assertFalse(faceOverlaysVisible(MascotState.Listening, hasCustomImage = false))
+        assertFalse(faceOverlaysVisible(MascotState.Working, hasCustomImage = false))
+        // 用户上传图位置未知，不叠加脸部层。
+        assertFalse(faceOverlaysVisible(MascotState.Idle, hasCustomImage = true))
     }
 
     @Test
