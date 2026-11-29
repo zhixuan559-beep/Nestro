@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -57,7 +58,7 @@ import kotlinx.coroutines.withContext
  * 外加过渡期的最近对话/项目空间（抽屉「更多」组已撤到这里），一项不丢。
  * 计数全部取真数据（专家/技能/自动化取内存态；文件数读产物库；应用数取已启用的 MCP 服务）；
  * 没有额度概念，不编「剩余百分比」——模型行只写当前模型名与已请求次数。
- * 资料卡头像显示当前形象（默认卡皮巴拉）；换形象是第 f 步虚拟形象系统的事，这里只展示。
+ * 资料卡头像显示当前形象（默认卡皮巴拉，用户在设置 › 虚拟形象里可换）。
  */
 @Composable
 internal fun ProfilePage(
@@ -71,7 +72,9 @@ internal fun ProfilePage(
     projectId: String,
     autoBackupEnabled: Boolean,
     onAutoBackupChange: (Boolean) -> Unit,
-    onNavigate: (String) -> Unit
+    onNavigate: (String) -> Unit,
+    // 改版第 f 步：用户上传的造型图优先于内置卡皮巴拉显示。
+    customImage: ImageBitmap? = null,
 ) {
     val context = LocalContext.current
     var artifactCount by remember { mutableStateOf<Int?>(null) }
@@ -98,7 +101,7 @@ internal fun ProfilePage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                MascotAvatar(mascot = mascot, avatar = "✦", name = assistantName, size = 54.dp)
+                MascotAvatar(mascot = mascot, avatar = "✦", name = assistantName, size = 54.dp, customImage = customImage)
                 Column(Modifier.weight(1f)) {
                     Text(
                         assistantName,
