@@ -5,6 +5,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -73,6 +74,65 @@ class ConversationStartupCoordinatorTest {
         val selected = resolveActiveConversationSelection(projects, conversations, "work", "missing")
 
         assertEquals("first", selected.conversationId)
+    }
+
+    // M-2 老用户升级迁移：全新安装时恢复只合成一条空消息的「旧对话」记录，不得误触发。
+    @Test
+    fun legacyMigrationIgnoresSynthesizedEmptyConversation() {
+        val conversations = listOf(
+            ConversationRecord("synth", "旧对话", 1L, emptyList(), "default")
+        )
+
+        assertFalse(shouldMigrateLegacyFirstRun(false, conversations, emptyList()))
+    }
+
+    @Test
+    fun legacyMigrationIgnoresEmptyDefaultTitledConversation() {
+        val conversations = listOf(
+            ConversationRecord("fresh", "新对话", 1L, emptyList(), "default")
+        )
+
+        assertFalse(shouldMigrateLegacyFirstRun(false, conversations, emptyList()))
+    }
+
+    // 旧用户 prefs 路径：会话记录本身带消息。
+    @Test
+    fun legacyMigrationTriggersOnConversationWithMessages() {
+        val conversations = listOf(
+            ConversationRecord(
+                "old", "帮我写个合同", 1L,
+                listOf(ChatMessage("m1", "user", "帮我写个合同")),
+                "default"
+            )
+        )
+
+        assertTrue(shouldMigrateLegacyFirstRun(false, conversations, emptyList()))
+    }
+
+    // 旧用户 Room 路径：非当前会话的记录只带标题不带消息，靠标题信号识别。
+    @Test
+    fun legacyMigrationTriggersOnNonDefaultTitleWithoutMessages() {
+        val conversations = listOf(
+            ConversationRecord("old", "帮我写个合同", 1L, emptyList(), "default")
+        )
+
+        assertTrue(shouldMigrateLegacyFirstRun(false, conversations, emptyList()))
+    }
+
+    @Test
+    fun legacyMigrationTriggersOnActiveMessages() {
+        assertTrue(
+            shouldMigrateLegacyFirstRun(
+                false,
+                listOf(ConversationRecord("old", "旧对话", 1L, emptyList(), "default")),
+                listOf(ChatMessage("m1", "user", "你好"))
+            )
+        )
+    }
+
+    @Test
+    fun legacyMigrationTriggersWhenAssistantNameWasWritten() {
+        assertTrue(shouldMigrateLegacyFirstRun(true, emptyList(), emptyList()))
     }
 
 }
