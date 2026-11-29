@@ -1,8 +1,10 @@
 package app.nestro.ui
 
+import android.view.WindowInsets
 import app.nestro.MainActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.fetchSemanticsNodes
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -11,6 +13,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.BeforeClass
@@ -68,6 +72,13 @@ class CallPageTest {
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    // 窗口级状态栏高（createAndroidComposeRule 有真实 activity，直接读 decorView；
+    // 坐标系用 boundsInWindow，见 NestroWindowSizeTest #1858 注释）。
+    private fun statusBarHeightPx(): Int {
+        val insets = composeRule.activity.window.decorView.rootWindowInsets ?: return 0
+        return insets.getInsets(WindowInsets.Type.statusBars()).top
+    }
+
     private fun openCallPage() {
         composeRule.onNodeWithContentDescription("电话").performClick()
         waitTextDisplayed("挂断")
@@ -120,5 +131,47 @@ class CallPageTest {
         // 关视频回语音模式。
         clickCallButton("视频")
         waitTextExists("视频")
+    }
+
+    // 通话页全屏也要吃系统 insets（真机回归第 6 项同款，观察项了结）：
+    // 语音模式头像顶缘不许进状态栏/挖孔区；之前是 66dp 目测硬编码，现从 insets 派生
+    // （42dp＋状态栏＝66dp，标准机上与设计图 09 一致）。
+    // 坐标系用 boundsInWindow（窗口坐标，见 NestroWindowSizeTest #1858 注释）。
+    @Test
+    fun callPageAvatarStaysBelowStatusBar() {
+        openCallPage()
+        composeRule.waitForIdle()
+        val statusBarPx = statusBarHeightPx()
+        assertTrue("测试环境应有状态栏高度，否则本用例无法验证通话页是否避开挖孔", statusBarPx > 0)
+        val avatarTopPx = composeRule.onAllNodesWithContentDescription("通话头像")
+            .fetchSemanticsNodes().first().boundsInWindow.top
+        val tolerancePx = with(composeRule.density) { 2.dp.toPx() }
+        assertTrue(
+            "通话头像 top=${avatarTopPx}px 应不小于状态栏高 ${statusBarPx}px（允差 ${tolerancePx}px）",
+            avatarTopPx + tolerancePx >= statusBarPx,
+        )
+    }
+
+    // 视频模式右上小窗顶缘不许进状态栏区：之前只有 16dp 顶垫，全面屏下顶缘会压进
+    // 状态栏（设计图 10 是状态栏＋16dp 间隙）；现吃 statusBarsPadding 再加 16dp，
+    // 顶缘＝状态栏高＋16dp。CI 模拟器（API 30，非全面屏）下 statusBarsPadding 是
+    // 空操作、断言退化为「小窗顶缘在内容区顶缘 16dp 之下」；真机全面屏下同一断言
+    // 才真正区分修前修后（修前顶缘只有 16dp，必失败），与第 6/9 项测试同一口径。
+    @Test
+    fun callPageVideoSelfWindowStaysBelowStatusBar() {
+        openCallPage()
+        clickCallButton("视频")
+        waitTextExists("关视频")
+        composeRule.waitForIdle()
+        val statusBarPx = statusBarHeightPx()
+        assertTrue("测试环境应有状态栏高度，否则本用例无法验证小窗是否避开挖孔", statusBarPx > 0)
+        val windowTopPx = composeRule.onAllNodesWithContentDescription("切换大小")
+            .fetchSemanticsNodes().first().boundsInWindow.top
+        val tolerancePx = with(composeRule.density) { 2.dp.toPx() }
+        val gapPx = with(composeRule.density) { 16.dp.toPx() }
+        assertTrue(
+            "视频小窗 top=${windowTopPx}px 应不小于状态栏高＋16dp 间隙 ${statusBarPx + gapPx}px（允差 ${tolerancePx}px）",
+            windowTopPx + tolerancePx >= statusBarPx + gapPx,
+        )
     }
 }
