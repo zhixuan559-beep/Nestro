@@ -435,118 +435,131 @@ internal fun NavigationDrawerContent(
     val query = searchQuery.trim()
     val shownExperts = experts.filter { query.isBlank() || it.contains(query, ignoreCase = true) }
     val shownTeams = expertTeams.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
+    // 真机回归第 9 项（2026-11-30）：抽屉照设计图 02 逐项打磨——
+    // ① 顶部吃系统状态栏 insets（第 6 项顶栏同款做法）：搜索/新建圆钮不撞状态栏与挖孔；
+    // ② 去掉外层 Column 的 spacedBy(4.dp)：它在每处显式间距之外又各加 4dp，整列看着松散，
+    //    间距只按设计图给——顶行下 14dp、分组标题上 22dp/下 9dp、行内 10dp；
+    // ③ 底部区（连接＋设置）钉在抽屉底部，不随专家列表滚动、不被折到屏外（设计图 02 底部绝对定位），
+    //    底部留手势条高度＋16dp；④ 删掉设计图 02 没有的「本地优先 · 免注册」尾巴（同款文案仍在首开页）。
     Column(
-        modifier.background(Bg).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        modifier.background(Bg).padding(horizontal = 14.dp).statusBarsPadding().padding(top = 12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            WhiteRoundButton(Icons.Outlined.Search, "搜索") {
-                searchOpen = !searchOpen
-                if (!searchOpen) searchQuery = ""
-            }
-            Box {
-                WhiteRoundButton(Icons.Outlined.Add, "新建") { showPlusMenu = true }
-                DropdownMenu(expanded = showPlusMenu, onDismissRequest = { showPlusMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("创建专家") },
-                        leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null, tint = Ink) },
-                        onClick = { showPlusMenu = false; onCreateExpert() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("创建群聊") },
-                        leadingIcon = { Icon(Icons.Outlined.Group, contentDescription = null, tint = Ink) },
-                        onClick = { showPlusMenu = false; onCreateTeam() }
-                    )
-                }
-            }
-        }
-        if (searchOpen) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索专家与群聊") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Surface(
-            onClick = onOpenMainChat,
-            color = Card2,
-            shape = RoundedCornerShape(15.dp),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "主助手对话" }
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
         ) {
             Row(
-                Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MascotAvatar(mascot = "capybara", avatar = "✦", name = assistantName, size = 40.dp, customImage = customImage, animated = false)
-                Text(
-                    "$assistantName（主助手）",
-                    color = Ink,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+                WhiteRoundButton(Icons.Outlined.Search, "搜索") {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) searchQuery = ""
+                }
+                Box {
+                    WhiteRoundButton(Icons.Outlined.Add, "新建") { showPlusMenu = true }
+                    DropdownMenu(expanded = showPlusMenu, onDismissRequest = { showPlusMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("创建专家") },
+                            leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null, tint = Ink) },
+                            onClick = { showPlusMenu = false; onCreateExpert() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("创建群聊") },
+                            leadingIcon = { Icon(Icons.Outlined.Group, contentDescription = null, tint = Ink) },
+                            onClick = { showPlusMenu = false; onCreateTeam() }
+                        )
+                    }
+                }
+            }
+            if (searchOpen) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("搜索专家与群聊") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                 )
             }
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                onClick = onOpenMainChat,
+                color = Card2,
+                shape = RoundedCornerShape(15.dp),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "主助手对话" }
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    MascotAvatar(mascot = "capybara", avatar = "✦", name = assistantName, size = 40.dp, customImage = customImage, animated = false)
+                    Text(
+                        "$assistantName（主助手）",
+                        color = Ink,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+            }
+            DrawerSectionTitle("我的专家")
+            shownExperts.forEach { name ->
+                val profile = expertProfiles[name]
+                DrawerChatRow(
+                    avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp, animated = false) },
+                    label = name,
+                    onClick = { onOpenExpertChat(name) }
+                )
+            }
+            shownTeams.forEach { team ->
+                DrawerChatRow(
+                    avatar = { TeamMascotIcon(members = team.members, profiles = expertProfiles) },
+                    label = team.name,
+                    onClick = { onOpenTeamChat(team.id, team.name) }
+                )
+            }
+            if (query.isNotBlank() && shownExperts.isEmpty() && shownTeams.isEmpty()) {
+                Text("没有匹配的专家或群聊", color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+            }
         }
-        DrawerSectionTitle("我的专家")
-        shownExperts.forEach { name ->
-            val profile = expertProfiles[name]
+        // 底部区钉在抽屉底部（设计图 02 底部绝对定位）：连接＋设置不随列表滚动，
+        // 打开抽屉即看得见、按得着；底部吃手势条 insets 再留 16dp。
+        Column(
+            Modifier.navigationBarsPadding().padding(bottom = 16.dp)
+        ) {
+            DrawerSectionTitle("连接")
             DrawerChatRow(
-                avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp, animated = false) },
-                label = name,
-                onClick = { onOpenExpertChat(name) }
+                avatar = {
+                    Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Link, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                    }
+                },
+                label = "连接你的应用",
+                onClick = { onNavigate("tools") }
+            )
+            DrawerChatRow(
+                avatar = {
+                    Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Call, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                    }
+                },
+                label = "通讯应用",
+                onClick = { onNavigate("phone-agent") }
+            )
+            // 真机回归第 8 项（2026-11-29 Adrian）：抽屉底部明摆一个「设置」入口，与点头像进设置并存，两处都可达；
+            // 点它直接进设置总页（第一层），进子页再从设置页里点。
+            Spacer(Modifier.height(8.dp))
+            DrawerChatRow(
+                avatar = {
+                    Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Settings, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                    }
+                },
+                label = "设置",
+                onClick = { onNavigate("settings") }
             )
         }
-        shownTeams.forEach { team ->
-            DrawerChatRow(
-                avatar = { TeamMascotIcon(members = team.members, profiles = expertProfiles) },
-                label = team.name,
-                onClick = { onOpenTeamChat(team.id, team.name) }
-            )
-        }
-        if (query.isNotBlank() && shownExperts.isEmpty() && shownTeams.isEmpty()) {
-            Text("没有匹配的专家或群聊", color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
-        }
-        DrawerSectionTitle("连接")
-        DrawerChatRow(
-            avatar = {
-                Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Link, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                }
-            },
-            label = "连接你的应用",
-            onClick = { onNavigate("tools") }
-        )
-        DrawerChatRow(
-            avatar = {
-                Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Call, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                }
-            },
-            label = "通讯应用",
-            onClick = { onNavigate("phone-agent") }
-        )
-        // 真机回归第 8 项（2026-11-29 Adrian）：抽屉底部明摆一个「设置」入口，与点头像进设置并存，两处都可达；
-        // 点它直接进设置总页（第一层），进子页再从设置页里点。
-        Spacer(Modifier.height(8.dp))
-        DrawerChatRow(
-            avatar = {
-                Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                }
-            },
-            label = "设置",
-            onClick = { onNavigate("settings") }
-        )
         // 改版第 c 步：过渡组已撤——最近对话/项目空间改走资料页（点顶栏名字胶囊进），
         // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、我的专家、连接，底部再加一个设置入口。
-        Spacer(Modifier.height(12.dp))
-        Text("本地优先 · 免注册", color = Muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
