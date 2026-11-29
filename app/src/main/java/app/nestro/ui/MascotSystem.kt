@@ -3,6 +3,7 @@ package app.nestro.ui
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -18,12 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -229,18 +225,39 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
     )
 }
 
-/** 逐帧时钟：从组合开始计毫秒，供眨眼/嘴动纯函数取数；animated=false 时不跑。 */
+/**
+ * 眨眼/嘴动的时间相位（0f–1f 一个周期）：走 rememberInfiniteTransition，
+ * 不再用逐帧写 state 的时钟。逐帧时钟（LaunchedEffect + withFrameNanos 每帧
+ * 改 state）会让组合永不空闲，仪器测试的 Compose 空闲等待全部超时
+ * （#1849：27 项 ComposeNotIdleException / IdlingResourceTimeoutException，
+ * 日志称“most likely infinite re-compositions”）。无限过渡动画是 Compose
+ * 测试空闲判定豁免的长效动画，与呼吸过渡同款——#1846 全绿时呼吸过渡已在
+ * 顶栏跑着，27 项失败全是第 ③ 步新加逐帧时钟之后才出现的。
+ * 过渡无条件创建；animated=false 时不读它的值、不触发重组，相位固定为 0
+ * （全睁、嘴闭），抽屉小头像等静态处不花帧开销。
+ */
 @Composable
-private fun rememberMascotFaceClock(running: Boolean): Long {
-    var elapsed by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(running) {
-        if (!running) return@LaunchedEffect
-        val startNanos = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now -> elapsed = (now - startNanos) / 1_000_000 }
-        }
-    }
-    return elapsed
+private fun rememberMascotFacePhase(animated: Boolean): Pair<Float, Float> {
+    val transition = rememberInfiniteTransition(label = "mascot-face")
+    val blinkState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(BLINK_CYCLE_MILLIS.toInt(), easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "mascot-blink-phase",
+    )
+    val mouthState = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(MOUTH_CYCLE_MILLIS.toInt(), easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "mascot-mouth-phase",
+    )
+    return if (animated) blinkState.value to mouthState.value else 0f to 0f
 }
 
 /**
@@ -257,9 +274,10 @@ internal fun MascotFaceOverlays(
     modifier: Modifier = Modifier,
 ) {
     if (!faceOverlaysVisible(state, hasCustomImage)) return
-    val elapsed = rememberMascotFaceClock(animated)
-    val openness = if (state == MascotState.Dozing) 0.12f else blinkOpenness(elapsed)
-    val mouth = if (state == MascotState.Speaking) mouthOpenness(elapsed) else 0f
+    val (blinkPhase, mouthPhase) = rememberMascotFacePhase(animated)
+    val openness = if (state == MascotState.Dozing) 0.12f else
+        blinkOpenness((blinkPhase * BLINK_CYCLE_MILLIS).toLong())
+    val mouth = if (state == MascotState.Speaking) mouthOpenness((mouthPhase * MOUTH_CYCLE_MILLIS).toLong()) else 0f
     BoxWithConstraints(modifier) {
         val shown = maxOf(maxWidth, maxHeight)
         val offsetX = (maxWidth - shown) / 2
