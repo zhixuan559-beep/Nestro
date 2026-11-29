@@ -40,7 +40,9 @@ class SkillLibraryInteractionTest {
 
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：抽屉里不再有“工具与扩展”行，工具目录改走底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        // 真机回归第 9 项（#1861）：底部区已钉死、不随列表滚动，performScrollTo 要求可滚动祖先，
+        // 在钉死行上抛「Semantic Node has no parent layout with a Scroll SemanticsAction」；直接点。
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         // 先等工具目录页真正落位再点 “Skills”：抽屉关闭有 160ms 真实延时（LaunchedEffect delay），
         // 目录页未挂载时点入口会落空；“模型管理”只在目录页出现，可作落位信号。
         composeRule.waitUntil(timeoutMillis = 10_000) {
