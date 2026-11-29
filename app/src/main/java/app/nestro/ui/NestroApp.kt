@@ -21,6 +21,7 @@ import app.nestro.data.GeneratedPluginPackage
 import app.nestro.data.GeneratedPluginStore
 import app.nestro.data.ConversationRecord
 import app.nestro.data.ConversationPreferencesStore
+import app.nestro.data.shouldMigrateLegacyFirstRun
 import app.nestro.data.ProjectRecord
 import app.nestro.data.ProjectPreferencesStore
 import app.nestro.data.ConversationListItem
@@ -1394,6 +1395,18 @@ fun NestroApp(initialPage: String = "home") {
         }
         modelUiState.initialize()
         val startup = appRuntime.conversationStartupCoordinator.restore(prefs)
+        // M-2 验收补（老用户升级迁移）：首开页是 P0 #1 新加的门控；老用户升级后若仍被当作全新用户，
+        // 会被再问一次名字和第一件工作。恢复结果里已有使用痕迹的，直接标首开已完成，不弹首开页。
+        // （仅升级后第一次启动会先闪过首开页再切回主界面，之后不再出现。）
+        if (!firstRunDone && shouldMigrateLegacyFirstRun(
+                prefs.contains("assistant_display_name_v1"),
+                startup.conversations,
+                startup.messages
+            )
+        ) {
+            prefs.edit().putBoolean("first_run_done_v1", true).apply()
+            firstRunDone = true
+        }
         // 恢复快照取自恢复开始前：恢复期间新建的会话不在快照里，直接覆盖会把它从列表抹掉。
         val conversationsBeforeRestore = conversations
         conversations = startup.conversations
