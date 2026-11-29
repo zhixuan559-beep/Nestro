@@ -108,7 +108,7 @@ internal enum class CallConnectionStatus {
 
 /**
  * 通话页（改版第 e 步，设计图 09/10/11）：
- * 聊天顶栏电话键进入；头像是卡皮巴拉本尊（软框）；三键——音频（静音/免提合一：点按静音，通话默认免提）、挂断、视频；
+ * 聊天顶栏电话键进入；头像是卡皮巴拉本尊（圆框）；三键——音频（静音/免提合一：点按静音，通话默认免提）、挂断、视频；
  * 视频界面去框——虚拟形象直接落画面里不加卡片框，用户小窗浮在右上，点小窗互换大小。
  * 语音通话走既有实时语音通道（OpenAiRealtimeVoiceProvider + RealtimeVoiceAudioController），
  * 未配置语音服务时只显示界面并引导去配置，不编造已接通的假状态。
@@ -402,9 +402,9 @@ fun CallPage(
                 }
             }
         } else {
-            // 语音模式（设计图 09）：卡皮巴拉本尊住软框。
+            // 语音模式（设计图 09）：卡皮巴拉本尊住圆框。
             Spacer(Modifier.height(66.dp))
-            Box(Modifier.shadow(18.dp, RoundedCornerShape(48.dp))) {
+            Box(Modifier.shadow(18.dp, CircleShape)) {
                 MascotAvatar(mascot = "capybara", avatar = "✦", name = calleeName, size = 150.dp, state = callMascotState, customImage = customImage)
             }
         }
