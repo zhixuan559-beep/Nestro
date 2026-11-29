@@ -1,10 +1,12 @@
 package app.nestro.ui
 
+import android.view.WindowInsets
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -17,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.BeforeClass
+import org.junit.Assert.assertTrue
 
 class NestroWindowSizeTest {
     // P0 #1 首开门控：完整应用测试先把 first_run_done_v1 置 true，否则主界面永不出现（#1806）。
@@ -132,5 +135,28 @@ class NestroWindowSizeTest {
                 .performClick()
             composeRule.waitForIdle()
         }
+    }
+
+    // 真机回归第 6 项：顶栏吃系统 insets，吉祥物完整落在状态栏/挖孔下方。
+    // targetSdk 35 下系统强制全面屏，顶栏不吃 insets 时头像 top 只有 Row 的 2dp
+    // 垂直内边距，必然撞进状态栏/挖孔区；吃 insets 后 top 应不小于状态栏高。
+    // 允差 2dp：呼吸/倾斜的 graphicsLayer 会让头像布局上缘浮动约 1dp 以内。
+    @Test(timeout = 300_000)
+    fun topBarStaysBelowStatusBarAndCutout() {
+        composeRule.setContent {
+            NestroApp()
+        }
+        waitForNodeWithContentDescription("设置")
+        composeRule.waitForIdle()
+        val statusBarPx = composeRule.activity.window.decorView.rootWindowInsets
+            ?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
+        assertTrue("测试环境应有状态栏高度，否则本用例无法验证顶栏是否避开挖孔", statusBarPx > 0)
+        val avatarTopPx = composeRule.onNodeWithContentDescription("设置")
+            .fetchSemanticsNode().boundsInRoot.top
+        val tolerancePx = with(composeRule.density) { 2.dp.toPx() }
+        assertTrue(
+            "顶栏头像 top=${avatarTopPx}px 应不小于状态栏高 ${statusBarPx}px（允差 ${tolerancePx}px）",
+            avatarTopPx + tolerancePx >= statusBarPx,
+        )
     }
 }
