@@ -41,6 +41,9 @@ import app.nestro.data.ConversationRecallSource
 import app.nestro.phone.PhoneAgentPlanner
 import app.nestro.phone.PhoneAgentExecutor
 import app.nestro.phone.PhoneAgentNotifications
+import app.nestro.phone.PhoneAgentBannerState
+import app.nestro.phone.isPhoneAgentAccessibilityEnabled
+import app.nestro.phone.resolvePhoneAgentBanner
 import app.nestro.data.PhoneAgentTaskEntity
 import app.nestro.data.PhoneAgentTaskLogEntity
 import app.nestro.data.DEFAULT_SKILLS
@@ -2484,7 +2487,15 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
 
-                    if (firstRunDone && (page == "home" || page == "chat") && app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active == null) {
+                    // P1-7(b) 验收补：横幅同时看环境与无障碍两项事实——环境已挂载但系统里关了无障碍时
+                    // 也要亮横幅（否则首页看着正常、实际执行会失败）；缺哪项显示哪项文案与去处。
+                    val phoneAgentBannerState = resolvePhoneAgentBanner(
+                        firstRunDone = firstRunDone,
+                        page = page,
+                        environmentActive = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active != null,
+                        accessibilityEnabled = isPhoneAgentAccessibilityEnabled(context),
+                    )
+                    if (phoneAgentBannerState != PhoneAgentBannerState.HIDDEN) {
                         Surface(
                             color = Card2,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = adaptiveContentPadding, vertical = 4.dp),
@@ -2496,13 +2507,26 @@ fun NestroApp(initialPage: String = "home") {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text("首次使用请先授权「无障碍桥接」", color = Ink, style = MaterialTheme.typography.labelMedium)
-                                    Text("用于 Phone Agent 隔离虚拟屏及跨应用操作", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    Text(
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "首次使用请先授权「无障碍桥接」" else "虚拟屏未建立，点此前往 Phone Agent 页",
+                                        color = Ink, style = MaterialTheme.typography.labelMedium
+                                    )
+                                    Text(
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "用于 Phone Agent 隔离虚拟屏及跨应用操作" else "前往手机控制页建立虚拟屏环境",
+                                        color = Muted, style = MaterialTheme.typography.labelSmall
+                                    )
                                 }
                                 TextButton(onClick = {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) {
+                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                    } else {
+                                        page = "phone-agent"
+                                    }
                                 }) {
-                                    Text("立即授权", color = Mint, style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "立即授权" else "前往手机控制",
+                                        color = Mint, style = MaterialTheme.typography.labelMedium
+                                    )
                                 }
                             }
                         }
