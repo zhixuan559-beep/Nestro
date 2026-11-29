@@ -10,8 +10,21 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -21,12 +34,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nestro.R
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * 改版第 f 步：虚拟形象系统（学 Meta Muse 的玩法，本地分层动画实现，不上云端视频生成模型、不上真 3D 引擎）。
  * 旗舰是毛绒拟真 3D 卡皮巴拉；红线：绝不使用婉儿的形象/脸做产品虚拟形象。
  * 主场是聊天顶栏正中的头像位（圆形框）；聊天旁小窗与视频全屏是同一吉祥物的放大模式，三处状态一致。
  * 内置形象按状态选图（聆听/干活有专属姿态图）；用户上传的造型图享受同套整体状态动作。
+ * 分层脸部动画（眨眼/嘴动）只在常态卡皮巴拉图上叠加眼皮与嘴部椭圆，眼/嘴位置按原图量出；
+ * 聆听/干活姿态图构图不同、用户上传图位置未知，都只享受整体动作，不叠加脸部层。
  */
 
 /** 吉祥物状态：常态眨眼呼吸、聆听、思考、干活、说话、完成开心、闲置打盹。 */
@@ -113,12 +130,67 @@ fun mascotImageRes(state: MascotState): Int = when (state) {
     else -> R.drawable.mascot_capybara
 }
 
+/**
+ * 分层脸部动画的纯函数（便于单测），时间一律取自组合开始后的毫秒数。
+ * 眨眼：3.4 秒一个周期，闭合约 270ms（90ms 闭＋90ms 闭合保持＋90ms 睁），其余时间全睁。
+ */
+const val BLINK_CYCLE_MILLIS = 3400L
+const val BLINK_CLOSE_START_MILLIS = 3000L
+const val BLINK_CLOSED_START_MILLIS = 3090L
+const val BLINK_OPEN_START_MILLIS = 3180L
+const val BLINK_OPEN_END_MILLIS = 3270L
+
+/** 眨眼张开度：1f 全睁、0f 全闭。 */
+fun blinkOpenness(elapsedMillis: Long): Float {
+    val t = ((elapsedMillis % BLINK_CYCLE_MILLIS) + BLINK_CYCLE_MILLIS) % BLINK_CYCLE_MILLIS
+    return when {
+        t < BLINK_CLOSE_START_MILLIS -> 1f
+        t < BLINK_CLOSED_START_MILLIS ->
+            1f - (t - BLINK_CLOSE_START_MILLIS).toFloat() / (BLINK_CLOSED_START_MILLIS - BLINK_CLOSE_START_MILLIS)
+        t < BLINK_OPEN_START_MILLIS -> 0f
+        t < BLINK_OPEN_END_MILLIS ->
+            (t - BLINK_OPEN_START_MILLIS).toFloat() / (BLINK_OPEN_END_MILLIS - BLINK_OPEN_START_MILLIS)
+        else -> 1f
+    }
+}
+
+/** 说话嘴动周期：约 260ms 一张一合（近似音节节奏）。 */
+const val MOUTH_CYCLE_MILLIS = 260L
+
+/** 嘴张开度：0f 闭合、1f 张到最大；只在说话态取用。 */
+fun mouthOpenness(elapsedMillis: Long): Float {
+    val phase = 2.0 * PI * (elapsedMillis % MOUTH_CYCLE_MILLIS).toDouble() / MOUTH_CYCLE_MILLIS
+    return (0.5 + 0.5 * sin(phase)).toFloat()
+}
+
+/**
+ * 分层脸部动画只在内置常态卡皮巴拉图上做：眼/嘴位置是按这张图量出来的
+ * （图左眼约 x 0.38 / y 0.25，图右眼约 x 0.62 / y 0.23，嘴约 x 0.51 / y 0.43）。
+ * 聆听/干活姿态图构图不同、用户上传图位置未知，都只享受整体动作，不叠加脸部层。
+ */
+fun faceOverlaysVisible(state: MascotState, hasCustomImage: Boolean): Boolean =
+    !hasCustomImage && mascotImageRes(state) == R.drawable.mascot_capybara
+
+/** 脸部特征在正方形原图里的位置：中心 x / 顶部 y / 宽 / 高（均为占边长的比例）。 */
+private data class FaceFeature(val centerXFrac: Float, val topYFrac: Float, val widthFrac: Float, val heightFrac: Float)
+
+// 眼睛：眼高约 8%，眼皮从眼顶向下盖住眼睛。
+private val LEFT_EYE = FaceFeature(0.380f, 0.205f, 0.075f, 0.085f)
+private val RIGHT_EYE = FaceFeature(0.615f, 0.185f, 0.075f, 0.085f)
+// 嘴：鼻下小嘴，宽约 5.5%；闭合时只是一条细线，张开最大约 3.2% 高。
+private val MOUTH = FaceFeature(0.510f, 0.425f, 0.055f, 0.032f)
+private const val MOUTH_CLOSED_HEIGHT_FRAC = 0.006f
+// 眼周皮毛色（眼皮）与嘴内色：按常态图取色。
+private val EYELID_COLOR = Color(0xFFC89A63)
+private val MOUTH_COLOR = Color(0xFF4A2C20)
+
 /** 状态驱动的整体动作参数：呼吸缩放、倾斜、透明度；三处（顶栏/小窗/全屏）共用同一套。 */
 internal data class MascotMotion(val scale: Float, val rotation: Float, val alpha: Float)
 
 @Composable
 internal fun rememberMascotMotion(state: MascotState, animated: Boolean): MascotMotion {
-    // 呼吸：常态 2.4 秒一呼，打盹放慢到 4 秒；说话时叠加快速脉冲（嘴动感）。
+    // 呼吸：常态 2.4 秒一呼，打盹放慢到 4 秒；说话嘴动改走分层脸部动画
+    // （MascotFaceOverlays 的嘴部椭圆），不再用整图快速脉冲冒充嘴动。
     val breathTransition = rememberInfiniteTransition(label = "mascot-breath")
     val breathScale by breathTransition.animateFloat(
         initialValue = 1f,
@@ -128,16 +200,6 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
             repeatMode = RepeatMode.Reverse,
         ),
         label = "mascot-breath-scale",
-    )
-    val speakTransition = rememberInfiniteTransition(label = "mascot-speak")
-    val speakScale by speakTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "mascot-speak-scale",
     )
     val rotation by animateFloatAsState(
         targetValue = when (state) {
@@ -159,13 +221,78 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         label = "mascot-doze",
     )
     val scale = (if (animated) breathScale else 1f) *
-        (if (animated && state == MascotState.Speaking) speakScale else 1f) *
         (if (animated) stateScale else 1f)
     return MascotMotion(
         scale = scale,
         rotation = if (animated) rotation else 0f,
         alpha = if (animated) alpha else 1f,
     )
+}
+
+/** 逐帧时钟：从组合开始计毫秒，供眨眼/嘴动纯函数取数；animated=false 时不跑。 */
+@Composable
+private fun rememberMascotFaceClock(running: Boolean): Long {
+    var elapsed by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(running) {
+        if (!running) return@LaunchedEffect
+        val startNanos = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now -> elapsed = (now - startNanos) / 1_000_000 }
+        }
+    }
+    return elapsed
+}
+
+/**
+ * 分层脸部动画：眨眼（眼皮盖住眼睛）＋说话嘴动（嘴部椭圆张合）。
+ * 放在与图片同一整体动作容器内，随呼吸/倾斜一起动；打盹时眼睛几乎闭合（留一条缝）。
+ * 位置按正方形原图比例换算：ContentScale.Crop 下显示边取盒子较长边，
+ * 居中裁剪的偏移据此算出，方形头像与视频大窗都适用。
+ */
+@Composable
+internal fun MascotFaceOverlays(
+    state: MascotState,
+    animated: Boolean,
+    hasCustomImage: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (!faceOverlaysVisible(state, hasCustomImage)) return
+    val elapsed = rememberMascotFaceClock(animated)
+    val openness = if (state == MascotState.Dozing) 0.12f else blinkOpenness(elapsed)
+    val mouth = if (state == MascotState.Speaking) mouthOpenness(elapsed) else 0f
+    BoxWithConstraints(modifier) {
+        val shown = maxOf(maxWidth, maxHeight)
+        val offsetX = (maxWidth - shown) / 2
+        val offsetY = (maxHeight - shown) / 2
+        // 眼皮：从眼顶向下盖，睁眼时高度为 0 不可见。
+        listOf(LEFT_EYE, RIGHT_EYE).forEach { eye ->
+            val lidHeight = shown * eye.heightFrac * (1f - openness)
+            if (lidHeight > 0.5.dp) {
+                Box(
+                    Modifier
+                        .offset(
+                            x = offsetX + shown * (eye.centerXFrac - eye.widthFrac / 2),
+                            y = offsetY + shown * eye.topYFrac,
+                        )
+                        .size(width = shown * eye.widthFrac, height = lidHeight)
+                        .background(EYELID_COLOR, RoundedCornerShape(50)),
+                )
+            }
+        }
+        // 嘴：只在说话时画张合椭圆；其余状态用原图的嘴。
+        if (state == MascotState.Speaking) {
+            val mouthHeight = shown * (MOUTH_CLOSED_HEIGHT_FRAC + (MOUTH.heightFrac - MOUTH_CLOSED_HEIGHT_FRAC) * mouth)
+            Box(
+                Modifier
+                    .offset(
+                        x = offsetX + shown * (MOUTH.centerXFrac - MOUTH.widthFrac / 2),
+                        y = offsetY + shown * (MOUTH.topYFrac + MOUTH.heightFrac / 2) - mouthHeight / 2,
+                    )
+                    .size(width = shown * MOUTH.widthFrac, height = mouthHeight)
+                    .background(MOUTH_COLOR, RoundedCornerShape(50)),
+            )
+        }
+    }
 }
 
 /**
@@ -181,25 +308,37 @@ internal fun MascotFullscreenImage(
     contentScale: ContentScale = ContentScale.Crop,
 ) {
     val motion = rememberMascotMotion(state, animated = true)
-    val graphics = Modifier.graphicsLayer(
-        scaleX = motion.scale,
-        scaleY = motion.scale,
-        rotationZ = motion.rotation,
-        alpha = motion.alpha,
-    )
-    if (customImage != null) {
-        Image(
-            customImage,
-            contentDescription = contentDescription,
-            modifier = modifier.then(graphics),
-            contentScale = contentScale,
+    // 图片与分层脸部动画同在一个整体动作容器里，随呼吸/倾斜一起动。
+    Box(
+        modifier.then(
+            Modifier.graphicsLayer(
+                scaleX = motion.scale,
+                scaleY = motion.scale,
+                rotationZ = motion.rotation,
+                alpha = motion.alpha,
+            )
         )
-    } else {
-        Image(
-            painterResource(mascotImageRes(state)),
-            contentDescription = contentDescription,
-            modifier = modifier.then(graphics),
-            contentScale = contentScale,
+    ) {
+        if (customImage != null) {
+            Image(
+                customImage,
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+            )
+        } else {
+            Image(
+                painterResource(mascotImageRes(state)),
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+            )
+        }
+        MascotFaceOverlays(
+            state = state,
+            animated = true,
+            hasCustomImage = customImage != null,
+            modifier = Modifier.fillMaxSize(),
         )
     }
 }
