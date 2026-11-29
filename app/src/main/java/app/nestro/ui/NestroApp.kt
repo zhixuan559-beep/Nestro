@@ -1746,6 +1746,33 @@ fun NestroApp(initialPage: String = "home") {
                 } else "",
                 requestSkills[requestSelectedSkill].orEmpty().takeIf { requestExecutionAuthorization.taskModeEnabled && requestSelectedSkill !in requestDisabledSkills }.orEmpty()
             ).filter { it.isNotBlank() }.joinToString("\n\n").take(12000)
+            // P0 #4：Phone Agent 规划回调抽成 val，主执行与单专家独立调用共用同一份授权逻辑。
+            val requestPlanPhoneAgent: suspend (Map<String, String>) -> app.nestro.agent.AgentToolResult = { toolArguments ->
+                if (!requestExecutionAuthorization.shouldExecutePhoneAgent()) {
+                    app.nestro.agent.AgentToolResult(false, error = "当前请求没有获得 Phone Agent 任务模式授权，未创建设备任务。")
+                } else {
+                    val phoneGoal = toolArguments["goal"]?.trim()?.takeIf(String::isNotBlank) ?: prompt
+                    val phonePlan = PhoneAgentPlanner.plan(phoneGoal)
+                    if (!PhoneAgentPlanner.shouldCreateTask(requestExecutionAuthorization.taskModeEnabled, phonePlan)) {
+                        app.nestro.agent.AgentToolResult(false, error = "当前目标不需要 Phone Agent 后台设备任务，未创建任务。")
+                    } else {
+                        val canSchedule = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
+                        val created = withContext(Dispatchers.IO) {
+                            appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
+                                requestProjectId,
+                                requestConversationId,
+                                phonePlan
+                            )
+                        }
+                        val message = if (canSchedule) {
+                            "已创建并加入后台队列的 Phone Agent 任务（${created.id}），当前状态：${created.status}。实际设备操作仍按任务权限与风险步骤执行。"
+                        } else {
+                            "已创建 Phone Agent 任务（${created.id}），但设备服务尚未处于有效授权状态，暂未加入队列；实际设备操作尚未开始。"
+                        }
+                        app.nestro.agent.AgentToolResult(true, output = message)
+                    }
+                }
+            }
             scope.launch {
                 try {
                 if (stopRequested) {
@@ -1760,6 +1787,66 @@ fun NestroApp(initialPage: String = "home") {
                     stopRequested = false
                     return@launch
                 }
+                // P0 #4：选中的单专家先走一次独立模型调用（复用协调器，与专家团成员调用同一条线），
+                // 成果交回主模型整合、核验并交付；专家调用失败或无产出时回落为原有提示词注入，不中断主对话。
+                val singleExpertName = requestSelectedExpert.takeIf {
+                    shouldRunSingleExpertIndependently(
+                        it,
+                        requestExecutionAuthorization.taskModeEnabled,
+                        requestExecutionAuthorization.selectedTeamId,
+                        requestExpertProfile != null
+                    )
+                }
+                val singleExpertProfile = singleExpertName?.let { requestExpertProfiles[it] }
+                val singleExpertOutput = if (singleExpertName != null && singleExpertProfile != null) {
+                    val expertSystemContext = singleExpertSystemContext(
+                        requestExpertPrompts[singleExpertName].orEmpty().ifBlank { ExpertTeamDefaults.rolePrompt(singleExpertName) },
+                        ExpertProfileCodec.skillContext(singleExpertProfile, requestSkills, requestDisabledSkills, skillMetadata),
+                        requestProjectInstructions
+                    )
+                    status = "专家「$singleExpertName」正在独立处理…"
+                    val expertExecution = try {
+                        withContext(Dispatchers.IO) {
+                            appRuntime.chatRequestExecutionCoordinator.execute(
+                                request = ChatRequestExecutionRequest(
+                                    requestId = UUID.nameUUIDFromBytes(
+                                        "single-expert:$assistantId:$singleExpertName".toByteArray(Charsets.UTF_8)
+                                    ).toString(),
+                                    conversationId = requestConversationId,
+                                    projectId = requestProjectId,
+                                    prompt = prompt,
+                                    startedAt = System.currentTimeMillis(),
+                                    history = ChatRequestPolicy.boundedChatHistory(requestHistory, expertSystemContext),
+                                    modelConfigs = requestModelConfigs,
+                                    baseSystemContext = expertSystemContext,
+                                    taskModeEnabled = true,
+                                    expertTeamEnabled = false,
+                                    parentTaskId = assistantId,
+                                    temperature = singleExpertProfile.temperature,
+                                    maxTokens = singleExpertProfile.maxTokens,
+                                    previousAssistant = null,
+                                    shouldStop = { stopRequested }
+                                ),
+                                onUsage = recordModelUsage,
+                                onProviderUsage = recordProviderModelUsage,
+                                planPhoneAgent = requestPlanPhoneAgent,
+                                runExpertTeam = { _, _ -> "单专家独立执行内不再拉起专家团。" },
+                                onPartialAnswer = {}
+                            )
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        null
+                    }
+                    expertExecution?.finalization
+                        ?.takeIf { it.status == ChatResponseStatus.SUCCESS }
+                        ?.finalText?.takeIf { it.isNotBlank() }?.take(8_000)
+                } else null
+                val effectiveBaseSystemContext = if (singleExpertName != null && singleExpertOutput != null) {
+                    listOf(baseSystemContext, singleExpertResultSection(singleExpertName, singleExpertOutput))
+                        .filter { it.isNotBlank() }.joinToString("\n\n").take(24_000)
+                } else baseSystemContext
                 val execution = appRuntime.chatRequestExecutionCoordinator.execute(
                     request = ChatRequestExecutionRequest(
                         requestId = assistantId,
@@ -1769,7 +1856,7 @@ fun NestroApp(initialPage: String = "home") {
                         startedAt = requestStartedAt,
                         history = requestHistory,
                         modelConfigs = requestModelConfigs,
-                        baseSystemContext = baseSystemContext,
+                        baseSystemContext = effectiveBaseSystemContext,
                         taskModeEnabled = requestExecutionAuthorization.taskModeEnabled,
                         expertTeamEnabled = requestExperts.count { name -> requestExpertProfiles[name]?.enabled != false } >= 2,
                         temperature = requestExpertProfile?.temperature,
@@ -1779,32 +1866,7 @@ fun NestroApp(initialPage: String = "home") {
                     ),
                     onUsage = recordModelUsage,
                     onProviderUsage = recordProviderModelUsage,
-                    planPhoneAgent = { toolArguments ->
-                        if (!requestExecutionAuthorization.shouldExecutePhoneAgent()) {
-                            app.nestro.agent.AgentToolResult(false, error = "当前请求没有获得 Phone Agent 任务模式授权，未创建设备任务。")
-                        } else {
-                            val phoneGoal = toolArguments["goal"]?.trim()?.takeIf(String::isNotBlank) ?: prompt
-                            val phonePlan = PhoneAgentPlanner.plan(phoneGoal)
-                            if (!PhoneAgentPlanner.shouldCreateTask(requestExecutionAuthorization.taskModeEnabled, phonePlan)) {
-                                app.nestro.agent.AgentToolResult(false, error = "当前目标不需要 Phone Agent 后台设备任务，未创建任务。")
-                            } else {
-                                val canSchedule = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
-                                val created = withContext(Dispatchers.IO) {
-                                    appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
-                                        requestProjectId,
-                                        requestConversationId,
-                                        phonePlan
-                                    )
-                                }
-                                val message = if (canSchedule) {
-                                    "已创建并加入后台队列的 Phone Agent 任务（${created.id}），当前状态：${created.status}。实际设备操作仍按任务权限与风险步骤执行。"
-                                } else {
-                                    "已创建 Phone Agent 任务（${created.id}），但设备服务尚未处于有效授权状态，暂未加入队列；实际设备操作尚未开始。"
-                                }
-                                app.nestro.agent.AgentToolResult(true, output = message)
-                            }
-                        }
-                    },
+                    planPhoneAgent = requestPlanPhoneAgent,
                     onTaskPlanningFailure = { status = "任务计划保存失败：${it.message ?: "未知错误"}" },
                     runExpertTeam = { requestSystemContext, toolArguments ->
                     val selectedTeam = requestExpertTeams.firstOrNull {
@@ -6439,4 +6501,20 @@ private fun jsonStringList(array: JSONArray?): List<String> = array?.let { value
 /** P0 #3：聊天一句话自创技能安装并启用后，在对话里确认它已是可调用的工具。 */
 internal fun chatPluginInstalledMessage(plugin: GeneratedPluginPackage): String =
     "已安装并启用「${plugin.name}」，下次派活可以直接调用它（工具 plugin.${plugin.id}，插件中心可停用或卸载）。"
+
+/** P0 #4：单专家是否应走一次独立模型调用，而非只在主对话里做角色提示词注入。 */
+internal fun shouldRunSingleExpertIndependently(
+    expertName: String,
+    taskModeEnabled: Boolean,
+    selectedTeamId: String,
+    expertEnabled: Boolean
+): Boolean = expertName != "通用助手" && taskModeEnabled && selectedTeamId.isBlank() && expertEnabled
+
+/** P0 #4：单专家独立调用用的系统上下文——角色提示词＋专属技能＋项目指令。 */
+internal fun singleExpertSystemContext(rolePrompt: String, skillContext: String, projectInstructions: String): String =
+    listOf(rolePrompt, skillContext, projectInstructions).filter { it.isNotBlank() }.joinToString("\n\n")
+
+/** P0 #4：主模型收到的专家独立成果段——供整合、核验并交付，不是角色扮演台词。 */
+internal fun singleExpertResultSection(expertName: String, output: String): String =
+    "专家「$expertName」已针对本次任务独立完成初步工作（独立模型调用，非角色扮演），成果如下，请在最终回复中整合、核验并交付，不要只复述角色设定：\n$output"
 
