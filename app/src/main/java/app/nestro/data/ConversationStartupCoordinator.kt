@@ -23,6 +23,26 @@ internal fun resolveActiveConversationSelection(
 }
 
 /**
+ * M-2 验收补（老用户升级迁移）：首开页是 P0 #1 新加的门控，老用户在它之前就已用过应用，
+ * 升级后 first_run_done_v1 仍是默认 false，会被再问一次名字和第一件工作。
+ * 启动恢复完成后：已有带消息的会话、已有非默认标题的会话记录、或名字键已写过，都算老用户。
+ * 全新安装时恢复只会合成一条空消息的「旧对话」记录，三项信号全为假，不会误触发。
+ * 注意：Room 路径下非当前会话的记录只带标题不带消息（messagesLoaded=false），
+ * 故标题信号专门覆盖这条路；当前会话的消息由 activeMessages 覆盖。
+ */
+internal fun shouldMigrateLegacyFirstRun(
+    hasAssistantDisplayName: Boolean,
+    conversations: List<ConversationRecord>,
+    activeMessages: List<ChatMessage>
+): Boolean {
+    if (hasAssistantDisplayName) return true
+    if (activeMessages.isNotEmpty()) return true
+    return conversations.any { record ->
+        record.messages.isNotEmpty() || (record.title != "新对话" && record.title != "旧对话")
+    }
+}
+
+/**
  * Restores the conversation/project snapshot and resolves the active chat
  * before Compose applies the result to screen state.
  */
