@@ -1,12 +1,13 @@
 package app.nestro.ui
 
+import android.view.View
 import android.view.WindowInsets
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.fetchSemanticsNode
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -143,16 +144,22 @@ class NestroWindowSizeTest {
     // 允差 2dp：呼吸/倾斜的 graphicsLayer 会让头像布局上缘浮动约 1dp 以内。
     @Test(timeout = 300_000)
     fun topBarStaysBelowStatusBarAndCutout() {
+        // createComposeRule() 没有 activity 属性：用 LocalView.current 抓承载组合的
+        // View，再读它的 rootWindowInsets（同一窗口的状态栏高）。
+        var contentView: View? = null
         composeRule.setContent {
+            contentView = LocalView.current
             NestroApp()
         }
         waitForNodeWithContentDescription("设置")
         composeRule.waitForIdle()
-        val statusBarPx = composeRule.activity.window.decorView.rootWindowInsets
+        val statusBarPx = contentView?.rootWindowInsets
             ?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
         assertTrue("测试环境应有状态栏高度，否则本用例无法验证顶栏是否避开挖孔", statusBarPx > 0)
-        val avatarTopPx = composeRule.onNodeWithContentDescription("设置")
-            .fetchSemanticsNode().boundsInRoot.top
+        // 本项目 Compose 版本没有单节点 fetchSemanticsNode() 扩展（#1857 编译失败）：
+        // 走全仓通用的集合版 fetchSemanticsNodes().first()。
+        val avatarTopPx = composeRule.onAllNodesWithContentDescription("设置")
+            .fetchSemanticsNodes().first().boundsInRoot.top
         val tolerancePx = with(composeRule.density) { 2.dp.toPx() }
         assertTrue(
             "顶栏头像 top=${avatarTopPx}px 应不小于状态栏高 ${statusBarPx}px（允差 ${tolerancePx}px）",
