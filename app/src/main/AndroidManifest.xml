@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- P0 #2：视频通话自拍预览用前置摄像头；required=false，无摄像头设备也能装。 -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 改版第 e 步：通话页免提（AudioManager.setSpeakerphoneOn / 通话音频模式）所需普通权限，安装即授予。 -->
