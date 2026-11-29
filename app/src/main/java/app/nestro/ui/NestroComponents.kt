@@ -23,7 +23,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -270,19 +273,58 @@ private fun WhiteRoundButton(icon: ImageVector, description: String, onClick: ()
     }
 }
 
-/** 专家/主助手头像：有吉祥物（卡皮巴拉）显示吉祥物图，否则显示头像 Emoji 或名字首字。 */
+/**
+ * 专家/主助手头像：有吉祥物（卡皮巴拉）显示吉祥物图，否则显示头像 Emoji 或名字首字。
+ * 改版第 f 步：吉祥物随状态动（本地分层动画，见 MascotSystem.kt）——常态呼吸、聆听歪头、
+ * 思考歪头、干活敲键盘（专属图）、说话脉冲、完成开心弹跳、闲置打盹变暗；用户上传的造型图
+ * 享受同套整体动作。animated=false 时静态显示（抽屉列表等小头像用，省动画开销）。
+ */
 @Composable
-internal fun MascotAvatar(mascot: String, avatar: String, name: String, size: Dp) {
+internal fun MascotAvatar(
+    mascot: String,
+    avatar: String,
+    name: String,
+    size: Dp,
+    state: MascotState = MascotState.Idle,
+    customImage: ImageBitmap? = null,
+    animated: Boolean = true,
+    elevated: Boolean = false,
+) {
     val mark = if (avatar.isNotBlank() && avatar != "✦") avatar else name.firstOrNull()?.toString() ?: "✦"
+    val motion = rememberMascotMotion(state, animated)
     Box(
-        Modifier.size(size).background(Card2, RoundedCornerShape(32)).border(1.dp, Line, RoundedCornerShape(32)),
+        Modifier.size(size)
+            .shadow(if (elevated) 6.dp else 0.dp, RoundedCornerShape(32))
+            .background(Card2, RoundedCornerShape(32))
+            .border(1.dp, Line, RoundedCornerShape(32)),
         contentAlignment = Alignment.Center
     ) {
-        if (mascot == "capybara") {
+        if (customImage != null) {
             Image(
-                painterResource(R.drawable.mascot_capybara),
+                customImage,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(32)),
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = motion.scale,
+                        scaleY = motion.scale,
+                        rotationZ = motion.rotation,
+                        alpha = motion.alpha,
+                    )
+                    .clip(RoundedCornerShape(32)),
+                contentScale = ContentScale.Crop
+            )
+        } else if (mascot == "capybara") {
+            Image(
+                painterResource(mascotImageRes(state)),
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = motion.scale,
+                        scaleY = motion.scale,
+                        rotationZ = motion.rotation,
+                        alpha = motion.alpha,
+                    )
+                    .clip(RoundedCornerShape(32)),
                 contentScale = ContentScale.Crop
             )
         } else {
@@ -430,7 +472,7 @@ internal fun NavigationDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                MascotAvatar(mascot = "capybara", avatar = "✦", name = assistantName, size = 40.dp)
+                MascotAvatar(mascot = "capybara", avatar = "✦", name = assistantName, size = 40.dp, animated = false)
                 Text(
                     "$assistantName（主助手）",
                     color = Ink,
@@ -442,7 +484,7 @@ internal fun NavigationDrawerContent(
         shownExperts.forEach { name ->
             val profile = expertProfiles[name]
             DrawerChatRow(
-                avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp) },
+                avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp, animated = false) },
                 label = name,
                 onClick = { onOpenExpertChat(name) }
             )
