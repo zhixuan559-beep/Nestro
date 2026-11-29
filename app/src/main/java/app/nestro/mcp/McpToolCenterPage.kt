@@ -135,7 +135,13 @@ fun McpToolCenterPage(app: NestroApplication) {
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        status = "保存或连接失败：" + (error.message ?: "未知错误")
+                        // P1-6(b): discover 失败时回滚本次新建的服务器记录（含 token 与已发现的工具），
+                        // 只删本次生成的 id，不动用户已有的其他服务器；回滚失败也不掩盖原始错误。
+                        // 注意：repository.deleteServer 已一并删工具与凭据（无单独的 deleteCredential 方法）。
+                        withContext(Dispatchers.IO) {
+                            runCatching { repository.deleteServer(id) }
+                        }
+                        status = "连接失败，未保存该服务器：" + (error.message ?: "未知错误") + "。请检查地址后重试。"
                     } finally {
                         reload()
                         loading = false
