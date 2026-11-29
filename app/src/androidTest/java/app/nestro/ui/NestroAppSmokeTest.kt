@@ -57,7 +57,9 @@ class NestroAppSmokeTest {
     fun systemBackReturnsFromToolPageToChat() {
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        // 真机回归第 9 项（#1861）：底部区已钉死、不随列表滚动，performScrollTo 要求可滚动祖先，
+        // 在钉死行上抛「Semantic Node has no parent layout with a Scroll SemanticsAction」；直接点。
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("工具与扩展", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("模型管理").performClick()
         composeRule.onNodeWithText("用哪家模型").assertIsDisplayed()
@@ -96,7 +98,7 @@ class NestroAppSmokeTest {
     fun toolsDirectoryListsEveryManagementDestination() {
         // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
 
         listOf(
             "模型管理",
@@ -133,7 +135,7 @@ class NestroAppSmokeTest {
     fun opensVoiceInputGuidanceFromToolsDirectory() {
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("语音", substring = false).performClick()
 
         composeRule.onNodeWithText("语音输入与输出").assertIsDisplayed()
@@ -148,7 +150,7 @@ class NestroAppSmokeTest {
     fun opensKnowledgeBaseAndReturnsToNewConversation() {
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         // “知识库”是工具页第 11 个入口，手机屏下在折叠线以下：直接点按会把触摸注到屏外坐标、被静默丢弃，
         // 页面切不过去（#1645 即因此在 :118 找不到“本地知识库”节点）。先滚到可见再点（同文件 :85/:93 既有模式）。
         composeRule.onNodeWithText("知识库", substring = false).performScrollTo().performClick()
@@ -165,7 +167,7 @@ class NestroAppSmokeTest {
     fun opensWorkflowAndSettingsDestinations() {
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("工作流", substring = false).performClick()
         composeRule.onNodeWithText("工作流").assertIsDisplayed()
         composeRule.onNodeWithText("自动调度").performClick()
@@ -185,7 +187,7 @@ class NestroAppSmokeTest {
         // 改版第 b 步：模型管理改走抽屉底部「连接你的应用」→ 工具目录。
         // 改版第 c 步续（设计图 04）：模型页第一层标题是「用哪家模型」。
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("模型管理").performClick()
         composeRule.onNodeWithText("用哪家模型").assertIsDisplayed()
     }
@@ -194,7 +196,7 @@ class NestroAppSmokeTest {
     fun modelFirstLayerShowsProvidersKeyUsageAndAdvanced() {
         // 改版第 c 步续（设计图 04）：第一层只留服务商、Key、用量与高级设置入口。
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("模型管理").performClick()
         composeRule.onNodeWithText("用哪家模型", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("服务商", substring = false).assertIsDisplayed()
@@ -413,7 +415,7 @@ class NestroAppSmokeTest {
     fun modelConfigurationFormShowsValidationInsteadOfSavingIncompleteData() {
         // 改版第 b 步：模型管理改走抽屉底部「连接你的应用」→ 工具目录。
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("模型管理").performClick()
         composeRule.onNodeWithText("用哪家模型").assertIsDisplayed()
         // 改版第 c 步续（设计图 04）：保存配置表单沉到「高级设置」。
@@ -429,7 +431,7 @@ class NestroAppSmokeTest {
         // 改版第 b 步：模型管理改走抽屉底部「连接你的应用」→ 工具目录。
         // 改版第 c 步续（设计图 04）：连接测试沉到「高级设置」。
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("模型管理").performClick()
         composeRule.onNodeWithText("高级设置", substring = false).performScrollTo().performClick()
 
@@ -493,7 +495,7 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithContentDescription("菜单").performClick()
         composeRule.onAllNodesWithText("手机自动化").assertCountEquals(0)
         // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performScrollTo().performClick()
+        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onAllNodesWithText("手机自动化").assertCountEquals(0)
     }
 
