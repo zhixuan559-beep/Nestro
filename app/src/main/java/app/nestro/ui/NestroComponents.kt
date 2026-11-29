@@ -417,6 +417,7 @@ private fun DrawerSectionTitle(text: String) {
 internal fun NavigationDrawerContent(
     modifier: Modifier = Modifier,
     assistantName: String,
+    customImage: ImageBitmap? = null,
     experts: List<String>,
     expertProfiles: Map<String, ExpertProfile>,
     expertTeams: List<ExpertTeam>,
@@ -484,7 +485,7 @@ internal fun NavigationDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                MascotAvatar(mascot = "capybara", avatar = "✦", name = assistantName, size = 40.dp, animated = false)
+                MascotAvatar(mascot = "capybara", avatar = "✦", name = assistantName, size = 40.dp, customImage = customImage, animated = false)
                 Text(
                     "$assistantName（主助手）",
                     color = Ink,
