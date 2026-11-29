@@ -567,12 +567,14 @@ class NestroApplication : Application() {
         }
     }
 
+    // M-1：只从工具目录移除插件工具，不再 unregister 能力描述符——unregister 会
+    // 删掉该能力的项目授权记录，导致手动授予后下次刷新又被清掉。描述符由
+    // registerInstalledGeneratedPlugins 的 registerIfAbsent 兜底；已卸载插件的
+    // 描述符残留无害（工具已不在目录，分发器不会再提供它）。
     fun refreshGeneratedPluginTools() {
         val catalog = agentToolCatalog
-        val capabilityPrefs = getSharedPreferences("nestro_local", MODE_PRIVATE)
         catalog.list().filter { it.id.startsWith("plugin.") }.forEach {
             catalog.remove(it.id)
-            CapabilityRegistryStore.unregister(capabilityPrefs, it.id)
         }
         registerInstalledGeneratedPlugins(catalog)
     }
