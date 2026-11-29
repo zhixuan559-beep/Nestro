@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import org.junit.Rule
 import org.junit.Test
+import org.junit.BeforeClass
 
 /**
  * 改版第 e 步：通话页（设计图 09/10/11）——顶栏电话键进入，三键齐全，视频去框、小窗可互换。
@@ -29,6 +30,15 @@ import org.junit.Test
  * 「电话」键 performClick 一直是通的，保持不动。生产代码本次未动。
  */
 class CallPageTest {
+    // P0 #1 首开门控：完整应用测试先把 first_run_done_v1 置 true，否则主界面永不出现（#1806）。
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun seedFirstRunDone() {
+            FirstRunGateFixtures.seedFirstRunDone()
+        }
+    }
+
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
