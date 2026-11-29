@@ -15,16 +15,26 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import org.junit.Rule
 import org.junit.Test
+import org.junit.BeforeClass
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SkillLibraryInteractionTest {
+    // P0 #1 首开门控：完整应用测试先把 first_run_done_v1 置 true，否则主界面永不出现（#1806）。
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun seedFirstRunDone() {
+            FirstRunGateFixtures.seedFirstRunDone()
+        }
+    }
+
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
     fun createsDisablesAndReEnablesALocalSkill() {
-        composeRule.activity.getSharedPreferences("nestro_local", 0).edit().clear().commit()
+        composeRule.activity.getSharedPreferences("nestro_local", 0).edit().clear().putBoolean("first_run_done_v1", true).commit()
         composeRule.activityRule.scenario.recreate()
         composeRule.waitForIdle()
 
