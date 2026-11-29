@@ -5516,6 +5516,9 @@ fun NestroApp(initialPage: String = "home") {
                         store.install(draft, catalog)
                         store.setEnabled(draft.id, true, catalog)
                         appRuntime.refreshGeneratedPluginTools()
+                        // M-1：安装并启用即顺手授予当前项目——插件工具 defaultGranted=false，
+                        // 不授权限下次派活会被能力授权拦截。refresh 之后描述符已注册，顺序成立。
+                        CapabilityRegistryStore.setGranted(prefs, activeProjectId, "plugin.${draft.id}", true)
                     }
                     result.onSuccess {
                         val updatedMessages = messages + ChatMessage(UUID.randomUUID().toString(), "assistant", chatPluginInstalledMessage(draft))
