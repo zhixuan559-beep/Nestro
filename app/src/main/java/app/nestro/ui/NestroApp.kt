@@ -3728,7 +3728,7 @@ fun NestroApp(initialPage: String = "home") {
                                             "虚拟形象",
                                             "卡皮巴拉 · ${mascotDisplaySize.title}" + if (customMascotPath != null) " · 已上传造型" else ""
                                         ) { settingsDetail = "mascot" }
-                                        SettingsRow("关于", "隐私、免责声明与开源信息") { settingsDetail = "about" }
+                                        SettingsRow("关于", "免责声明、开发者文档与意见反馈") { settingsDetail = "about" }
                                     }
                                     "phone" -> {
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -3848,13 +3848,26 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                     }
                                     "about" -> {
-                                        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text("隐私、免责声明与开源信息", color = Ink, style = MaterialTheme.typography.titleMedium)
-                                                Text("免责声明：Nestro 采用本地优先架构，会话、记忆与知识库默认保存于本机私有存储，API Key 经 Android Keystore AES-GCM 加密，不上传至任何自营后台。第三方模型接口费用、输出准确性及 Phone Agent 跨应用自动化操作风险由用户自行核验与承担。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                                Text("开源协议与致谢：本项目基于 MIT License 开源（github.com/zhixuan559-beep/Nestro）。隔离虚拟屏与设备桥接部分参考并遵循以下开源项目声明：Mika（Copyright 2026 wangzan101，Apache-2.0）、scrcpy（Copyright Genymobile / Romain Vimont，Apache-2.0）及 Android-Agent 相关开源许可。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                        // 改版第 g 步：关于页文案照 2026-11-28 定版原样进（免责声明、开发者文档、
+                                        // 二次开发与授权、意见反馈）；开发者文档直达仓库 docs 入口，反馈走系统邮件。
+                                        AboutPage(
+                                            onOpenDeveloperDocs = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse(AboutContent.DEVELOPER_DOCS_URL))
+                                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }.onFailure { status = "没有可打开开发者文档的应用" }
+                                            },
+                                            onSendFeedback = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${AboutContent.FEEDBACK_EMAIL}"))
+                                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                    )
+                                                }.onFailure { status = "没有可写信的邮件应用" }
                                             }
-                                        }
+                                        )
                                     }
                                 }
                             }
