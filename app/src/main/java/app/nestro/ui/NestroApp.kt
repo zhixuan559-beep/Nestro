@@ -411,6 +411,8 @@ fun NestroApp(initialPage: String = "home") {
     var customMascotPath by remember { mutableStateOf(loadCustomMascotPath(prefs)) }
     val customMascotBitmap = remember(customMascotPath) { loadCustomMascotBitmap(customMascotPath) }
     var showMascotFullscreen by remember { mutableStateOf(false) }
+    // 改版第 ④ 步：设置首层直填 Key 的草稿——进设置页时读当前模型的已存 Key，改完点保存即写盘。
+    var firstLayerKeyDraft by remember(activeModelProfileId) { mutableStateOf(if (activeModelProfileId.isBlank()) "" else modelRepository.readProfileKey(activeModelProfileId)) }
     var mascotHappy by remember { mutableStateOf(false) }
     var mascotLastActiveMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var mascotIdleSeconds by remember { mutableLongStateOf(0L) }
@@ -2310,7 +2312,7 @@ fun NestroApp(initialPage: String = "home") {
                             onOpenTeamChat = { teamId, teamName -> openExpertTeamChat(teamId, teamName); showDrawer = false },
                             onCreateExpert = { showDrawer = false; openCreateExpertDialog() },
                             onCreateTeam = { showDrawer = false; openCreateTeamDialog() },
-                            onNavigate = { destination -> page = destination; showDrawer = false },
+                            onNavigate = { destination -> if (destination == "settings") settingsDetail = null; page = destination; showDrawer = false },
                             onClose = { showDrawer = false }
                         )
                     }
@@ -2333,7 +2335,7 @@ fun NestroApp(initialPage: String = "home") {
                                 onOpenTeamChat = { teamId, teamName -> openExpertTeamChat(teamId, teamName); showDrawer = false },
                                 onCreateExpert = { showDrawer = false; openCreateExpertDialog() },
                                 onCreateTeam = { showDrawer = false; openCreateTeamDialog() },
-                                onNavigate = { destination -> page = destination; showDrawer = false },
+                                onNavigate = { destination -> if (destination == "settings") settingsDetail = null; page = destination; showDrawer = false },
                                 onClose = { showDrawer = false }
                             )
                         }
@@ -2374,14 +2376,15 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         val capsuleName = if (selectedExpert != "通用助手") selectedExpert else assistantDisplayName
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆形框），点头像进虚拟形象设置；
+                            // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆形框）；真机回归第 1 项：
+                            // 点头像直接进设置总页（第一层），虚拟形象设置走设置页里的「虚拟形象」行。
                             // 最大档住在顶栏下方大窗、关闭档顶栏中间彻底空（形象与名字都不出现，只留左右两个圆钮）。
                             // 最大档头像不住顶栏、住下方大窗；关闭档顶栏中间彻底空。名字胶囊只在头像在时才上贴 7dp。
                             val topAvatarVisible = mascotDisplaySize != MascotDisplaySize.Off && mascotDisplaySize != MascotDisplaySize.Max
                             if (topAvatarVisible) {
                                 Box(
-                                    Modifier.clickable { page = "settings"; settingsDetail = "mascot" }
-                                        .semantics { contentDescription = "虚拟形象设置" }
+                                    Modifier.clickable { settingsDetail = null; page = "settings" }
+                                        .semantics { contentDescription = "设置" }
                                 ) {
                                     MascotAvatar(
                                         mascot = "capybara",
@@ -2431,12 +2434,12 @@ fun NestroApp(initialPage: String = "home") {
                     }
 
                     // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
-                    // 顶栏中间只留名字胶囊。点大窗进虚拟形象设置。
+                    // 顶栏中间只留名字胶囊。点大窗进设置总页（第一层），与点头像一致。
                     if (firstRunDone && page == "home" && mascotDisplaySize == MascotDisplaySize.Max) {
                         Surface(
-                            onClick = { page = "settings"; settingsDetail = "mascot" },
+                            onClick = { settingsDetail = null; page = "settings" },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                                .semantics { contentDescription = "虚拟形象设置" },
+                                .semantics { contentDescription = "设置" },
                             shape = RoundedCornerShape(24.dp),
                             color = Card2,
                             border = BorderStroke(1.dp, Line),
@@ -2460,7 +2463,8 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
 
-                    // 改版第 f 步：聊天旁小窗点开的全屏放大模式——同一只吉祥物、同一状态，点按任意处关闭。
+                    // 改版第 f 步：虚拟形象全屏放大模式——同一只吉祥物、同一状态，点按任意处关闭；
+                    // 入口在设置 › 虚拟形象 › 全屏看看（第 ④ 步：主界面常态不再放悬浮小窗）。
                     if (showMascotFullscreen) {
                         Dialog(
                             onDismissRequest = { showMascotFullscreen = false },
@@ -2867,39 +2871,8 @@ fun NestroApp(initialPage: String = "home") {
                             conversationVirtualSession?.let { session ->
                                 PhoneAgentPreviewWindow(session, onExpand = { page = "phone-agent" })
                             }
-                            // 改版第 f 步：聊天旁小窗（设计图 12）——同一只吉祥物的放大模式，状态与顶栏一致；
-                            // 点开全屏（与视频全屏同一只），关闭档不显示。
-                            if (mascotDisplaySize != MascotDisplaySize.Off) {
-                                Surface(
-                                    onClick = { showMascotFullscreen = true },
-                                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp)
-                                        .semantics { contentDescription = "虚拟形象小窗" },
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = Card,
-                                    border = BorderStroke(1.dp, Line),
-                                    shadowElevation = 6.dp
-                                ) {
-                                    Column(
-                                        Modifier.padding(10.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        MascotAvatar(
-                                            mascot = "capybara",
-                                            avatar = "✦",
-                                            name = assistantDisplayName,
-                                            size = 76.dp,
-                                            state = mascotState,
-                                            customImage = customMascotBitmap,
-                                        )
-                                        Text(
-                                            "${mascotState.label} · 点我全屏",
-                                            color = Muted,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                            }
+                            // 改版第 ④ 步：主界面常态不再放悬浮小窗（2026-11-29 Adrian：缩小窗只在通话时出现；
+                            // 通话时的小窗视角在通话页里，点小窗互换大小，不受影响）。全屏入口改走设置 › 虚拟形象 › 全屏看看。
                             }
                         }
                         // 改版第 c 步：资料页（设计图 03）——模型与用量、专家、技能、应用、电话、
@@ -2929,7 +2902,7 @@ fun NestroApp(initialPage: String = "home") {
                                     prefs.edit().putBoolean(AutoBackupScheduler.PREF_KEY, enabled).apply()
                                     AutoBackupScheduler.ensureScheduled(context)
                                 },
-                                onNavigate = { destination -> page = destination },
+                                onNavigate = { destination -> if (destination == "settings") settingsDetail = null; page = destination },
                                 customImage = customMascotBitmap,
                             )
                         }
@@ -3889,7 +3862,55 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                                 when (settingsDetail) {
                                     null -> {
-                                        SettingsRow("模型", config.model.ifBlank { "还没配置模型" }) { page = "models" }
+                                        SettingsRow(
+                                            "模型",
+                                            when {
+                                                config.model.isBlank() -> "还没配置模型"
+                                                activeModelProfileId.isNotBlank() && modelRepository.readProfileKey(activeModelProfileId).isNotBlank() -> "${config.model} · Key 已填"
+                                                else -> "${config.model} · Key 未填"
+                                            }
+                                        ) { page = "models" }
+                                        // 改版第 ④ 步：Key 首层直填——不用进模型页也能填/改当前模型的 API Key；
+                                        // 没配模型时不显示这一块，点上面「模型」行先加配置。
+                                        if (activeModelProfileId.isNotBlank()) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text("API Key", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                                Text(
+                                                    if (config.apiKey.isNotBlank()) "当前模型的 Key 已填，可直接改；保存后立即生效。" else "当前模型还没填 Key，填上就能直接派活。",
+                                                    color = Muted, style = MaterialTheme.typography.bodySmall
+                                                )
+                                                OutlinedTextField(
+                                                    value = firstLayerKeyDraft,
+                                                    onValueChange = { firstLayerKeyDraft = it },
+                                                    label = { Text("API Key") },
+                                                    placeholder = { Text("粘贴 Key") },
+                                                    visualTransformation = PasswordVisualTransformation(),
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                                    singleLine = true,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                                Button(
+                                                    onClick = {
+                                                        val trimmedKey = firstLayerKeyDraft.trim()
+                                                        if (trimmedKey.isBlank()) {
+                                                            status = "请先填写 API Key"
+                                                        } else {
+                                                            modelRepository.writeProfileKey(activeModelProfileId, trimmedKey)
+                                                            val activeProfile = modelProfiles.firstOrNull { it.id == activeModelProfileId }
+                                                            if (activeProfile != null) {
+                                                                modelRegistry = modelRegistry.upsertLegacyProfile(activeProfile, keyAvailable = true, enableKey = true)
+                                                                modelRepository.saveRegistry(modelRegistry)
+                                                            }
+                                                            config = ModelConfig(config.baseUrl, config.model, trimmedKey)
+                                                            modelRepository.writeActiveConfig(config)
+                                                            status = "API Key 已保存，可直接派活"
+                                                        }
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg)
+                                                ) { Text("保存 Key") }
+                                            }
+                                            HorizontalDivider(color = Line)
+                                        }
                                         SettingsRow("已连接的服务", "连接外部工具服务（MCP）") { page = "tools" }
                                         SettingsRow("手机控制", "虚拟屏与无障碍授权") { settingsDetail = "phone" }
                                         SettingsRow("记忆与备份", "本地数据备份") { settingsDetail = "backup" }
@@ -4016,6 +4037,9 @@ fun NestroApp(initialPage: String = "home") {
                                         SettingsRow("上传自己的造型图", "用你自己的图当形象，享受同套状态动作；只存本机") {
                                             mascotImagePickerLauncher.launch("image/*")
                                         }
+                                        // 改版第 ④ 步：全屏入口搬到这里——主界面常态不再放悬浮小窗，
+                                        // 想放大看吉祥物从设置 › 虚拟形象 › 全屏看看进（通话时的小窗视角在通话页里，不受影响）。
+                                        SettingsRow("全屏看看", "把虚拟形象放大到全屏，点按任意处关闭") { showMascotFullscreen = true }
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Text("框是圆的，边框淡淡的、带一点暖色阴影，它在框里眨眼、聆听、敲键盘，像养在窗台上的一只小宠物。", color = Muted, style = MaterialTheme.typography.bodySmall)
