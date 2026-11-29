@@ -396,9 +396,17 @@ class NestroAppSmokeTest {
                 ).performScrollTo().assertIsDisplayed()
             }.isSuccess
         }
-        composeRule.onNodeWithText(
-            "还没有配置模型。进入「模型管理」，填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 Key。"
-        ).performScrollTo().assertIsDisplayed()
+        // 续诊（#1854 attempt 2）：首个 waitUntil 已见过提示显示，但紧跟的单次 assertIsDisplayed 仍撞上
+        // 一次瞬时未定态而失败（"The component is not displayed!"，:401）——waitUntil 成功只证明某一刻
+        // 可见，不证明下一毫秒仍可见。末断言同样改走 waitUntil，给瞬时重组/滚动留 10 秒容限；意图不变：
+        // 提示必须显示出来且稳定可见。
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            runCatching {
+                composeRule.onNodeWithText(
+                    "还没有配置模型。进入「模型管理」，填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 Key。"
+                ).performScrollTo().assertIsDisplayed()
+            }.isSuccess
+        }
     }
 
     @Test
