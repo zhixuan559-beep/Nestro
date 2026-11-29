@@ -2304,6 +2304,7 @@ fun NestroApp(initialPage: String = "home") {
                         NavigationDrawerContent(
                             modifier = Modifier.fillMaxSize(),
                             assistantName = assistantDisplayName,
+                            customImage = customMascotBitmap,
                             experts = experts,
                             expertProfiles = expertProfiles,
                             expertTeams = expertTeams,
@@ -2327,6 +2328,7 @@ fun NestroApp(initialPage: String = "home") {
                             NavigationDrawerContent(
                                 modifier = Modifier.width(adaptiveDrawerWidth).fillMaxHeight(),
                                 assistantName = assistantDisplayName,
+                                customImage = customMascotBitmap,
                                 experts = experts,
                                 expertProfiles = expertProfiles,
                                 expertTeams = expertTeams,
