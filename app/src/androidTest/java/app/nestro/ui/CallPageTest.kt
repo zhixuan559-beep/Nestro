@@ -107,14 +107,16 @@ class CallPageTest {
         openCallPage()
         clickCallButton("视频")
         waitTextExists("关视频")
-        waitTextExists("你的画面")
-        // 点小窗互换：大窗变成你的画面，小窗变成吉祥物并带「点我互换」。
+        // P0 #2：测试模拟器无摄像头权限，自拍区如实提示需要权限，不拿占位文字冒充画面。
+        waitTextExists("需要摄像头权限")
+        waitTextExists("允许摄像头")
+        // 点小窗互换：大窗变成自拍区（仍是权限提示），小窗变成吉祥物并带「点我互换」。
         clickCallButton("切换大小")
-        waitTextExists("你的画面（已放大）")
+        waitTextExists("需要摄像头权限")
         waitTextExists("点我互换")
         // 再点小窗换回来。
         clickCallButton("切换大小")
-        waitTextExists("你的画面")
+        waitTextExists("需要摄像头权限")
         // 关视频回语音模式。
         clickCallButton("视频")
         waitTextExists("视频")
