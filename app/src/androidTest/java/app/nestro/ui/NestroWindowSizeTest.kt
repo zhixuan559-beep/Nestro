@@ -83,9 +83,15 @@ class NestroWindowSizeTest {
                     waitForNodeWithContentDescription("菜单")
                     composeRule.onNodeWithContentDescription("菜单").performClick()
                 }
-                composeRule.onNodeWithText(navigationLabel, substring = true)
-                    .performScrollTo()
-                    .performClick()
+                // 真机回归第 9 项（#1861）：「连接你的应用」已钉在抽屉底部、不随列表滚动，
+                // performScrollTo 要求可滚动祖先，在钉死行上抛错；钉死行直接点，其余行仍先滚后点。
+                if (navigationLabel == "连接你的应用") {
+                    composeRule.onNodeWithText(navigationLabel, substring = true).performClick()
+                } else {
+                    composeRule.onNodeWithText(navigationLabel, substring = true)
+                        .performScrollTo()
+                        .performClick()
+                }
                 composeRule.waitForIdle()
                 println("NestroWindowSizeTest checking size=$size destination=$navigationLabel title=$pageTitle")
                 // 页面切换是异步的，标题在断言瞬间可能尚未完成显示；等它真正显示出来再断言，避免时序抖动。
