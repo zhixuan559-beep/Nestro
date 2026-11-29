@@ -6,6 +6,7 @@ import app.nestro.phone.PhoneAgentPlanner
 import app.nestro.phone.PhoneAgentService
 import app.nestro.phone.MainScreenPhoneAgentExecutionEnvironment
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
+import app.nestro.phone.isPhoneAgentAccessibilityEnabled
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -41,13 +42,8 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
     var taskLogs by remember { mutableStateOf(emptyMap<String, List<app.nestro.data.PhoneAgentTaskLogEntity>>()) }
     var taskClarifications by remember { mutableStateOf(emptyMap<String, String>()) }
     var taskMessage by remember { mutableStateOf("") }
-    val enabledServices = Settings.Secure.getString(
-        context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-    ).orEmpty()
-    val serviceEnabled = enabledServices.contains(
-        context.packageName + "/app.nestro.phone.PhoneAgentService",
-        ignoreCase = true
-    )
+    // P1-7(b)：与首页横幅共用同一个无障碍读取函数，避免两处手写服务名漂移。
+    val serviceEnabled = isPhoneAgentAccessibilityEnabled(context)
     val grantUntil = prefs.getLong("phone_task_grant_until", 0L)
     val hasTaskGrant = grantUntil > System.currentTimeMillis()
     val hasSingleGrant = prefs.getBoolean("phone_single_grant", false)
