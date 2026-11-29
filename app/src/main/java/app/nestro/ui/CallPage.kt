@@ -8,6 +8,10 @@ import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.LifecycleCameraController
+import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -60,7 +64,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.LifecycleOwner
 import app.nestro.speech.OpenAiRealtimeVoiceProvider
 import app.nestro.speech.RealtimeVoiceAudioController
 import app.nestro.speech.RealtimeVoiceListener
@@ -69,7 +76,9 @@ import app.nestro.speech.SpeechAudio
 import app.nestro.speech.SpeechProviderConfigStore
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -79,7 +88,21 @@ internal fun formatCallDuration(totalSeconds: Int): String {
     return "%02d:%02d".format(Locale.ROOT, safe / 60, safe % 60)
 }
 
-private enum class CallConnectionStatus {
+/** 通话副标题（纯函数，便于单测）：未接通时不显示时长、不谎称「正在通话」（P0 #2）。 */
+internal fun callSubtitle(
+    status: CallConnectionStatus,
+    durationText: String,
+    audioStateText: String,
+    error: String,
+): String = when (status) {
+    CallConnectionStatus.NOT_CONFIGURED -> "未配置语音服务"
+    CallConnectionStatus.CONNECTING -> "正在连接语音服务…"
+    CallConnectionStatus.CONNECTED -> "正在通话 · $durationText · $audioStateText"
+    CallConnectionStatus.DISCONNECTED -> "语音连接已断开 · $durationText"
+    CallConnectionStatus.ERROR -> error.ifBlank { "语音连接失败" }
+}
+
+internal enum class CallConnectionStatus {
     NOT_CONFIGURED, CONNECTING, CONNECTED, DISCONNECTED, ERROR
 }
 
@@ -89,6 +112,8 @@ private enum class CallConnectionStatus {
  * 视频界面去框——虚拟形象直接落画面里不加卡片框，用户小窗浮在右上，点小窗互换大小。
  * 语音通话走既有实时语音通道（OpenAiRealtimeVoiceProvider + RealtimeVoiceAudioController），
  * 未配置语音服务时只显示界面并引导去配置，不编造已接通的假状态。
+ * 视频自拍走 CameraX 前置摄像头（P0 #2）：点视频键才开摄像头，无权限/无摄像头时如实提示，
+ * 不拿占位文字冒充画面；通话计时只在真正接通后走。
  */
 @Composable
 fun CallPage(
@@ -112,6 +137,15 @@ fun CallPage(
     var connectionStatus by remember { mutableStateOf(CallConnectionStatus.NOT_CONFIGURED) }
     var connectionError by remember { mutableStateOf("") }
     var transcript by remember { mutableStateOf("") }
+    // P0 #2：视频自拍摄像头状态。cameraAvailable：null=未探查、true=有前置摄像头、false=无可用摄像头。
+    var cameraPermissionGranted by remember {
+        mutableStateOf(
+            context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var cameraAvailable by remember { mutableStateOf<Boolean?>(null) }
+    var cameraReady by remember { mutableStateOf(false) }
+    val cameraController = remember { LifecycleCameraController(context) }
 
     fun connectRealtime() {
         val config = providerStore.read()
@@ -197,6 +231,51 @@ fun CallPage(
         }
     }
 
+    // P0 #2：摄像头权限只在用户点「允许摄像头」时申请，不进视频模式就弹系统框。
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        cameraPermissionGranted = granted
+    }
+
+    // P0 #2：进视频模式且有权限时，先探查前置摄像头是否存在（无摄像头设备不硬绑）。
+    LaunchedEffect(videoEnabled, cameraPermissionGranted) {
+        if (!videoEnabled || !cameraPermissionGranted) {
+            cameraAvailable = null
+            return@LaunchedEffect
+        }
+        cameraAvailable = withContext(Dispatchers.IO) {
+            runCatching {
+                ProcessCameraProvider.getInstance(context).get()
+                    .hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+            }.getOrDefault(false)
+        }
+    }
+
+    // P0 #2：有前置摄像头时把控制器绑到当前 Lifecycle；离视频模式即解绑，离开页面也解绑。
+    DisposableEffect(videoEnabled, cameraPermissionGranted, cameraAvailable) {
+        var bound = false
+        if (videoEnabled && cameraPermissionGranted && cameraAvailable == true) {
+            val owner = context as? LifecycleOwner
+            if (owner != null &&
+                context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            ) {
+                cameraController.cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA
+                try {
+                    cameraController.bindToLifecycle(owner)
+                    cameraReady = true
+                    bound = true
+                } catch (error: Throwable) {
+                    cameraAvailable = false
+                }
+            }
+        }
+        onDispose {
+            cameraReady = false
+            if (bound) runCatching { cameraController.unbind() }
+        }
+    }
+
     LaunchedEffect("call-connect") {
         if (providerStore.read() == null) {
             connectionStatus = CallConnectionStatus.NOT_CONFIGURED
@@ -206,8 +285,9 @@ fun CallPage(
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    LaunchedEffect("call-timer") {
-        while (true) {
+    // P0 #2：计时器只在真正接通后走——未配置/连接中不计时，不编造已接通的时长。
+    LaunchedEffect(connectionStatus) {
+        while (connectionStatus == CallConnectionStatus.CONNECTED) {
             delay(1_000)
             callSeconds++
         }
@@ -237,13 +317,7 @@ fun CallPage(
 
     val audioStateText = if (muted) "已静音" else "免提中"
     val durationText = formatCallDuration(callSeconds)
-    val subtitle = when (connectionStatus) {
-        CallConnectionStatus.NOT_CONFIGURED -> "正在通话 · $durationText · $audioStateText"
-        CallConnectionStatus.CONNECTING -> "正在连接语音服务… · $durationText"
-        CallConnectionStatus.CONNECTED -> "正在通话 · $durationText · $audioStateText"
-        CallConnectionStatus.DISCONNECTED -> "语音连接已断开 · $durationText"
-        CallConnectionStatus.ERROR -> connectionError.ifBlank { "语音连接失败" }
-    }
+    val subtitle = callSubtitle(connectionStatus, durationText, audioStateText, connectionError)
 
     // 改版第 f 步：通话页吉祥物状态与顶栏/小窗一致——接通后说话、连接中思考、其余待机。
     val callMascotState = when (connectionStatus) {
@@ -278,14 +352,16 @@ fun CallPage(
                         )
                     }
                 } else {
-                    Box(
-                        Modifier.fillMaxSize().background(Color(0xFFECECEE)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("你的画面（已放大）", color = Muted, style = MaterialTheme.typography.bodyMedium)
-                    }
+                    // 互换后：大窗是用户自己的摄像头画面（P0 #2，真实预览，非占位文字）。
+                    SelfCameraView(
+                        controller = cameraController,
+                        cameraReady = cameraReady,
+                        cameraPermissionGranted = cameraPermissionGranted,
+                        cameraAvailable = cameraAvailable,
+                        modifier = Modifier.fillMaxSize().background(Color(0xFFECECEE)),
+                    )
                 }
-                // 用户小窗（右上），点按互换大小；自拍画面暂为占位（与设计图一致），摄像头接入另起一步。
+                // 用户小窗（右上），点按互换大小；未互换时小窗是摄像头画面。
                 Box(
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp)
                         .size(92.dp, 128.dp)
@@ -297,7 +373,13 @@ fun CallPage(
                     contentAlignment = Alignment.Center
                 ) {
                     if (!swapped) {
-                        Text("你的画面", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        SelfCameraView(
+                            controller = cameraController,
+                            cameraReady = cameraReady,
+                            cameraPermissionGranted = cameraPermissionGranted,
+                            cameraAvailable = cameraAvailable,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     } else {
                         MascotFullscreenImage(
                             state = callMascotState,
@@ -346,6 +428,19 @@ fun CallPage(
                 maxLines = 3
             )
         }
+        if (videoEnabled && !cameraPermissionGranted) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "视频模式已开，但还没有摄像头权限：允许后小窗显示你的真实画面",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 24.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                Text("允许摄像头")
+            }
+        }
         if (connectionStatus == CallConnectionStatus.NOT_CONFIGURED) {
             Spacer(Modifier.height(16.dp))
             Text(
@@ -392,6 +487,47 @@ fun CallPage(
                 }
             )
         }
+    }
+}
+
+/**
+ * 自拍画面（P0 #2）：有权限且有前置摄像头时显示 CameraX 真实预览；
+ * 无权限/无摄像头/启动中时如实显示文字状态，不拿占位文字冒充画面。
+ * 大窗与小窗共用这一个实现，互换时只是换位置。
+ */
+@Composable
+private fun SelfCameraView(
+    controller: LifecycleCameraController,
+    cameraReady: Boolean,
+    cameraPermissionGranted: Boolean,
+    cameraAvailable: Boolean?,
+    modifier: Modifier = Modifier,
+) {
+    if (cameraReady) {
+        AndroidView(
+            factory = { context ->
+                PreviewView(context).apply {
+                    this.controller = controller
+                    scaleType = PreviewView.ScaleType.FILL_CENTER
+                }
+            },
+            modifier = modifier,
+        )
+        return
+    }
+    val fallbackText = when {
+        !cameraPermissionGranted -> "需要摄像头权限"
+        cameraAvailable == false -> "摄像头不可用"
+        else -> "正在启动摄像头…"
+    }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Text(
+            fallbackText,
+            color = Muted,
+            style = MaterialTheme.typography.labelSmall,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(6.dp),
+        )
     }
 }
 
