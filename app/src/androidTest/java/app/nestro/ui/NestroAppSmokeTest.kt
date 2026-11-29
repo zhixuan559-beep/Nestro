@@ -22,8 +22,18 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeUp
 import org.junit.Rule
 import org.junit.Test
+import org.junit.BeforeClass
 
 class NestroAppSmokeTest {
+    // P0 #1 首开门控：完整应用测试先把 first_run_done_v1 置 true，否则主界面永不出现（#1806）。
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun seedFirstRunDone() {
+            FirstRunGateFixtures.seedFirstRunDone()
+        }
+    }
+
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
@@ -203,6 +213,7 @@ class NestroAppSmokeTest {
         composeRule.activity.getSharedPreferences("nestro_local", 0)
             .edit()
             .clear()
+            .putBoolean("first_run_done_v1", true)
             .commit()
         composeRule.activityRule.scenario.recreate()
         composeRule.waitForIdle()
