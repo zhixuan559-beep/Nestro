@@ -2160,7 +2160,7 @@ fun NestroApp(initialPage: String = "home") {
     ) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Box(Modifier.fillMaxSize()) {
-                if (drawerMounted && screenWidthDp < 600) {
+                if (firstRunDone && drawerMounted && screenWidthDp < 600) {
                     AnimatedVisibility(
                         visible = showDrawer,
                         enter = slideInHorizontally(animationSpec = tween(NestroMotion.DRAWER_IN)) { -it } + fadeIn(tween(NestroMotion.FADE_IN)),
@@ -2183,7 +2183,7 @@ fun NestroApp(initialPage: String = "home") {
                     }
                 } else {
                 Row(Modifier.fillMaxSize()) {
-                    if (drawerMounted && screenWidthDp >= 600) {
+                    if (firstRunDone && drawerMounted && screenWidthDp >= 600) {
                         AnimatedVisibility(
                             visible = showDrawer,
                             enter = expandHorizontally(animationSpec = tween(NestroMotion.DRAWER_IN), expandFrom = Alignment.Start) + fadeIn(tween(NestroMotion.FADE_IN)),
@@ -2221,7 +2221,8 @@ fun NestroApp(initialPage: String = "home") {
                         idleSeconds = mascotIdleSeconds,
                         celebrating = mascotHappy,
                     )
-                    if (page != "call") Row(
+                    // 首开未完成时（设计图 06 干净门控）：顶栏、抽屉、大窗与横幅都不出现，首开页独占整屏。
+                    if (firstRunDone && page != "call") Row(
                         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -2296,7 +2297,7 @@ fun NestroApp(initialPage: String = "home") {
 
                     // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
                     // 顶栏中间只留名字胶囊。点大窗进虚拟形象设置。
-                    if ((page == "home" || page == "chat") && mascotDisplaySize == MascotDisplaySize.Max) {
+                    if (firstRunDone && (page == "home" || page == "chat") && mascotDisplaySize == MascotDisplaySize.Max) {
                         Surface(
                             onClick = { page = "settings"; settingsDetail = "mascot" },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
@@ -2353,7 +2354,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
 
-                    if ((page == "home" || page == "chat") && app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active == null) {
+                    if (firstRunDone && (page == "home" || page == "chat") && app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active == null) {
                         Surface(
                             color = Card2,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = adaptiveContentPadding, vertical = 4.dp),
