@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -362,8 +363,11 @@ fun CallPage(
                     )
                 }
                 // 用户小窗（右上），点按互换大小；未互换时小窗是摄像头画面。
+                // 通话页全屏也要吃系统 insets（真机回归第 6 项同款）：之前只有 16dp 顶垫，
+                // 全面屏下小窗顶缘会压进状态栏区（设计图 10 是状态栏＋16dp 间隙）；现吃
+                // statusBarsPadding 再加 16dp，顶缘＝状态栏高＋16dp。
                 Box(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 16.dp)
+                    modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 16.dp, end = 16.dp)
                         .size(92.dp, 128.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(Color(0xFFE9E9EA))
@@ -403,8 +407,12 @@ fun CallPage(
             }
         } else {
             // 语音模式（设计图 09）：卡皮巴拉本尊住圆框。
-            Spacer(Modifier.height(66.dp))
-            Box(Modifier.shadow(18.dp, CircleShape)) {
+            // 顶部间距从系统 insets 派生（真机回归第 6 项同款，不靠目测硬编码）：
+            // 之前是 66dp 固定垫，全面屏下仍在状态栏下方但不是从安全区算出来的；
+            // 现吃 statusBarsPadding 再加 42dp——标准机状态栏约 24dp，合计 66dp，
+            // 与设计图 09 一致；状态栏更高的机器自动往下让。
+            Spacer(Modifier.statusBarsPadding().height(42.dp))
+            Box(Modifier.shadow(18.dp, CircleShape).semantics { contentDescription = "通话头像" }) {
                 MascotAvatar(mascot = "capybara", avatar = "✦", name = calleeName, size = 150.dp, state = callMascotState, customImage = customImage)
             }
         }
