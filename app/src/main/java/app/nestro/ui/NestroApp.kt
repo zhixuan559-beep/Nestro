@@ -15,6 +15,10 @@ import app.nestro.data.allVersions
 import app.nestro.data.ChatRequestExecutionRequest
 import app.nestro.data.ChatResponseStatus
 import app.nestro.data.isCreationIntent
+import app.nestro.data.GeneratedPluginDraftTransport
+import app.nestro.data.GeneratedPluginFactory
+import app.nestro.data.GeneratedPluginPackage
+import app.nestro.data.GeneratedPluginStore
 import app.nestro.data.ConversationRecord
 import app.nestro.data.ConversationPreferencesStore
 import app.nestro.data.ProjectRecord
@@ -555,6 +559,8 @@ fun NestroApp(initialPage: String = "home") {
     var skillDraftName by expertAssetsUiState.skillDraftName
     var skillDraftPrompt by expertAssetsUiState.skillDraftPrompt
     var showSkillDialog by expertAssetsUiState.showSkillDialog
+    var generatedPluginDraft by expertAssetsUiState.generatedPluginDraft
+    var pluginDraftError by expertAssetsUiState.pluginDraftError
     var selectedExpert by expertCatalogUiState.selectedExpert
     val expertWorkspaceUiState = remember(prefs) { ExpertWorkspaceUiState(prefs) }
     var expertDraft by expertWorkspaceUiState.expertDraft
@@ -1571,7 +1577,27 @@ fun NestroApp(initialPage: String = "home") {
             val existingNames = if (creationKind == "expert") experts.joinToString("、") else skills.keys.joinToString("、")
             scope.launch {
                 try {
-                val generated = runCatchingCancellable {
+                // P0 #3：技能先走可执行插件线——模型把需求编成声明式插件 JSON，校验通过后打开预览，
+                // 安装并启用即注册为 plugin.* 工具，下次派活可直接调用；走不通（需求无法编成现有
+                // 工具组合等）时回落到提示词技能，保持旧行为，不让用户空手而归。专家仍走提示词草案。
+                val pluginGenerated = if (creationKind == "skill") runCatchingCancellable {
+                    withContext(Dispatchers.IO) {
+                        GeneratedPluginFactory(
+                            GeneratedPluginDraftTransport { configs, history, systemPrompt, onUsage ->
+                                appRuntime.chatExecutionService.completeWithFallback(
+                                    configs, history, systemPrompt, onUsage = onUsage
+                                )
+                            }
+                        ).generate(
+                            request = prompt,
+                            existingPluginIds = GeneratedPluginStore(appRuntime).list().map { it.id }.toSet(),
+                            discovery = appRuntime.agentToolCatalog,
+                            configs = requestModelConfigs,
+                            onUsage = recordModelUsage
+                        )
+                    }
+                } else null
+                val generated = if (pluginGenerated != null && pluginGenerated.isSuccess) null else runCatchingCancellable {
                     withContext(Dispatchers.IO) {
                         appRuntime.capabilityDraftCoordinator.generate(
                             kind = creationKind,
@@ -1584,13 +1610,18 @@ fun NestroApp(initialPage: String = "home") {
                 }
                 val assistantText = when {
                     stopRequested -> "能力设计已停止。"
-                    generated.isSuccess -> "草案已生成，已打开预览。你可以修改指令，确认后才会保存。"
-                    else -> "生成失败：${generated.exceptionOrNull()?.message ?: "请检查模型是否支持正常文本回复"}"
+                    pluginGenerated != null && pluginGenerated.isSuccess -> "可执行技能草案已生成，已打开预览。检查步骤后安装并启用，下次派活就能直接调用它。"
+                    generated != null && generated.isSuccess -> "草案已生成，已打开预览。你可以修改指令，确认后才会保存。"
+                    else -> "生成失败：${generated?.exceptionOrNull()?.message ?: pluginGenerated?.exceptionOrNull()?.message ?: "请检查模型是否支持正常文本回复"}"
                 }
                 val completedHistory = requestHistory + ChatMessage(UUID.randomUUID().toString(), "assistant", assistantText)
                 conversations = ConversationPreferencesStore.saveConversationMessages(prefs, requestConversationId, completedHistory, requestProjectId, conversations)
                 if (activeConversationId == requestConversationId) messages = completedHistory
-                if (!stopRequested && generated.isSuccess) {
+                if (!stopRequested && pluginGenerated != null && pluginGenerated.isSuccess) {
+                    generatedPluginDraft = pluginGenerated.getOrThrow()
+                    pluginDraftError = ""
+                    status = "草案待你确认"
+                } else if (!stopRequested && generated != null && generated.isSuccess) {
                     val definition = generated.getOrThrow()
                     if (creationKind == "expert") {
                         expertDraft = definition.first
@@ -5396,6 +5427,50 @@ fun NestroApp(initialPage: String = "home") {
         )
     }
 
+    // P0 #3：聊天一句话自创技能的可执行插件草案预览。确认后安装并启用，注册为 plugin.* 工具。
+    if (generatedPluginDraft != null) {
+        val draft = generatedPluginDraft!!
+        AlertDialog(
+            onDismissRequest = { generatedPluginDraft = null; pluginDraftError = "" },
+            title = { Text("安装可执行技能") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${draft.name} · ${draft.id} · v${draft.version}", style = MaterialTheme.typography.titleMedium)
+                    Text(draft.description, style = MaterialTheme.typography.bodySmall)
+                    Text("输入参数：${draft.inputs.joinToString { it.name + if (it.required) "（必填）" else "（可选）" }}", style = MaterialTheme.typography.bodySmall)
+                    draft.steps.forEachIndexed { index, step ->
+                        Text("${index + 1}. ${step.id} → ${step.toolId}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("安全边界：不执行任意代码；只组合现有已注册工具；高风险步骤仍需你确认。", style = MaterialTheme.typography.bodySmall)
+                    Text("安装后即启用，注册为工具 plugin.${draft.id}，下次派活可以直接调用；在插件中心可停用或卸载。", style = MaterialTheme.typography.bodySmall)
+                    if (pluginDraftError.isNotBlank()) Text(pluginDraftError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val result = runCatching {
+                        val catalog = appRuntime.agentToolCatalog
+                        val store = GeneratedPluginStore(appRuntime)
+                        store.install(draft, catalog)
+                        store.setEnabled(draft.id, true, catalog)
+                        appRuntime.refreshGeneratedPluginTools()
+                    }
+                    result.onSuccess {
+                        val updatedMessages = messages + ChatMessage(UUID.randomUUID().toString(), "assistant", chatPluginInstalledMessage(draft))
+                        conversations = ConversationPreferencesStore.saveConversationMessages(prefs, activeConversationId, updatedMessages, activeProjectId, conversations)
+                        messages = updatedMessages
+                        generatedPluginDraft = null
+                        pluginDraftError = ""
+                        status = "技能已安装并启用"
+                    }.onFailure {
+                        pluginDraftError = it.message ?: "安装失败"
+                    }
+                }) { Text("安装并启用", color = Mint) }
+            },
+            dismissButton = { TextButton(onClick = { generatedPluginDraft = null; pluginDraftError = "" }) { Text("丢弃") } }
+        )
+    }
+
     if (pendingTeamBundle != null) {
         val bundle = pendingTeamBundle!!
         AlertDialog(
@@ -6360,4 +6435,8 @@ fun NestroApp(initialPage: String = "home") {
 }
 
 private fun jsonStringList(array: JSONArray?): List<String> = array?.let { value -> (0 until value.length()).mapNotNull { value.optString(it).takeIf(String::isNotBlank) }.take(20) }.orEmpty()
+
+/** P0 #3：聊天一句话自创技能安装并启用后，在对话里确认它已是可调用的工具。 */
+internal fun chatPluginInstalledMessage(plugin: GeneratedPluginPackage): String =
+    "已安装并启用「${plugin.name}」，下次派活可以直接调用它（工具 plugin.${plugin.id}，插件中心可停用或卸载）。"
 
