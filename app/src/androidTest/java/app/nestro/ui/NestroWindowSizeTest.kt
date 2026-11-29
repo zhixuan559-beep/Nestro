@@ -142,6 +142,13 @@ class NestroWindowSizeTest {
     // targetSdk 35 下系统强制全面屏，顶栏不吃 insets 时头像 top 只有 Row 的 2dp
     // 垂直内边距，必然撞进状态栏/挖孔区；吃 insets 后 top 应不小于状态栏高。
     // 允差 2dp：呼吸/倾斜的 graphicsLayer 会让头像布局上缘浮动约 1dp 以内。
+    // 坐标系注意（#1858 唯一失败根因）：头像 top 必须用 boundsInWindow（窗口坐标），
+    // 不能用 boundsInRoot。测试 activity 不是全面屏窗口，decor 已把内容区顶到状态栏
+    // 下方、同时把 statusBars insets 消费掉——此时 statusBarsPadding 是空操作，
+    // boundsInRoot.top 只有 Row 的 2dp（实测 5.0px），而 decorView.rootWindowInsets
+    // 读到的却是窗口级原始状态栏高 63px，两边根本不是同一坐标系。窗口坐标下头像
+    // top = 状态栏高 + 2dp，两边口径一致；真机全面屏时 statusBarsPadding 同样把
+    // 头像顶到状态栏高之下，同一断言在两种窗口模式下都成立。
     @Test(timeout = 300_000)
     fun topBarStaysBelowStatusBarAndCutout() {
         // createComposeRule() 没有 activity 属性：用 LocalView.current 抓承载组合的
@@ -158,8 +165,9 @@ class NestroWindowSizeTest {
         assertTrue("测试环境应有状态栏高度，否则本用例无法验证顶栏是否避开挖孔", statusBarPx > 0)
         // 本项目 Compose 版本没有单节点 fetchSemanticsNode() 扩展（#1857 编译失败）：
         // 走全仓通用的集合版 fetchSemanticsNodes().first()。
+        // 坐标系用 boundsInWindow（窗口坐标，见上文 #1858 注释），不是 boundsInRoot。
         val avatarTopPx = composeRule.onAllNodesWithContentDescription("设置")
-            .fetchSemanticsNodes().first().boundsInRoot.top
+            .fetchSemanticsNodes().first().boundsInWindow.top
         val tolerancePx = with(composeRule.density) { 2.dp.toPx() }
         assertTrue(
             "顶栏头像 top=${avatarTopPx}px 应不小于状态栏高 ${statusBarPx}px（允差 ${tolerancePx}px）",
