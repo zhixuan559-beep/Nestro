@@ -2351,6 +2351,9 @@ fun NestroApp(initialPage: String = "home") {
                     // 卡皮巴拉本尊住圆形框里随状态动，大小五档在设置 › 虚拟形象里选。
                     // 改版第 e 步：通话页（设计图 09/10/11）全屏独占，不显示聊天顶栏。
                     // 改版第 f 步：顶栏吉祥物状态——用户输入时聆听、计划执行时干活、忙碌时思考、刚完成时开心、久置时打盹。
+                    // 真机回归第 6 项：顶栏吃系统 insets——targetSdk 35 下系统强制全面屏，
+                    // 内容会画到状态栏/挖孔下面；statusBarsPadding 让整条顶栏按系统安全区下移，
+                    // 吉祥物完整落在挖孔下方，不许靠目测硬编码偏移。
                     val mascotState = deriveMascotState(
                         userTyping = draft.isNotBlank(),
                         busy = busy,
@@ -2360,7 +2363,7 @@ fun NestroApp(initialPage: String = "home") {
                     )
                     // 首开未完成时（设计图 06 干净门控）：顶栏、抽屉、大窗与横幅都不出现，首开页独占整屏。
                     if (firstRunDone && page != "call") Row(
-                        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 2.dp),
+                        Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
