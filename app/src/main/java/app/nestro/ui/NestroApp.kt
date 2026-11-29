@@ -2376,7 +2376,9 @@ fun NestroApp(initialPage: String = "home") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆形框），点头像进虚拟形象设置；
                             // 最大档住在顶栏下方大窗、关闭档顶栏中间彻底空（形象与名字都不出现，只留左右两个圆钮）。
-                            if (mascotDisplaySize != MascotDisplaySize.Off && mascotDisplaySize != MascotDisplaySize.Max) {
+                            // 最大档头像不住顶栏、住下方大窗；关闭档顶栏中间彻底空。名字胶囊只在头像在时才上贴 7dp。
+                            val topAvatarVisible = mascotDisplaySize != MascotDisplaySize.Off && mascotDisplaySize != MascotDisplaySize.Max
+                            if (topAvatarVisible) {
                                 Box(
                                     Modifier.clickable { page = "settings"; settingsDetail = "mascot" }
                                         .semantics { contentDescription = "虚拟形象设置" }
@@ -2396,7 +2398,7 @@ fun NestroApp(initialPage: String = "home") {
                             Surface(
                                 // 改版第 c 步：名字胶囊点进资料页（设计图 03）；专家页改走资料页里的「专家」行。
                                 onClick = { page = "profile" },
-                                modifier = Modifier.offset(y = (-7).dp).semantics { contentDescription = "打开资料页" },
+                                modifier = Modifier.offset(y = if (topAvatarVisible) (-7).dp else 0.dp).semantics { contentDescription = "打开资料页" },
                                 shape = RoundedCornerShape(13.dp),
                                 color = Bg,
                                 border = BorderStroke(1.dp, Line),
@@ -2430,7 +2432,7 @@ fun NestroApp(initialPage: String = "home") {
 
                     // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
                     // 顶栏中间只留名字胶囊。点大窗进虚拟形象设置。
-                    if (firstRunDone && (page == "home" || page == "chat") && mascotDisplaySize == MascotDisplaySize.Max) {
+                    if (firstRunDone && page == "home" && mascotDisplaySize == MascotDisplaySize.Max) {
                         Surface(
                             onClick = { page = "settings"; settingsDetail = "mascot" },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
@@ -4005,6 +4007,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 mascotDisplaySize = option
                                             }
                                         }
+                                        Text("选「最大」后回主聊天页看：卡皮巴拉住在顶栏下方的大窗里。", color = Muted, style = MaterialTheme.typography.bodySmall)
                                         Text("形象", color = Ink, style = MaterialTheme.typography.titleMedium)
                                         SettingsRow("卡皮巴拉", "毛绒拟真 3D，默认形象" + if (customMascotPath == null) "（已选）" else "") {
                                             saveCustomMascotPath(prefs, null)
