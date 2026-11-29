@@ -152,6 +152,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
@@ -163,6 +165,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.URL
 import java.util.UUID
 import java.text.SimpleDateFormat
@@ -391,6 +394,33 @@ fun NestroApp(initialPage: String = "home") {
     val chatExecutionUiState = remember { ChatExecutionUiState() }
     var draft by chatExecutionUiState.draft
     var busy by chatExecutionUiState.busy
+    // 改版第 f 步：虚拟形象系统——显示大小（默认中）、用户上传的造型图、全屏小窗开关、
+    // 完成开心与闲置计时（状态推导见顶栏前的 deriveMascotState 调用）。
+    var mascotDisplaySize by remember { mutableStateOf(loadMascotDisplaySize(prefs)) }
+    var customMascotPath by remember { mutableStateOf(loadCustomMascotPath(prefs)) }
+    val customMascotBitmap = remember(customMascotPath) { loadCustomMascotBitmap(customMascotPath) }
+    var showMascotFullscreen by remember { mutableStateOf(false) }
+    var mascotHappy by remember { mutableStateOf(false) }
+    var mascotLastActiveMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var mascotIdleSeconds by remember { mutableLongStateOf(0L) }
+    // 闲置计时：任何输入/忙碌/新消息都重置；每 10 秒刷新一次闲置秒数（90 秒无动作 → 打盹）。
+    LaunchedEffect(draft, busy, messages.size) { mascotLastActiveMillis = System.currentTimeMillis() }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(10_000)
+            mascotIdleSeconds = (System.currentTimeMillis() - mascotLastActiveMillis) / 1000
+        }
+    }
+    // 任务完成时开心 4 秒：busy 从 true 变 false 且已有消息才算完成。
+    var prevBusy by remember { mutableStateOf(false) }
+    LaunchedEffect(busy) {
+        if (prevBusy && !busy && messages.isNotEmpty()) {
+            mascotHappy = true
+            delay(4000)
+            mascotHappy = false
+        }
+        prevBusy = busy
+    }
     // 改版新 a 步（设计图 01/01b/07）：输入胶囊与语音消息的状态。
     // 助手显示名默认「小轩」（设计图 01 顶栏名字胶囊；首开取名在 06 号图，届时改这里）。
     val assistantDisplayName by remember(prefs) { mutableStateOf(prefs.getString("assistant_display_name_v1", "小轩") ?: "小轩") }
@@ -1208,6 +1238,36 @@ fun NestroApp(initialPage: String = "home") {
                     ?: error("无法创建模板文件")
             } }
             templateStatus = result.fold({ "专家模板已导出。" }, { "模板导出失败：" + (it.message ?: "未知错误") })
+        }
+    }
+
+    // 改版第 f 步：上传自己的造型图当虚拟形象——只存内部存储一份副本，不上传云端；
+    // 8 MB 上限，超了拒绝；失败只写状态行，不弹错。
+    val mascotImagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = File(context.filesDir, MASCOT_CUSTOM_FILE_NAME)
+                    var totalBytes = 0L
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        file.outputStream().use { output ->
+                            val buffer = ByteArray(8_192)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                totalBytes += count
+                                require(totalBytes <= 8_000_000) { "图片超过 8 MB" }
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                    } ?: error("无法读取图片")
+                    file.absolutePath
+                }
+            }
+            result.fold(
+                { path -> saveCustomMascotPath(prefs, path); customMascotPath = path },
+                { status = "造型图保存失败：" + (it.message ?: "文件格式无效") },
+            )
         }
     }
 
@@ -2148,11 +2208,19 @@ fun NestroApp(initialPage: String = "home") {
                     // 旧标题/状态/手机任务/工具/设置入口移出顶栏：工具与设置走抽屉，模型走设置页，状态反馈走底部 Snackbar；
                     // 专家团暂停与历史引用移到对话区（忙碌行与列表末尾）；手机任务页仍可从虚拟屏小窗的「展开」进入。
                     // 头像说明：设计图 01 是黑底白 N；MEMORY 2026-11-28 新定版 Logo 为白底＋蓝色立体 N＋卡皮巴拉趴在 N 上、
-                    // 黑底白 N 版作废——新 Logo 素材尚未产出，这里先用白底蓝 N 扁平字作占位，素材到手后替换为 Logo 图。
-                    // 另：Adrian 16:18 定——吉祥物主场就是顶栏正中这个圆润框（第 f 步把这里换成卡皮巴拉软框＋大小档位/关闭）。
+                    // 黑底白 N 版作废——应用图标与首开页 Logo 见第 a 步；顶栏中间是吉祥物主场（第 f 步）：
+                    // 卡皮巴拉本尊住圆润软框里随状态动，大小五档在设置 › 虚拟形象里选。
                     // 改版第 e 步：通话页（设计图 09/10/11）全屏独占，不显示聊天顶栏。
+                    // 改版第 f 步：顶栏吉祥物状态——用户输入时聆听、计划执行时干活、忙碌时思考、刚完成时开心、久置时打盹。
+                    val mascotState = deriveMascotState(
+                        userTyping = draft.isNotBlank(),
+                        busy = busy,
+                        hasPlan = activeProjectPlan != null && activeProjectPlanConversationId == activeConversationId,
+                        idleSeconds = mascotIdleSeconds,
+                        celebrating = mascotHappy,
+                    )
                     if (page != "call") Row(
-                        Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 16.dp, vertical = 2.dp),
+                        Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -2170,12 +2238,25 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         val capsuleName = if (selectedExpert != "通用助手") selectedExpert else assistantDisplayName
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                Modifier.size(44.dp).background(Bg, RoundedCornerShape(15.dp)).border(1.dp, Line, RoundedCornerShape(15.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("N", color = Color(0xFF2F7DF6), style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
+                            // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆润软框），点头像进虚拟形象设置；
+                            // 最大档住在顶栏下方大窗、关闭档顶栏中间彻底空（形象与名字都不出现，只留左右两个圆钮）。
+                            if (mascotDisplaySize != MascotDisplaySize.Off && mascotDisplaySize != MascotDisplaySize.Max) {
+                                Box(
+                                    Modifier.clickable { page = "settings"; settingsDetail = "mascot" }
+                                        .semantics { contentDescription = "虚拟形象设置" }
+                                ) {
+                                    MascotAvatar(
+                                        mascot = "capybara",
+                                        avatar = "✦",
+                                        name = assistantDisplayName,
+                                        size = mascotDisplaySize.avatarSize ?: 56.dp,
+                                        state = mascotState,
+                                        customImage = customMascotBitmap,
+                                        elevated = true,
+                                    )
+                                }
                             }
+                            if (mascotDisplaySize != MascotDisplaySize.Off) {
                             Surface(
                                 // 改版第 c 步：名字胶囊点进资料页（设计图 03）；专家页改走资料页里的「专家」行。
                                 onClick = { page = "profile" },
@@ -2194,6 +2275,7 @@ fun NestroApp(initialPage: String = "home") {
                                     Text("›", color = Muted, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
+                            }
                         }
                         Surface(
                             // 改版第 e 步：顶栏电话键进通话页（设计图 09/10/11）；语音配置页仍走资料页「电话」行。
@@ -2206,6 +2288,65 @@ fun NestroApp(initialPage: String = "home") {
                         ) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Outlined.Call, contentDescription = "电话", tint = Ink, modifier = Modifier.size(21.dp))
+                            }
+                        }
+                    }
+
+                    // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
+                    // 顶栏中间只留名字胶囊。点大窗进虚拟形象设置。
+                    if ((page == "home" || page == "chat") && mascotDisplaySize == MascotDisplaySize.Max) {
+                        Surface(
+                            onClick = { page = "settings"; settingsDetail = "mascot" },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                                .semantics { contentDescription = "虚拟形象设置" },
+                            shape = RoundedCornerShape(24.dp),
+                            color = Card2,
+                            border = BorderStroke(1.dp, Line),
+                            shadowElevation = 4.dp
+                        ) {
+                            Column(
+                                Modifier.padding(vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                MascotAvatar(
+                                    mascot = "capybara",
+                                    avatar = "✦",
+                                    name = assistantDisplayName,
+                                    size = 150.dp,
+                                    state = mascotState,
+                                    customImage = customMascotBitmap,
+                                )
+                                Text(mascotState.label, color = Muted, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    // 改版第 f 步：聊天旁小窗点开的全屏放大模式——同一只吉祥物、同一状态，点按任意处关闭。
+                    if (showMascotFullscreen) {
+                        Dialog(
+                            onDismissRequest = { showMascotFullscreen = false },
+                            properties = DialogProperties(usePlatformDefaultWidth = false),
+                        ) {
+                            Box(
+                                Modifier.fillMaxSize().background(Bg).clickable { showMascotFullscreen = false },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    MascotAvatar(
+                                        mascot = "capybara",
+                                        avatar = "✦",
+                                        name = assistantDisplayName,
+                                        size = 240.dp,
+                                        state = mascotState,
+                                        customImage = customMascotBitmap,
+                                        elevated = true,
+                                    )
+                                    Spacer(Modifier.height(20.dp))
+                                    Text(mascotState.label, color = Ink, style = MaterialTheme.typography.titleMedium)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("点按任意处关闭", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
@@ -2552,6 +2693,39 @@ fun NestroApp(initialPage: String = "home") {
                             conversationVirtualSession?.let { session ->
                                 PhoneAgentPreviewWindow(session, onExpand = { page = "phone-agent" })
                             }
+                            // 改版第 f 步：聊天旁小窗（设计图 12）——同一只吉祥物的放大模式，状态与顶栏一致；
+                            // 点开全屏（与视频全屏同一只），关闭档不显示。
+                            if (mascotDisplaySize != MascotDisplaySize.Off) {
+                                Surface(
+                                    onClick = { showMascotFullscreen = true },
+                                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 96.dp)
+                                        .semantics { contentDescription = "虚拟形象小窗" },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = Card,
+                                    border = BorderStroke(1.dp, Line),
+                                    shadowElevation = 6.dp
+                                ) {
+                                    Column(
+                                        Modifier.padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        MascotAvatar(
+                                            mascot = "capybara",
+                                            avatar = "✦",
+                                            name = assistantDisplayName,
+                                            size = 76.dp,
+                                            state = mascotState,
+                                            customImage = customMascotBitmap,
+                                        )
+                                        Text(
+                                            "${mascotState.label} · 点我全屏",
+                                            color = Muted,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                }
+                            }
                             }
                         }
                         // 改版第 c 步：资料页（设计图 03）——模型与用量、专家、技能、应用、电话、
@@ -2581,7 +2755,8 @@ fun NestroApp(initialPage: String = "home") {
                                     prefs.edit().putBoolean(AutoBackupScheduler.PREF_KEY, enabled).apply()
                                     AutoBackupScheduler.ensureScheduled(context)
                                 },
-                                onNavigate = { destination -> page = destination }
+                                onNavigate = { destination -> page = destination },
+                                customImage = customMascotBitmap,
                             )
                         }
                         "tools" -> ToolsDirectoryPage(onNavigate = { destination -> page = destination })
@@ -3533,8 +3708,8 @@ fun NestroApp(initialPage: String = "home") {
                             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Text("设置", color = Ink, style = MaterialTheme.typography.headlineSmall)
                                 Text("免注册、本地优先。模型 API 由你自行配置；不需要 Nestro 账号。", color = Muted)
-                                // 改版第 c 步（设计意见底稿第 5 条）：设置只分两层，第一层只留六行日常项；
-                                // 模型与已连接的服务走已有页面，手机控制/记忆与备份/外观与语言/关于在本页展开第二层。
+                                // 改版第 c 步（设计意见底稿第 5 条）：设置只分两层，第一层只留七行日常项；
+                                // 模型与已连接的服务走已有页面，手机控制/记忆与备份/外观与语言/虚拟形象/关于在本页展开第二层。
                                 if (settingsDetail != null) {
                                     TextButton(onClick = { settingsDetail = null }) { Text("‹ 返回设置", color = Mint) }
                                 }
@@ -3548,6 +3723,11 @@ fun NestroApp(initialPage: String = "home") {
                                             "外观与语言",
                                             when (appearanceMode) { "light" -> "纯白"; "dark" -> "纯黑"; "custom" -> "自定义"; else -> "跟随系统" }
                                         ) { settingsDetail = "appearance" }
+                                        // 改版第 f 步：虚拟形象 › 显示大小（设计图 13），五档只列文字选项。
+                                        SettingsRow(
+                                            "虚拟形象",
+                                            "卡皮巴拉 · ${mascotDisplaySize.title}" + if (customMascotPath != null) " · 已上传造型" else ""
+                                        ) { settingsDetail = "mascot" }
                                         SettingsRow("关于", "隐私、免责声明与开源信息") { settingsDetail = "about" }
                                     }
                                     "phone" -> {
@@ -3635,6 +3815,35 @@ fun NestroApp(initialPage: String = "home") {
                                                         )
                                                     }
                                                 }
+                                            }
+                                        }
+                                    }
+                                    "mascot" -> {
+                                        // 改版第 f 步（设计图 13）：虚拟形象 › 显示大小——只列文字选项，不放图或名字预览；
+                                        // 形象默认卡皮巴拉，可上传自己的造型图（只存本机，不上传云端）。
+                                        Text("虚拟形象", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                        Text("卡皮巴拉住在顶栏中间的圆框里，这里只选大小。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                        Text("显示大小", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                        MascotDisplaySize.values().forEach { option ->
+                                            SettingsRow(
+                                                option.title,
+                                                option.description + if (mascotDisplaySize == option) "（已选）" else ""
+                                            ) {
+                                                saveMascotDisplaySize(prefs, option)
+                                                mascotDisplaySize = option
+                                            }
+                                        }
+                                        Text("形象", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                        SettingsRow("卡皮巴拉", "毛绒拟真 3D，默认形象" + if (customMascotPath == null) "（已选）" else "") {
+                                            saveCustomMascotPath(prefs, null)
+                                            customMascotPath = null
+                                        }
+                                        SettingsRow("上传自己的造型图", "用你自己的图当形象，享受同套状态动作；只存本机") {
+                                            mascotImagePickerLauncher.launch("image/*")
+                                        }
+                                        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text("框做成圆润的软框，边框淡淡的、带一点暖色阴影，它在框里眨眼、聆听、敲键盘，像养在窗台上的一只小宠物。", color = Muted, style = MaterialTheme.typography.bodySmall)
                                             }
                                         }
                                     }
@@ -4479,7 +4688,8 @@ fun NestroApp(initialPage: String = "home") {
                         "call" -> CallPage(
                             calleeName = if (selectedExpert != "通用助手") selectedExpert else assistantDisplayName,
                             onHangup = { page = "home" },
-                            onOpenVoiceSettings = { page = "voice" }
+                            onOpenVoiceSettings = { page = "voice" },
+                            customImage = customMascotBitmap,
                         )
                         "knowledge" -> KnowledgePage(appRuntime.knowledgeRepository, activeProjectId, readableProjectIds, writableProjectIds)
                         "skills" -> {
