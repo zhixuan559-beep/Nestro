@@ -4,6 +4,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateOf
 import app.nestro.data.ExpertTemplate
+import app.nestro.data.GeneratedPluginPackage
 import app.nestro.data.SkillBundle
 
 /**
@@ -47,4 +48,8 @@ internal class ExpertAssetsUiState(
     val skillDraftName: MutableState<String> = mutableStateOf("")
     val skillDraftPrompt: MutableState<String> = mutableStateOf("")
     val showSkillDialog: MutableState<Boolean> = mutableStateOf(false)
+    // 聊天一句话自创技能的可执行插件草案（P0 #3）：模型编成的声明式插件包，安装并启用后
+    // 注册为 plugin.* 工具；与提示词技能（skillDraftName/Prompt）是两条不同的保存路径。
+    val generatedPluginDraft: MutableState<GeneratedPluginPackage?> = mutableStateOf(null)
+    val pluginDraftError: MutableState<String> = mutableStateOf("")
 }
