@@ -294,9 +294,9 @@ internal fun MascotAvatar(
     val motion = rememberMascotMotion(state, animated)
     Box(
         Modifier.size(size)
-            .shadow(if (elevated) 6.dp else 0.dp, RoundedCornerShape(32))
-            .background(Card2, RoundedCornerShape(32))
-            .border(1.dp, Line, RoundedCornerShape(32)),
+            .shadow(if (elevated) 6.dp else 0.dp, CircleShape)
+            .background(Card2, CircleShape)
+            .border(1.dp, Line, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         if (customImage != null) {
@@ -310,7 +310,7 @@ internal fun MascotAvatar(
                         rotationZ = motion.rotation,
                         alpha = motion.alpha,
                     )
-                    .clip(RoundedCornerShape(32)),
+                    .clip(CircleShape),
                 contentScale = ContentScale.Crop
             )
         } else if (mascot == "capybara") {
@@ -324,7 +324,7 @@ internal fun MascotAvatar(
                         rotationZ = motion.rotation,
                         alpha = motion.alpha,
                     )
-                    .clip(RoundedCornerShape(32)),
+                    .clip(CircleShape),
                 contentScale = ContentScale.Crop
             )
         } else {
