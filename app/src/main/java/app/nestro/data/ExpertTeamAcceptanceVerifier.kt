@@ -41,6 +41,16 @@ object ExpertTeamAcceptanceVerifier {
     )
     private val QUOTED_NAME_PATTERN = Regex("""[「『“"]([^「」『』“”"]+)[」』”"]""")
     private val PRODUCE_VERBS = listOf("生成", "产出", "保存", "输出", "交付", "写出", "整理成", "形成")
+    // 验收标准常写「保存为报告.pdf」——文件名前的产出动词不是文件名的一部分，
+    // 提取时去掉（取最后一个动词后的部分），否则会把「保存为报告.pdf」当成文件名去查库。
+    private val VERB_PREFIX_PATTERN = Regex(""".*(?:(?:保存|生成|产出|输出|交付|写出)为|(?:整理成|形成))""")
+
+    /** 去掉文件名前的产出动词前缀（如「保存为」「生成」），无前缀时原样返回。 */
+    private fun stripProduceVerbPrefix(raw: String): String {
+        val match = VERB_PREFIX_PATTERN.find(raw) ?: return raw
+        val rest = raw.substring(match.value.length)
+        return rest.ifBlank { raw }
+    }
 
     /**
      * 从验收标准中提取要求产出的文件名／标题。
@@ -51,7 +61,8 @@ object ExpertTeamAcceptanceVerifier {
         val found = linkedSetOf<String>()
         FILE_NAME_PATTERN.findAll(criteria).forEach { match ->
             val raw = match.value.substringAfterLast('/').substringAfterLast('\\').trim()
-            if (raw.isNotBlank() && raw.length <= 120) found += raw
+            val name = stripProduceVerbPrefix(raw)
+            if (name.isNotBlank() && name.length <= 120) found += name
         }
         if (PRODUCE_VERBS.any { criteria.contains(it) }) {
             QUOTED_NAME_PATTERN.findAll(criteria).forEach { match ->
