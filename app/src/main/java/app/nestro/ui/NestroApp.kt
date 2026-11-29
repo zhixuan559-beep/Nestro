@@ -80,6 +80,9 @@ import app.nestro.data.ExpertTeamDefaults
 import app.nestro.data.ExpertTeamMemberTask
 import app.nestro.data.ExpertProjectPlan
 import app.nestro.data.ExpertProjectReworkPolicy
+import app.nestro.data.AcceptanceVerdict
+import app.nestro.data.ExpertTeamAcceptanceVerifier
+import app.nestro.data.PackageAcceptanceCheck
 import app.nestro.data.ExpertProjectTaskIdentity
 import app.nestro.data.ExpertWorkPackage
 import app.nestro.data.ExpertTeamRunResult
@@ -2101,11 +2104,32 @@ fun NestroApp(initialPage: String = "home") {
                         expertTeamPauseController.resume()
                         withContext(Dispatchers.Main) { teamExecutionPaused = false }
                     }
+                    val acceptanceChecks = withContext(Dispatchers.IO) {
+                        runCatching {
+                            ExpertTeamAcceptanceVerifier.verifyAll(
+                                executionPlan,
+                                projectPlanResult,
+                                ArtifactStore.list(context, requestProjectId)
+                            )
+                        }.getOrElse { error ->
+                            executionPlan.packages.map {
+                                PackageAcceptanceCheck(
+                                    it.id,
+                                    AcceptanceVerdict.UNVERIFIABLE,
+                                    "产物库读取失败，无法程序化核对：${error.message ?: "未知错误"}"
+                                )
+                            }
+                        }
+                    }
                     val projectResultContext = buildString {
                         append("专家项目：").append(executionPlan.projectGoal).append("\n")
                         append("最终验收标准：").append(executionPlan.finalAcceptanceCriteria).append("\n")
                         append("团队任务 ID：").append(teamTaskId).append("\n")
                         append("返工轮次：").append(executionPlan.reworkRound).append("\n\n")
+                        val verificationSection = ExpertTeamAcceptanceVerifier.renderVerificationSection(acceptanceChecks)
+                        if (verificationSection.isNotBlank()) {
+                            append(verificationSection).append("\n\n")
+                        }
                         projectPlanResult.packageResults.forEach { item ->
                             append("【").append(item.memberName).append(" / ").append(item.packageId).append(" / ").append(item.status).append("】\n")
                             append(item.output.ifBlank { item.error }.take(5_000)).append("\n\n")
