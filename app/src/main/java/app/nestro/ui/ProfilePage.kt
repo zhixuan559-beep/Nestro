@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
@@ -25,14 +24,14 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,12 +53,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 改版第 c 步：资料页照设计图 03——浅灰底＋白色大圆角卡片，收纳全部非对话功能：
- * 模型与用量、专家、技能、应用、电话、电脑（虚拟屏）、自动化、记忆、文件、自动备份、设置，
+ * 改版第 c 步：资料页照设计图 03——浅灰底＋白色大圆角卡片，收纳助手相关的非对话功能：
+ * 名字、模型与用量、专家、技能、应用、电话、电脑（虚拟屏）、自动化、文件，
  * 外加过渡期的最近对话/项目空间（抽屉「更多」组已撤到这里），一项不丢。
+ * 真机回归第 2 轮：资料页只借 Muse 资料页截图的排版样式（顶部卡片＋配置分组＋文件分组），
+ * 不照抄它的行；记忆、备份、设置是软件级的，全部归设置页，资料页里不放。
  * 计数全部取真数据（专家/技能/自动化取内存态；文件数读产物库；应用数取已启用的 MCP 服务）；
  * 没有额度概念，不编「剩余百分比」——模型行只写当前模型名与已请求次数。
  * 资料卡头像显示当前形象（默认卡皮巴拉，用户在设置 › 虚拟形象里可换）。
+ * 改名入口在这里：点「名字」行改主助手的名字，改完顶栏胶囊与抽屉同步变。
  */
 @Composable
 internal fun ProfilePage(
@@ -70,9 +73,8 @@ internal fun ProfilePage(
     connectedAppCount: Int,
     workflowCount: Int,
     projectId: String,
-    autoBackupEnabled: Boolean,
-    onAutoBackupChange: (Boolean) -> Unit,
     onNavigate: (String) -> Unit,
+    onRename: (String) -> Unit,
     // 改版第 f 步：用户上传的造型图优先于内置卡皮巴拉显示。
     customImage: ImageBitmap? = null,
 ) {
@@ -82,6 +84,34 @@ internal fun ProfilePage(
         artifactCount = withContext(Dispatchers.IO) {
             runCatching { ArtifactStore.list(context, projectId).size }.getOrNull()
         }
+    }
+    // 真机回归第 2 轮：改名入口放在资料页——点「名字」行弹改名框，改完即生效。
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var renameDraft by remember { mutableStateOf("") }
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("给主助手改名") },
+            text = {
+                OutlinedTextField(
+                    value = renameDraft,
+                    onValueChange = { renameDraft = it },
+                    label = { Text("名字") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("rename-field")
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clean = renameDraft.trim()
+                    if (clean.isNotEmpty()) onRename(clean)
+                    showRenameDialog = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
+            }
+        )
     }
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
@@ -112,6 +142,17 @@ internal fun ProfilePage(
                 }
                 Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
             }
+        }
+        ProfileCard {
+            ProfileRow(
+                icon = Icons.Outlined.Person,
+                title = "名字",
+                value = assistantName,
+                onClick = {
+                    renameDraft = assistantName
+                    showRenameDialog = true
+                }
+            )
         }
         ProfileCard {
             ProfileRow(
@@ -166,49 +207,10 @@ internal fun ProfilePage(
             )
             ProfileDivider()
             ProfileRow(
-                icon = Icons.Outlined.Storage,
-                title = "记忆",
-                value = null,
-                onClick = { onNavigate("memory") }
-            )
-            ProfileDivider()
-            ProfileRow(
                 icon = Icons.Outlined.Folder,
                 title = "它生成的文件",
                 value = artifactCount?.let { "$it 个" },
                 onClick = { onNavigate("artifacts") }
-            )
-            ProfileDivider()
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(13.dp)
-            ) {
-                Icon(
-                    Icons.Outlined.CloudUpload,
-                    contentDescription = null,
-                    tint = Ink,
-                    modifier = Modifier.size(19.dp)
-                )
-                Text(
-                    "自动备份",
-                    color = Ink,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(
-                    checked = autoBackupEnabled,
-                    onCheckedChange = onAutoBackupChange,
-                    modifier = Modifier.semantics { contentDescription = "自动备份开关" }
-                )
-            }
-        }
-        ProfileCard {
-            ProfileRow(
-                icon = Icons.Outlined.Settings,
-                title = "设置",
-                value = null,
-                onClick = { onNavigate("settings") }
             )
         }
         ProfileCard {
