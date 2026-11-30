@@ -3712,44 +3712,42 @@ fun NestroApp(initialPage: String = "home") {
                                                 }
                                             }) { Text("↓", color = Mint) }
                                             TextButton(onClick = { historyExpertName = name; historyCompareVersion = ""; showExpertHistoryDialog = true }) { Text("版本", color = Mint) }
-                                            if (name !in setOf("文案官", "选题狐", "代码佬")) {
-                                                TextButton(onClick = {
-                                                 expertExportJson = ExpertBundleParser.exportJson(name, expertPrompts[name].orEmpty(), expertProfiles[name]?.description.orEmpty(), expertProfiles[name] ?: ExpertProfile())
-                                                 val safeName = name.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").take(40).ifBlank { "expert" }
-                                                 exportExpertLauncher.launch("$safeName.nestro-expert.json")
-                                             }) { Text("导出", color = Mint) }
-                                             TextButton(onClick = {
-                                                    if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
-                                                     if (!canWriteExpertDependents(name)) return@TextButton
-                                                     experts = experts - name
-                                                    expertPrompts = expertPrompts - name
-                                                    expertProfiles = expertProfiles - name
-                                                     workflows = workflows.map { workflow -> workflow.copy(steps = workflow.steps.map { step -> if (step.kind == WorkflowStepKind.EXPERT && step.targetId.ifBlank { step.title } == name) step.copy(enabled = false) else step }) }
-                                                    val previousTeamIds = expertTeams.map { it.id }.toSet()
-                                                    expertTeams = expertTeams.map { it.copy(members = it.members.filterNot { member -> member == name }) }.filter { it.members.size >= 2 }
-                                                    val removedTeamIds = previousTeamIds - expertTeams.map { it.id }.toSet()
-                                                    if (expertTeams.none { it.id == selectedTeamId }) selectedTeamId = ""
-                                                    val remainingExpertScopes = removedTeamIds.fold(
-                                                        ProjectResourceScopeStore.removeResourceScope(projectResourceScopes, ProjectResourceKind.EXPERT, name)
-                                                    ) { scopes, teamId ->
-                                                        ProjectResourceScopeStore.removeResourceScope(scopes, ProjectResourceKind.TEAM, teamId)
-                                                    }
-                                                    prefs.edit().putString("experts", JSONArray(experts).toString())
-                                                        .putString("project_resource_scopes_v1", ProjectResourceScopeStore.encode(remainingExpertScopes))
-                                                        .putString("expert_prompts", expertPromptsToJson(expertPrompts))
-                                                        .putString("expert_profiles_v1", ExpertProfileCodec.encode(expertProfiles))
-                                                        .putString("expert_teams_v1", expertTeamsToJson(expertTeams))
-                                                         .putString("workflows_v1", WorkflowDefinitionCodec.encode(workflows))
-                                                        .putString("selected_team_id", selectedTeamId).commit()
-                                                    projectResourceScopes = remainingExpertScopes
-                                                    if (selectedExpert == name) {
-                                                        selectedExpert = "通用助手"
-                                                        prefs.edit().putString("selected_expert", selectedExpert).apply()
-                                                    }
-                                                    expertRevisions = expertRevisions - name
-                                                    prefs.edit().putString("expert_versions_v1", ExpertRevisionCodec.encode(expertRevisions)).apply()
-                                                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                                            }
+                                            TextButton(onClick = {
+                                             expertExportJson = ExpertBundleParser.exportJson(name, expertPrompts[name].orEmpty(), expertProfiles[name]?.description.orEmpty(), expertProfiles[name] ?: ExpertProfile())
+                                             val safeName = name.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").take(40).ifBlank { "expert" }
+                                             exportExpertLauncher.launch("$safeName.nestro-expert.json")
+                                         }) { Text("导出", color = Mint) }
+                                         TextButton(onClick = {
+                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
+                                                 if (!canWriteExpertDependents(name)) return@TextButton
+                                                 experts = experts - name
+                                                expertPrompts = expertPrompts - name
+                                                expertProfiles = expertProfiles - name
+                                                 workflows = workflows.map { workflow -> workflow.copy(steps = workflow.steps.map { step -> if (step.kind == WorkflowStepKind.EXPERT && step.targetId.ifBlank { step.title } == name) step.copy(enabled = false) else step }) }
+                                                val previousTeamIds = expertTeams.map { it.id }.toSet()
+                                                expertTeams = expertTeams.map { it.copy(members = it.members.filterNot { member -> member == name }) }.filter { it.members.size >= 2 }
+                                                val removedTeamIds = previousTeamIds - expertTeams.map { it.id }.toSet()
+                                                if (expertTeams.none { it.id == selectedTeamId }) selectedTeamId = ""
+                                                val remainingExpertScopes = removedTeamIds.fold(
+                                                    ProjectResourceScopeStore.removeResourceScope(projectResourceScopes, ProjectResourceKind.EXPERT, name)
+                                                ) { scopes, teamId ->
+                                                    ProjectResourceScopeStore.removeResourceScope(scopes, ProjectResourceKind.TEAM, teamId)
+                                                }
+                                                prefs.edit().putString("experts", JSONArray(experts).toString())
+                                                    .putString("project_resource_scopes_v1", ProjectResourceScopeStore.encode(remainingExpertScopes))
+                                                    .putString("expert_prompts", expertPromptsToJson(expertPrompts))
+                                                    .putString("expert_profiles_v1", ExpertProfileCodec.encode(expertProfiles))
+                                                    .putString("expert_teams_v1", expertTeamsToJson(expertTeams))
+                                                     .putString("workflows_v1", WorkflowDefinitionCodec.encode(workflows))
+                                                    .putString("selected_team_id", selectedTeamId).commit()
+                                                projectResourceScopes = remainingExpertScopes
+                                                if (selectedExpert == name) {
+                                                    selectedExpert = "通用助手"
+                                                    prefs.edit().putString("selected_expert", selectedExpert).apply()
+                                                }
+                                                expertRevisions = expertRevisions - name
+                                                prefs.edit().putString("expert_versions_v1", ExpertRevisionCodec.encode(expertRevisions)).apply()
+                                            }) { Text("删除", color = MaterialTheme.colorScheme.error) }
                                         }
                                     }
                                 }
