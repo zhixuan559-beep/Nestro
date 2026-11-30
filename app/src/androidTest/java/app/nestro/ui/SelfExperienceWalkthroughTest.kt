@@ -32,8 +32,12 @@ import org.junit.Test
  *
  * 吉祥物动效不由本测试重复验证：MascotAnimationFrameDiffTest 已有两帧差覆盖。
  * 截图用 Compose captureToImage（仓库已有先例，不引新依赖；拍的是应用内容，不含系统状态栏），
- * 优先存测试包的外部文件目录；CI 模拟器可能没有外置存储（#1915：getExternalFilesDir 返回 null），
- * 此时退回测试包内部 filesDir，由 run-android-instrumentation.sh 用 run-as 取出。
+ * 写进被测应用（targetContext）的外部文件目录；CI 模拟器可能没有外置存储（#1915：
+ * getExternalFilesDir 返回 null），此时退回被测应用内部 filesDir，由
+ * run-android-instrumentation.sh 用 run-as 取出。
+ * 注意：不要用测试包 context（instrumentation.context）——#1917 实测其内部 filesDir 下
+ * mkdirs 建 walkthrough 目录失败（IllegalStateException），而仓内 ArtifactStoreTest 等
+ * 用 targetContext.filesDir 的写法在同一 CI 环境里一直通过。
  */
 class SelfExperienceWalkthroughTest {
     @get:Rule
@@ -67,10 +71,11 @@ class SelfExperienceWalkthroughTest {
         composeRule.waitForIdle()
         val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
         // 外部存储可能不可用（CI 模拟器无 SD 卡时 getExternalFilesDir 返回 null，见 #1915）：
-        // 先用外部文件目录，不可用时退回测试包内部 filesDir，两种位置脚本都会拉。
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val dir = instrumentation.context.getExternalFilesDir(null)?.let { File(it, "walkthrough") }
-            ?: File(instrumentation.context.filesDir, "walkthrough")
+        // 先用被测应用的外部文件目录，不可用时退回被测应用内部 filesDir，两种位置脚本都会拉。
+        // 用 targetContext 而不用测试包 context：#1917 实测测试包内部 filesDir 建目录失败。
+        val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = targetContext.getExternalFilesDir(null)?.let { File(it, "walkthrough") }
+            ?: File(targetContext.filesDir, "walkthrough")
         check(dir.mkdirs() || dir.isDirectory) { "走查截图目录建不出来：${dir.absolutePath}" }
         val file = File(dir, "$name.png")
         FileOutputStream(file).use { out ->
