@@ -171,8 +171,9 @@ internal class CalendarWorkflowRunner(
 
     private fun loadResources(scopes: Map<String, Set<String>>): Resources {
         val experts = runCatching {
-            val rows = JSONArray(preferences.getString("experts", """["文案官","选题狐","代码佬"]""") ?: "[]")
+            val rows = JSONArray(preferences.getString("experts", "[]") ?: "[]")
             (0 until rows.length()).map { rows.getString(it) }.filter { it.isNotBlank() }
+                .filterNot { it in ExpertCatalogRules.REMOVED_PRESET_EXPERTS }
                 .filter { ProjectResourceScopeStore.isVisible(scopes, ProjectResourceKind.EXPERT, it, projectId) }
                 .toSet()
         }.getOrDefault(emptySet())
