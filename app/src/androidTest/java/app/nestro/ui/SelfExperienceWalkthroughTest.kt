@@ -32,7 +32,8 @@ import org.junit.Test
  *
  * 吉祥物动效不由本测试重复验证：MascotAnimationFrameDiffTest 已有两帧差覆盖。
  * 截图用 Compose captureToImage（仓库已有先例，不引新依赖；拍的是应用内容，不含系统状态栏），
- * 存到测试包的外部文件目录，由 run-android-instrumentation.sh 拉回 CI 产物。
+ * 优先存测试包的外部文件目录；CI 模拟器可能没有外置存储（#1915：getExternalFilesDir 返回 null），
+ * 此时退回测试包内部 filesDir，由 run-android-instrumentation.sh 用 run-as 取出。
  */
 class SelfExperienceWalkthroughTest {
     @get:Rule
@@ -65,11 +66,11 @@ class SelfExperienceWalkthroughTest {
     private fun screenshot(name: String) {
         composeRule.waitForIdle()
         val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
-        val dir = File(
-            InstrumentationRegistry.getInstrumentation().context.getExternalFilesDir(null)
-                ?: error("外部存储不可用，无法保存走查截图：$name"),
-            "walkthrough"
-        )
+        // 外部存储可能不可用（CI 模拟器无 SD 卡时 getExternalFilesDir 返回 null，见 #1915）：
+        // 先用外部文件目录，不可用时退回测试包内部 filesDir，两种位置脚本都会拉。
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val dir = instrumentation.context.getExternalFilesDir(null)?.let { File(it, "walkthrough") }
+            ?: File(instrumentation.context.filesDir, "walkthrough")
         check(dir.mkdirs() || dir.isDirectory) { "走查截图目录建不出来：${dir.absolutePath}" }
         val file = File(dir, "$name.png")
         FileOutputStream(file).use { out ->
