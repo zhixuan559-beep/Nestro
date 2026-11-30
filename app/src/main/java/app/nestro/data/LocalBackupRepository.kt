@@ -314,7 +314,7 @@ internal suspend fun buildLocalBackup(context: Context, prefs: android.content.S
     root.put("conversations_v1", prefs.getString("conversations_v1", "[]") ?: "[]")
     root.put("active_conversation_id", prefs.getString("active_conversation_id", "") ?: "")
     root.put("global_memory_v1", prefs.getString("global_memory_v1", "") ?: "")
-    root.put("experts", prefs.getString("experts", """["文案官","选题狐","代码佬"]""") ?: "[]")
+    root.put("experts", prefs.getString("experts", "[]") ?: "[]")
     root.put("expert_prompts", prefs.getString("expert_prompts", "{}") ?: "{}")
     root.put("selected_expert", prefs.getString("selected_expert", "通用助手") ?: "通用助手")
     root.put("expert_profiles_v1", prefs.getString("expert_profiles_v1", "{}") ?: "{}")
