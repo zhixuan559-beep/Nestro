@@ -467,6 +467,12 @@ class NestroAppSmokeTest {
                 }.isSuccess
             }
             composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().performClick()
+            // 横屏＋Crossfade 切换后新页标题可能晚于点击返回；先等它真正能滚到可见再断言。
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                runCatching {
+                    composeRule.onNodeWithText("项目空间", substring = false).performScrollTo().assertIsDisplayed()
+                }.isSuccess
+            }
             composeRule.onNodeWithText("项目空间", substring = false).assertIsDisplayed()
         } finally {
             composeRule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
