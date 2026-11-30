@@ -6,18 +6,10 @@ import org.junit.Test
 class PhoneAgentBannerTest {
 
     @Test
-    fun firstRunNotDoneHidesBanner() {
-        assertEquals(
-            PhoneAgentBannerState.HIDDEN,
-            resolvePhoneAgentBanner(firstRunDone = false, page = "home", environmentActive = false, accessibilityEnabled = false)
-        )
-    }
-
-    @Test
     fun nonHomePagesHideBanner() {
         assertEquals(
             PhoneAgentBannerState.HIDDEN,
-            resolvePhoneAgentBanner(firstRunDone = true, page = "settings", environmentActive = false, accessibilityEnabled = false)
+            resolvePhoneAgentBanner(page = "settings", environmentActive = false, accessibilityEnabled = false)
         )
     }
 
@@ -25,7 +17,7 @@ class PhoneAgentBannerTest {
     fun readyEnvironmentAndAccessibilityHideBanner() {
         assertEquals(
             PhoneAgentBannerState.HIDDEN,
-            resolvePhoneAgentBanner(firstRunDone = true, page = "chat", environmentActive = true, accessibilityEnabled = true)
+            resolvePhoneAgentBanner(page = "chat", environmentActive = true, accessibilityEnabled = true)
         )
     }
 
@@ -33,7 +25,7 @@ class PhoneAgentBannerTest {
     fun missingAccessibilityWinsOverMissingEnvironment() {
         assertEquals(
             PhoneAgentBannerState.MISSING_ACCESSIBILITY,
-            resolvePhoneAgentBanner(firstRunDone = true, page = "home", environmentActive = false, accessibilityEnabled = false)
+            resolvePhoneAgentBanner(page = "home", environmentActive = false, accessibilityEnabled = false)
         )
     }
 
@@ -41,7 +33,7 @@ class PhoneAgentBannerTest {
     fun missingAccessibilityWithEnvironmentActiveStillShowsBanner() {
         assertEquals(
             PhoneAgentBannerState.MISSING_ACCESSIBILITY,
-            resolvePhoneAgentBanner(firstRunDone = true, page = "home", environmentActive = true, accessibilityEnabled = false)
+            resolvePhoneAgentBanner(page = "home", environmentActive = true, accessibilityEnabled = false)
         )
     }
 
@@ -49,7 +41,7 @@ class PhoneAgentBannerTest {
     fun missingEnvironmentWithAccessibilityOnShowsEnvironmentBanner() {
         assertEquals(
             PhoneAgentBannerState.MISSING_ENVIRONMENT,
-            resolvePhoneAgentBanner(firstRunDone = true, page = "home", environmentActive = false, accessibilityEnabled = true)
+            resolvePhoneAgentBanner(page = "home", environmentActive = false, accessibilityEnabled = true)
         )
     }
 }
