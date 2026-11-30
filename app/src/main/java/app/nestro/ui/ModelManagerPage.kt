@@ -12,11 +12,19 @@ import app.nestro.model.ModelApiKey
 import app.nestro.model.ModelDefinition
 import app.nestro.model.ModelModality
 import app.nestro.model.ModelProviderPresetCatalog
+import app.nestro.media.MediaProviderConfig
+import app.nestro.media.MediaProviderConfigStore
+import app.nestro.media.MediaIntelligenceRegistry
+import app.nestro.media.OpenAiCompatibleMediaIntelligenceProvider
+import app.nestro.speech.SpeechProviderConfig
+import app.nestro.speech.SpeechProviderConfigStore
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -25,9 +33,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -59,7 +69,8 @@ internal fun ModelManager(
     onDeleteRegistryModel: (String) -> Unit,
     onActivateRegistryModel: (String) -> Unit,
     onTestConnection: suspend (ModelConfig) -> String,
-    onDiscoverModels: suspend (ModelProvider, String) -> List<String>
+    onDiscoverModels: suspend (ModelProvider, String) -> List<String>,
+    onBack: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -102,21 +113,44 @@ internal fun ModelManager(
     var discoveryStatus by remember { mutableStateOf("") }
     // 改版第 c 步续（设计图 04）：第一层只问服务商＋Key＋用量，工程参数沉「高级设置」。
     var showAdvanced by remember { mutableStateOf(false) }
-    BackHandler(enabled = showAdvanced) { showAdvanced = false }
+    // 第三轮第 5 项（效果图 15/16）：模型页只剩一排接口列表；点哪个服务商跳哪个的独立 Key 页。
+    // keyPage：null = 列表；"provider:<id>" = 语言服务商 Key 页；"voice" = 语音服务 Key 页；"video" = 视频服务 Key 页。
+    var keyPage by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = showAdvanced || keyPage != null) {
+        if (showAdvanced) showAdvanced = false else keyPage = null
+    }
 
     if (!showAdvanced) {
-        ModelManagerFirstLayer(
-            profiles = profiles,
-            activeProfileId = activeProfileId,
-            activeConfig = activeConfig,
-            usage = usage,
-            registry = registry,
-            activeRegistryModelId = activeRegistryModelId,
-            loadApiKey = loadApiKey,
-            onSaveProvider = onSaveProvider,
-            onSaveApiKey = onSaveApiKey,
-            onOpenAdvanced = { showAdvanced = true }
-        )
+        when {
+            keyPage == null -> ModelManagerFirstLayer(
+                registry = registry,
+                activeRegistryModelId = activeRegistryModelId,
+                loadApiKey = loadApiKey,
+                onSaveProvider = onSaveProvider,
+                onOpenProviderKey = { providerId -> keyPage = "provider:$providerId" },
+                onOpenVoiceKey = { keyPage = "voice" },
+                onOpenVideoKey = { keyPage = "video" },
+                onOpenAdvanced = { showAdvanced = true },
+                onBack = onBack
+            )
+            keyPage == "voice" -> VoiceProviderKeyPage(onBack = { keyPage = null })
+            keyPage == "video" -> VideoProviderKeyPage(onBack = { keyPage = null })
+            keyPage!!.startsWith("provider:") -> ProviderKeyPage(
+                providerId = keyPage!!.removePrefix("provider:"),
+                profiles = profiles,
+                usage = usage,
+                registry = registry,
+                activeRegistryModelId = activeRegistryModelId,
+                loadApiKey = loadApiKey,
+                onSaveApiKey = onSaveApiKey,
+                onDeleteProvider = onDeleteProvider,
+                onSaveRegistryModel = onSaveRegistryModel,
+                onActivateRegistryModel = onActivateRegistryModel,
+                onOpenAdvanced = { showAdvanced = true },
+                onBack = { keyPage = null }
+            )
+            else -> keyPage = null
+        }
         return
     }
 
@@ -646,49 +680,31 @@ internal fun ModelManager(
 }
 
 /**
- * 改版第 c 步续（设计图 04）：「模型与用量」第一层。
- * 只问三件事：用哪家服务商、它的 API Key、用量（真实请求次数，不编百分比）。
- * 点服务商行只选服务商、不切模型——模型启用仍在高级设置里。
+ * 第三轮第 5 项（效果图 15-models）：模型列表页只剩一排接口列表。
+ * 语言模型 7 个预置（ModelProviderPresetCatalog.all 的顺序）＋语音模型＋视频模型＋自定义服务商。
+ * 点哪个服务商跳哪个的独立 Key 页，不在本页展开 Key 表单、用量卡、高级设置卡；
+ * 用量与高级设置随 Key 页走；自定义服务商的添加表单仍在高级设置里。
  */
 @Composable
 private fun ModelManagerFirstLayer(
-    profiles: List<ModelProfileMetadata>,
-    activeProfileId: String,
-    activeConfig: ModelConfig,
-    usage: Map<String, ModelUsageStats>,
     registry: ModelRegistry,
     activeRegistryModelId: String,
     loadApiKey: (String) -> String,
     onSaveProvider: (ModelProvider) -> Unit,
-    onSaveApiKey: (ModelApiKey, String) -> Unit,
-    onOpenAdvanced: () -> Unit
+    onOpenProviderKey: (String) -> Unit,
+    onOpenVoiceKey: () -> Unit,
+    onOpenVideoKey: () -> Unit,
+    onOpenAdvanced: () -> Unit,
+    onBack: () -> Unit
 ) {
-    // 默认选中当前模型的服务商；没有当前模型时取第一个已配置服务商。
-    val activeProviderId = registry.models.firstOrNull { it.id == activeRegistryModelId }?.providerId
-        ?: profiles.firstOrNull { it.id == activeProfileId }
-            ?.let { ModelRegistryCodec.legacyProviderId(it.baseUrl) }
-    var selectedProviderId by remember {
-        mutableStateOf(
-            activeProviderId?.takeIf { id -> registry.providers.any { it.id == id } }
-                ?: registry.providers.firstOrNull()?.id.orEmpty()
-        )
+    val context = LocalContext.current
+    // 语音/视频配置各自只有一份，走现有存储读已配置状态；进出 Key 页会重组，这里随之刷新。
+    val voiceConfigured = remember(context) {
+        SpeechProviderConfigStore(context).read() != null
     }
-    var editingKey by remember { mutableStateOf(false) }
-    var keyLabelDraft by remember { mutableStateOf("") }
-    var keyDraft by remember { mutableStateOf("") }
-    var keyMessage by remember { mutableStateOf("") }
-
-    val selectedProvider = registry.providers.firstOrNull { it.id == selectedProviderId }
-    val selectedKeys = registry.apiKeys.filter { it.providerId == selectedProviderId }
-    val activeKey = selectedKeys.firstOrNull { it.enabled && loadApiKey(it.id).isNotBlank() }
-        ?: selectedKeys.firstOrNull()
-    val activeSecret = activeKey?.let { loadApiKey(it.id) }.orEmpty()
-    val maskedKey = when {
-        activeSecret.isBlank() -> "未配置"
-        activeSecret.length > 7 -> activeSecret.take(3) + "••••••••" + activeSecret.takeLast(4)
-        else -> "••••••••"
+    val videoConfigured = remember(context) {
+        MediaProviderConfigStore(context).read()?.videoGenerationModel?.isNotBlank() == true
     }
-    val totalRequests = usage.values.sumOf { it.requests }
 
     fun isConnected(presetId: String): Boolean {
         val provider = registry.providers.firstOrNull { it.presetId == presetId } ?: return false
@@ -700,94 +716,39 @@ private fun ModelManagerFirstLayer(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
+        TextButton(onClick = onBack) { Text("‹ 返回", color = Mint) }
         Text(
-            "用哪家模型",
+            "模型",
             color = Ink,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(start = 2.dp, top = 12.dp)
+            modifier = Modifier.padding(start = 2.dp)
         )
         Text(
-            "第一层只问这一件事，其余的系统自己定",
+            "点哪个服务商，进哪个的 Key 页；语言、语音、视频都在这里管",
             color = Muted,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(start = 2.dp)
         )
-        Text("服务商", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
-        Surface(
-            color = Card,
-            shape = RoundedCornerShape(22.dp),
-            shadowElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
-                ModelProviderPresetCatalog.all.forEachIndexed { index, preset ->
-                    val existing = registry.providers.firstOrNull { it.presetId == preset.id }
-                    val selected = existing != null && existing.id == selectedProviderId
-                    if (index > 0) HorizontalDivider(color = Line)
-                    Surface(
-                        onClick = {
-                            if (existing == null) {
-                                val provider = ModelProvider(
-                                    id = "preset-provider-${preset.id}",
-                                    name = preset.displayName,
-                                    baseUrl = preset.baseUrl,
-                                    presetId = preset.id,
-                                    protocol = preset.protocol
-                                )
-                                onSaveProvider(provider)
-                                selectedProviderId = provider.id
-                            } else {
-                                selectedProviderId = existing.id
-                            }
-                            editingKey = false
-                            keyMessage = ""
-                        },
-                        color = Card,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(13.dp)
-                        ) {
-                            Surface(
-                                color = Card2,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.size(33.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                    Text(
-                                        if (selected) "✓" else preset.displayName.first().toString(),
-                                        color = if (selected) Mint else Ink,
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                    )
-                                }
-                            }
-                            Text(preset.displayName, color = Ink, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                            if (isConnected(preset.id)) {
-                                Text("已连接", color = Muted, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
-                        }
-                    }
-                }
-            }
-        }
-        Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
-        Surface(
-            color = Card,
-            shape = RoundedCornerShape(22.dp),
-            shadowElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+        Text("语言模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        ModelGroupCard {
+            ModelProviderPresetCatalog.all.forEachIndexed { index, preset ->
+                if (index > 0) HorizontalDivider(color = Line)
+                val existing = registry.providers.firstOrNull { it.presetId == preset.id }
+                val connected = isConnected(preset.id)
                 Surface(
                     onClick = {
-                        if (selectedProvider != null) {
-                            keyLabelDraft = activeKey?.label ?: "默认 Key"
-                            keyDraft = ""
-                            keyMessage = ""
-                            editingKey = !editingKey
+                        if (existing == null) {
+                            val provider = ModelProvider(
+                                id = "preset-provider-${preset.id}",
+                                name = preset.displayName,
+                                baseUrl = preset.baseUrl,
+                                presetId = preset.id,
+                                protocol = preset.protocol
+                            )
+                            onSaveProvider(provider)
+                            onOpenProviderKey(provider.id)
+                        } else {
+                            onOpenProviderKey(existing.id)
                         }
                     },
                     color = Card,
@@ -798,26 +759,340 @@ private fun ModelManagerFirstLayer(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(13.dp)
                     ) {
-                        Icon(Icons.Outlined.Key, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (selectedProvider == null) "请先选择服务商" else maskedKey,
-                                color = Ink,
-                                style = MaterialTheme.typography.bodyLarge
-                            )
-                            if (selectedProvider != null) {
+                        Surface(
+                            color = if (connected) Ink else Card2,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(33.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                                 Text(
-                                    selectedProvider.name + if (activeSecret.isNotBlank()) " · 已保存" else " · 未配置 Key",
-                                    color = Muted,
-                                    style = MaterialTheme.typography.bodySmall
+                                    if (connected) "✓" else preset.displayName.first().toString(),
+                                    color = if (connected) Bg else Ink,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
                             }
                         }
+                        Text(preset.displayName, color = Ink, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Text(
+                            if (connected) "已连接 · Key 已填" else "未配置",
+                            color = if (connected) Ink else Muted,
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
                     }
                 }
-                if (editingKey && selectedProvider != null) {
-                    HorizontalDivider(color = Line)
+            }
+        }
+        Text("语音模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        ModelGroupCard {
+            ModelIconRow(
+                icon = Icons.Outlined.Mic,
+                title = "语音服务",
+                value = if (voiceConfigured) "实时语音 · 已配置" else "实时语音 · 未配置",
+                onClick = onOpenVoiceKey
+            )
+        }
+        Text("视频模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        ModelGroupCard {
+            ModelIconRow(
+                icon = Icons.Outlined.Monitor,
+                title = "视频服务",
+                value = if (videoConfigured) "媒体 AI · 已配置" else "媒体 AI · 未配置",
+                onClick = onOpenVideoKey
+            )
+        }
+        Text("自定义", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        ModelGroupCard {
+            ModelIconRow(
+                icon = Icons.Outlined.Add,
+                title = "自定义服务商",
+                value = "自己加接口",
+                onClick = onOpenAdvanced
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+/** 模型页的白色大圆角卡片（与设置总页、资料页同款：圆角 22dp、轻阴影）。 */
+@Composable
+private fun ModelGroupCard(content: @Composable () -> Unit) {
+    Surface(
+        color = Card,
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            content()
+        }
+    }
+}
+
+/** 模型页的一行：图标框＋标题＋右值＋ chevron，整行可点；右值过长省略。 */
+@Composable
+private fun ModelIconRow(icon: ImageVector, title: String, value: String?, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = Card, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            Surface(
+                color = Card2,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(33.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                }
+            }
+            Text(
+                title,
+                color = Ink,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f)
+            )
+            if (value != null) {
+                Text(
+                    value,
+                    color = Muted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
+/** Key 只显示掩码（前 3＋后 4），不把完整 Key 画在页上。 */
+private fun maskApiKey(secret: String): String = when {
+    secret.isBlank() -> "未配置"
+    secret.length > 7 -> secret.take(3) + "••••••••" + secret.takeLast(4)
+    else -> "••••••••"
+}
+
+/** Key 页顶部的掩码 Key 框（效果图 16：黑边圆角框）；点按展开填 Key 的表单。 */
+@Composable
+private fun KeyBoxRow(maskedKey: String, stateText: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        color = Card,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().border(1.5.dp, Ink, RoundedCornerShape(14.dp))
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Outlined.Key, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+            Text(
+                maskedKey,
+                color = Ink,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f)
+            )
+            Text(stateText, color = Muted, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** 模型单选的圆圈：选中黑底白点，未选中灰边空心。 */
+@Composable
+private fun RadioCircle(selected: Boolean) {
+    Box(
+        Modifier.size(20.dp).border(2.dp, if (selected) Ink else Line, CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) Box(Modifier.size(10.dp).background(Ink, CircleShape))
+    }
+}
+
+/**
+ * Key 页底部的拇指热区（效果图 16）：保存 Key 是本页唯一主行动（≥48dp 黑按钮），
+ * 删除类破坏性操作放最底下灰字，不放热区中央。
+ */
+@Composable
+private fun KeyPageBottomBar(
+    onSave: () -> Unit,
+    deleteLabel: String? = null,
+    onDelete: (() -> Unit)? = null
+) {
+    Column(
+        Modifier.fillMaxWidth().background(Card).padding(horizontal = 18.dp, top = 12.dp, bottom = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        HorizontalDivider(color = Line)
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = onSave,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg)
+        ) { Text("保存 Key") }
+        if (deleteLabel != null && onDelete != null) {
+            TextButton(onClick = onDelete) { Text(deleteLabel, color = Muted) }
+        }
+    }
+}
+
+/**
+ * 第三轮第 5 项（效果图 16-provider-key）：服务商 Key 页，独立页。
+ * 层级：设置 → 模型 → 服务商 Key 页，三层封顶。
+ * Key 掩码行（Keystore 加密保存，页内只显示掩码）＋该服务商的建议模型单选＋用量＋高级设置行；
+ * 保存 Key 是唯一主行动，放底部拇指热区；删除服务商放最底下灰字。
+ * 用量只写真请求次数，不编百分比；模型点行即选即切（有 Key 才建模型并启用）。
+ */
+@Composable
+private fun ProviderKeyPage(
+    providerId: String,
+    profiles: List<ModelProfileMetadata>,
+    usage: Map<String, ModelUsageStats>,
+    registry: ModelRegistry,
+    activeRegistryModelId: String,
+    loadApiKey: (String) -> String,
+    onSaveApiKey: (ModelApiKey, String) -> Unit,
+    onDeleteProvider: (String) -> Unit,
+    onSaveRegistryModel: (ModelDefinition) -> Unit,
+    onActivateRegistryModel: (String) -> Unit,
+    onOpenAdvanced: () -> Unit,
+    onBack: () -> Unit
+) {
+    val provider = registry.providers.firstOrNull { it.id == providerId }
+    val preset = provider?.presetId?.takeIf { it.isNotBlank() }?.let { ModelProviderPresetCatalog.byId(it) }
+    val providerKeys = registry.apiKeys.filter { it.providerId == providerId }
+    val activeKey = providerKeys.firstOrNull { it.enabled && loadApiKey(it.id).isNotBlank() } ?: providerKeys.firstOrNull()
+    val activeSecret = activeKey?.let { loadApiKey(it.id) }.orEmpty()
+    val activeModelCode = registry.models.firstOrNull { it.id == activeRegistryModelId && it.providerId == providerId }?.modelCode
+    var editingKey by remember { mutableStateOf(false) }
+    var keyLabelDraft by remember { mutableStateOf("") }
+    var keyDraft by remember { mutableStateOf("") }
+    var keyMessage by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    // 服务商还没进目录（预置添加失败时）不硬画：回列表重试，保存失败的原因走全局 status。
+    if (provider == null) {
+        Column(
+            Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
+            Text("服务商尚未添加", color = Ink, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Text("请返回模型列表重试；若一直失败，看一眼提示里的保存失败原因。", color = Muted)
+        }
+        return
+    }
+
+    fun saveKey() {
+        if (!editingKey) {
+            keyLabelDraft = activeKey?.label ?: "默认 Key"
+            keyDraft = ""
+            keyMessage = ""
+            editingKey = true
+            return
+        }
+        if (keyLabelDraft.isBlank() || keyDraft.isBlank()) {
+            keyMessage = "请填写 Key 名称和 API Key"
+            return
+        }
+        val item = activeKey?.copy(label = keyLabelDraft.trim())
+            ?: ModelApiKey(UUID.randomUUID().toString(), providerId, keyLabelDraft.trim())
+        onSaveApiKey(item, keyDraft.trim())
+        keyDraft = ""
+        editingKey = false
+        keyMessage = "已保存"
+    }
+
+    fun modelAvailable(model: ModelDefinition): Boolean =
+        model in registry.selectableModels() && model.apiKeyIds.any { loadApiKey(it).isNotBlank() }
+
+    fun selectModel(code: String) {
+        val keysWithSecrets = registry.apiKeys.filter { it.providerId == providerId && it.enabled && loadApiKey(it.id).isNotBlank() }
+        if (keysWithSecrets.isEmpty()) {
+            keyMessage = "请先保存 API Key，再选模型"
+            return
+        }
+        val existing = registry.models.firstOrNull { it.providerId == providerId && it.modelCode == code }
+        if (existing != null) {
+            if (existing.id == activeRegistryModelId) {
+                keyMessage = "已是当前模型"
+            } else if (modelAvailable(existing)) {
+                onActivateRegistryModel(existing.id)
+                keyMessage = "已切换模型：$code"
+            } else {
+                keyMessage = "该模型暂不可用（缺少可用 Key 或已停用），请去高级设置检查"
+            }
+            return
+        }
+        val model = ModelDefinition(
+            id = UUID.randomUUID().toString(),
+            providerId = providerId,
+            name = code,
+            modelCode = code,
+            apiKeyIds = keysWithSecrets.map { it.id }
+        )
+        onSaveRegistryModel(model)
+        onActivateRegistryModel(model.id)
+        keyMessage = "已添加并切换模型：$code"
+    }
+
+    fun modelStatus(code: String): String {
+        val existing = registry.models.firstOrNull { it.providerId == providerId && it.modelCode == code }
+        return when {
+            code == activeModelCode -> "当前使用"
+            existing == null -> "点按添加并启用"
+            modelAvailable(existing) -> "可用"
+            else -> "不可用"
+        }
+    }
+
+    // 建议模型优先（预置服务商）；没有建议模型的服务商列它已有的模型；都没有就去高级设置加。
+    val suggested = preset?.suggestedModels.orEmpty()
+    val modelCodes: List<String> = when {
+        suggested.isNotEmpty() -> suggested
+        else -> registry.models.filter { it.providerId == providerId }.map { it.modelCode }.distinct()
+    }
+    // 用量取真数据：该服务商名下旧版配置的累计成功请求数之和，不编百分比。
+    val providerRequests = profiles
+        .filter { ModelRegistryCodec.legacyProviderId(it.baseUrl) == providerId }
+        .sumOf { usage[it.id]?.requests ?: 0 }
+
+    Column(Modifier.fillMaxSize().background(Card2)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
+            Text(
+                provider.name,
+                color = Ink,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text(
+                preset?.description ?: provider.baseUrl,
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            KeyBoxRow(
+                maskedKey = maskApiKey(activeSecret),
+                stateText = if (activeSecret.isNotBlank()) "已保存" else "未配置",
+                onClick = {
+                    if (!editingKey) {
+                        keyLabelDraft = activeKey?.label ?: "默认 Key"
+                        keyDraft = ""
+                        keyMessage = ""
+                    }
+                    editingKey = !editingKey
+                }
+            )
+            if (editingKey) {
+                ModelGroupCard {
                     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedTextField(
                             keyLabelDraft,
@@ -836,75 +1111,433 @@ private fun ModelManagerFirstLayer(
                             singleLine = true
                         )
                         Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                        Button(
-                            onClick = {
-                                val item = activeKey?.copy(label = keyLabelDraft.trim())
-                                    ?: ModelApiKey(
-                                        UUID.randomUUID().toString(),
-                                        selectedProviderId,
-                                        keyLabelDraft.trim()
-                                    )
-                                onSaveApiKey(item, keyDraft.trim())
-                                keyDraft = ""
-                                editingKey = false
-                                keyMessage = "已保存"
-                            },
-                            enabled = keyLabelDraft.isNotBlank() && keyDraft.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                        ) { Text(if (activeKey == null) "保存 API Key" else "保存替换后的 API Key") }
-                        if (keyMessage.isNotBlank()) Text(keyMessage, color = Mint, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
-        }
-        Text("用量", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
-        Surface(
-            color = Card,
-            shape = RoundedCornerShape(22.dp),
-            shadowElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)
-                ) {
-                    Text("当前模型", color = Ink, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text(activeConfig.model.ifBlank { "未配置" }, color = Muted, style = MaterialTheme.typography.bodyMedium)
+            Text("模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            ModelGroupCard {
+                modelCodes.forEachIndexed { index, code ->
+                    if (index > 0) HorizontalDivider(color = Line)
+                    Surface(
+                        onClick = { selectModel(code) },
+                        color = Card,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(13.dp)
+                        ) {
+                            RadioCircle(selected = code == activeModelCode)
+                            Text(
+                                code,
+                                color = Ink,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                modelStatus(code),
+                                color = if (code == activeModelCode) Ink else Muted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 }
-                HorizontalDivider(color = Line)
+                if (modelCodes.isEmpty()) {
+                    Text(
+                        "还没有模型，先在高级设置里添加。",
+                        color = Muted,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(vertical = 14.5.dp)
+                    )
+                }
+            }
+            Text("用量", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            ModelGroupCard {
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
                     Text("累计成功请求", color = Ink, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text("$totalRequests 次", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                    Text("$providerRequests 次", color = Muted, style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            Text("高级设置", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            ModelGroupCard {
+                ModelIconRow(
+                    icon = Icons.Outlined.Settings,
+                    title = "高级设置",
+                    value = "角色 / 推理 / 备用模型",
+                    onClick = onOpenAdvanced
+                )
+            }
+            if (keyMessage.isNotBlank()) {
+                Text(keyMessage, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+            }
+            Spacer(Modifier.height(4.dp))
         }
-        Text("深层（一般不用打开）", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
-        Surface(
-            color = Card,
-            shape = RoundedCornerShape(22.dp),
-            shadowElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth()
+        KeyPageBottomBar(
+            onSave = { saveKey() },
+            deleteLabel = "删除此服务商",
+            onDelete = { confirmDelete = true }
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除服务商？") },
+            text = { Text("将同时删除该服务商下的模型和 API Key。此操作不可撤销。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDeleteProvider(providerId)
+                    onBack()
+                }) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/**
+ * 第三轮第 5 项（效果图 15/16）：语音服务 Key 页，与语言服务商 Key 页同款式。
+ * 字段接现有语音配置的真实存储（SpeechProviderConfigStore / SpeechProviderConfig）：
+ * 服务地址＋API Key＋实时/识别/合成模型＋音色。Key 用 Android Keystore 加密保存，页内只显示掩码。
+ * 完整的朗读/录音/实时通话页仍在资料页「电话」行进，这里只管服务配置。
+ */
+@Composable
+private fun VoiceProviderKeyPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val providerStore = remember(context) { SpeechProviderConfigStore(context) }
+    val saved = remember(context) { providerStore.read() }
+    var baseUrl by remember { mutableStateOf(saved?.baseUrl ?: "https://api.openai.com/v1") }
+    var realtimeModel by remember { mutableStateOf(saved?.model.orEmpty()) }
+    var inputModel by remember { mutableStateOf(saved?.inputModel ?: "whisper-1") }
+    var outputModel by remember { mutableStateOf(saved?.outputModel ?: "gpt-4o-mini-tts") }
+    var voice by remember { mutableStateOf(saved?.voice ?: "alloy") }
+    var editingKey by remember { mutableStateOf(false) }
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var savedKey by remember { mutableStateOf(saved?.apiKey.orEmpty()) }
+    var configured by remember { mutableStateOf(saved != null) }
+    var message by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    fun saveVoiceConfig() {
+        val existingKey = if (apiKeyDraft.isBlank()) savedKey else apiKeyDraft.trim()
+        if (!baseUrl.trim().startsWith("https://", true)) {
+            message = "服务地址必须使用 HTTPS"
+            return
+        }
+        if (existingKey.isBlank()) {
+            message = "请先填写 API Key"
+            return
+        }
+        if (inputModel.isBlank() || outputModel.isBlank()) {
+            message = "请填写语音识别与合成模型"
+            return
+        }
+        runCatching {
+            providerStore.save(
+                SpeechProviderConfig(
+                    providerId = "openai-compatible",
+                    baseUrl = baseUrl.trim().trimEnd('/'),
+                    apiKey = existingKey,
+                    model = realtimeModel.trim(),
+                    voice = voice.ifBlank { null },
+                    inputModel = inputModel.trim(),
+                    outputModel = outputModel.trim()
+                )
+            )
+        }.onSuccess {
+            savedKey = existingKey
+            apiKeyDraft = ""
+            editingKey = false
+            configured = true
+            message = "语音服务配置已加密保存"
+        }.onFailure {
+            message = "保存失败：" + (it.message ?: "配置无效")
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(Card2)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
-            Surface(onClick = onOpenAdvanced, color = Card, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)
-                ) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                    Text("高级设置", color = Ink, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text("角色 / 推理 / 备用模型", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
+            TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
+            Text(
+                "语音服务",
+                color = Ink,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text(
+                "只有你主动启动远程录音、远程朗读或实时语音时，音频/文本才会发送到下方配置的 HTTPS 服务商。API Key 使用 Android Keystore 加密保存。",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            KeyBoxRow(
+                maskedKey = maskApiKey(savedKey),
+                stateText = if (configured) "已保存" else "未配置",
+                onClick = {
+                    if (!editingKey) {
+                        apiKeyDraft = ""
+                        message = ""
+                    }
+                    editingKey = !editingKey
+                }
+            )
+            if (editingKey) {
+                ModelGroupCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            apiKeyDraft,
+                            { apiKeyDraft = it.take(4096) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(if (configured) "API Key（留空则保留已保存密钥）" else "API Key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true
+                        )
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
+            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            OutlinedTextField(
+                baseUrl,
+                { baseUrl = it.take(300) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("服务地址（HTTPS）") },
+                singleLine = true
+            )
+            Text("模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            OutlinedTextField(
+                realtimeModel,
+                { realtimeModel = it.take(120) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("实时语音模型") },
+                singleLine = true
+            )
+            OutlinedTextField(
+                inputModel,
+                { inputModel = it.take(120) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("语音识别模型") },
+                singleLine = true
+            )
+            OutlinedTextField(
+                outputModel,
+                { outputModel = it.take(120) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("语音合成模型") },
+                singleLine = true
+            )
+            Text("音色", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            OutlinedTextField(
+                voice,
+                { voice = it.take(120) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("音色 ID") },
+                singleLine = true
+            )
+            if (message.isNotBlank()) {
+                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+            }
+            Spacer(Modifier.height(4.dp))
         }
-        Spacer(Modifier.height(4.dp))
+        KeyPageBottomBar(
+            onSave = { saveVoiceConfig() },
+            deleteLabel = "删除语音服务",
+            onDelete = { confirmDelete = true }
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除语音服务？") },
+            text = { Text("将删除已保存的语音服务配置与 API Key。此操作不可撤销。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    runCatching { providerStore.delete() }.onSuccess {
+                        configured = false
+                        savedKey = ""
+                        apiKeyDraft = ""
+                        baseUrl = "https://api.openai.com/v1"
+                        realtimeModel = ""
+                        inputModel = "whisper-1"
+                        outputModel = "gpt-4o-mini-tts"
+                        voice = "alloy"
+                        message = "语音服务配置已删除"
+                    }.onFailure {
+                        message = "删除失败：" + (it.message ?: "未知错误")
+                    }
+                }) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
+    }
+}
+
+/**
+ * 第三轮第 5 项（效果图 15/16）：视频服务 Key 页，与语言服务商 Key 页同款式。
+ * 字段接现有媒体配置的真实存储（MediaProviderConfigStore / MediaProviderConfig）：
+ * 服务地址＋API Key＋视频生成模型 ID＋任务提交/状态路径；其余媒体字段沿用已存配置，不动。
+ * 保存后在 MediaIntelligenceRegistry 注册并启用（与媒体编辑页的保存路径一致）。
+ * 注意：媒体配置是聊天/转写/生图/视频共用的同一份服务商配置，这里只改视频相关字段，
+ * 删除入口仍留在媒体编辑页，不在这里删整份配置。
+ */
+@Composable
+private fun VideoProviderKeyPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val store = remember(context) { MediaProviderConfigStore(context) }
+    val saved = remember(context) { store.read() }
+    var baseUrl by remember { mutableStateOf(saved?.baseUrl.orEmpty()) }
+    var videoModel by remember { mutableStateOf(saved?.videoGenerationModel.orEmpty()) }
+    var videoSubmitPath by remember { mutableStateOf(saved?.videoSubmitPath ?: "video/generations") }
+    var videoStatusPath by remember { mutableStateOf(saved?.videoStatusPath ?: "video/generations/{job_id}") }
+    var editingKey by remember { mutableStateOf(false) }
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var savedKey by remember { mutableStateOf(saved?.apiKey.orEmpty()) }
+    var configured by remember { mutableStateOf(saved != null && saved.videoGenerationModel.isNotBlank()) }
+    var message by remember { mutableStateOf("") }
+
+    fun saveVideoConfig() {
+        val existingKey = if (apiKeyDraft.isBlank()) savedKey else apiKeyDraft.trim()
+        if (!baseUrl.trim().startsWith("https://", true)) {
+            message = "服务地址必须使用 HTTPS"
+            return
+        }
+        if (existingKey.isBlank()) {
+            message = "请先填写 API Key"
+            return
+        }
+        if (videoModel.isBlank()) {
+            message = "请填写视频生成模型 ID"
+            return
+        }
+        if (videoSubmitPath.isBlank() || videoStatusPath.isBlank() || !videoStatusPath.contains("{job_id}")) {
+            message = "请填写任务提交路径与包含 {job_id} 的状态路径"
+            return
+        }
+        val config = (saved ?: MediaProviderConfig(
+            providerId = "openai-compatible-media",
+            displayName = "自定义多模态服务",
+            baseUrl = "",
+            apiKey = ""
+        )).copy(
+            baseUrl = baseUrl.trim().trimEnd('/'),
+            apiKey = existingKey,
+            videoGenerationModel = videoModel.trim(),
+            videoSubmitPath = videoSubmitPath.trim(),
+            videoStatusPath = videoStatusPath.trim()
+        )
+        runCatching {
+            store.save(config)
+            store.activate(config.providerId)
+            MediaIntelligenceRegistry.register(OpenAiCompatibleMediaIntelligenceProvider(config))
+            MediaIntelligenceRegistry.activate(config.providerId)
+        }.onSuccess {
+            savedKey = existingKey
+            apiKeyDraft = ""
+            editingKey = false
+            configured = true
+            message = "视频服务配置已加密保存"
+        }.onFailure {
+            message = "保存失败：" + (it.message ?: "配置无效")
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(Card2)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
+            Text(
+                "视频服务",
+                color = Ink,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text(
+                "异步视频生成：提交任务后轮询状态，再下载成品。不同服务商的任务协议和字段名可能不同，请按服务商文档填写。",
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            KeyBoxRow(
+                maskedKey = maskApiKey(savedKey),
+                stateText = if (configured) "已保存" else "未配置",
+                onClick = {
+                    if (!editingKey) {
+                        apiKeyDraft = ""
+                        message = ""
+                    }
+                    editingKey = !editingKey
+                }
+            )
+            if (editingKey) {
+                ModelGroupCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            apiKeyDraft,
+                            { apiKeyDraft = it.take(4096) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(if (configured) "API Key（留空则保留已保存密钥）" else "API Key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true
+                        )
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            OutlinedTextField(
+                baseUrl,
+                { baseUrl = it.take(2048) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("服务地址（HTTPS）") },
+                singleLine = true
+            )
+            Text("视频模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            OutlinedTextField(
+                videoModel,
+                { videoModel = it.take(120) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("视频生成模型 ID") },
+                singleLine = true
+            )
+            Text("任务路径", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            OutlinedTextField(
+                videoSubmitPath,
+                { videoSubmitPath = it.take(160) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("任务提交路径") },
+                singleLine = true
+            )
+            OutlinedTextField(
+                videoStatusPath,
+                { videoStatusPath = it.take(200) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("任务状态路径（必须包含 {job_id}）") },
+                singleLine = true
+            )
+            if (message.isNotBlank()) {
+                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        KeyPageBottomBar(onSave = { saveVideoConfig() })
     }
 }
