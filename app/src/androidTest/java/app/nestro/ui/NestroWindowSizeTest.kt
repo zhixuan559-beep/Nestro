@@ -19,19 +19,9 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
-import org.junit.BeforeClass
 import org.junit.Assert.assertTrue
 
 class NestroWindowSizeTest {
-    // P0 #1 首开门控：完整应用测试先把 first_run_done_v1 置 true，否则主界面永不出现（#1806）。
-    companion object {
-        @JvmStatic
-        @BeforeClass
-        fun seedFirstRunDone() {
-            FirstRunGateFixtures.seedFirstRunDone()
-        }
-    }
-
     @get:Rule
     val composeRule = createComposeRule()
 
