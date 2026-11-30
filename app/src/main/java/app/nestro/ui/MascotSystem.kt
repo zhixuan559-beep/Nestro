@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -128,13 +129,15 @@ fun mascotImageRes(state: MascotState): Int = when (state) {
 
 /**
  * 分层脸部动画的纯函数（便于单测），时间一律取自组合开始后的毫秒数。
- * 眨眼：3.4 秒一个周期，闭合约 270ms（90ms 闭＋90ms 闭合保持＋90ms 睁），其余时间全睁。
+ * 眨眼：3.4 秒一个周期，闭合约 390ms（90ms 闭＋210ms 闭合保持＋90ms 睁），其余时间全睁。
+ * （2026-11-30 第三轮：闭合保持 90ms→210ms——真机上 270ms 的眨眼在 56dp 头像上几乎看不见，
+ * 延长闭眼时间是让眨眼肉眼可辨的最直接办法。）
  */
 const val BLINK_CYCLE_MILLIS = 3400L
 const val BLINK_CLOSE_START_MILLIS = 3000L
 const val BLINK_CLOSED_START_MILLIS = 3090L
-const val BLINK_OPEN_START_MILLIS = 3180L
-const val BLINK_OPEN_END_MILLIS = 3270L
+const val BLINK_OPEN_START_MILLIS = 3300L
+const val BLINK_OPEN_END_MILLIS = 3390L
 
 /** 眨眼张开度：1f 全睁、0f 全闭。 */
 fun blinkOpenness(elapsedMillis: Long): Float {
@@ -171,31 +174,66 @@ fun faceOverlaysVisible(state: MascotState, hasCustomImage: Boolean): Boolean =
 private data class FaceFeature(val centerXFrac: Float, val topYFrac: Float, val widthFrac: Float, val heightFrac: Float)
 
 // 眼睛：眼高约 8%，眼皮从眼顶向下盖住眼睛。
-private val LEFT_EYE = FaceFeature(0.380f, 0.205f, 0.075f, 0.085f)
-private val RIGHT_EYE = FaceFeature(0.615f, 0.185f, 0.075f, 0.085f)
-// 嘴：鼻下小嘴，宽约 5.5%；闭合时只是一条细线，张开最大约 3.2% 高。
-private val MOUTH = FaceFeature(0.510f, 0.425f, 0.055f, 0.032f)
+// （2026-11-30 第三轮：眼皮宽 0.075→0.09——56dp 头像上 4.2dp 的眼皮闪 270ms 看不见，加宽加久才看得见。）
+private val LEFT_EYE = FaceFeature(0.380f, 0.205f, 0.090f, 0.085f)
+private val RIGHT_EYE = FaceFeature(0.615f, 0.185f, 0.090f, 0.085f)
+// 嘴：鼻下小嘴，宽约 7%；闭合时只是一条细线，张开最大约 5% 高。
+// （2026-11-30 第三轮：嘴宽 0.055→0.07、高 0.032→0.05——说话嘴动在小头像上也要看得见。）
+private val MOUTH = FaceFeature(0.510f, 0.425f, 0.070f, 0.050f)
 private const val MOUTH_CLOSED_HEIGHT_FRAC = 0.006f
 // 眼周皮毛色（眼皮）与嘴内色：按常态图取色。
 private val EYELID_COLOR = Color(0xFFC89A63)
 private val MOUTH_COLOR = Color(0xFF4A2C20)
 
 /** 状态驱动的整体动作参数：呼吸缩放、倾斜、透明度；三处（顶栏/小窗/全屏）共用同一套。 */
-internal data class MascotMotion(val scale: Float, val rotation: Float, val alpha: Float)
+internal data class MascotMotion(
+    val scale: Float,
+    val rotation: Float,
+    val alpha: Float,
+    /** 上下浮动（像素，呼吸同频）：常态看得见的起伏，animated=false 时为 0。 */
+    val translationY: Float = 0f,
+    /** 常态慢摇头（度）：只在 Idle 启用，animated=false 或非 Idle 时为 0。 */
+    val sway: Float = 0f,
+)
 
 @Composable
 internal fun rememberMascotMotion(state: MascotState, animated: Boolean): MascotMotion {
     // 呼吸：常态 2.4 秒一呼，打盹放慢到 4 秒；说话嘴动改走分层脸部动画
     // （MascotFaceOverlays 的嘴部椭圆），不再用整图快速脉冲冒充嘴动。
+    // （2026-11-30 第三轮：呼吸幅度 1.03→1.07 并加上下浮动与常态慢摇头——
+    // 真机根因：动画一直在跑，但 3% 缩放（56dp 头像上约 1.7dp）在真机上肉眼不可见，
+    // 常态除呼吸外没有任何可见动作；幅度与浮动必须做到一眼看得出在动。）
+    val density = LocalDensity.current
+    val bobPx = with(density) { 2.dp.toPx() }
     val breathTransition = rememberInfiniteTransition(label = "mascot-breath")
     val breathScale by breathTransition.animateFloat(
         initialValue = 1f,
-        targetValue = 1.03f,
+        targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
             animation = tween(if (state == MascotState.Dozing) 4000 else 2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "mascot-breath-scale",
+    )
+    // 上下浮动与呼吸同频同相：吸气时整体上浮 2dp。
+    val bobPhase by breathTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (state == MascotState.Dozing) 4000 else 2400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "mascot-breath-bob",
+    )
+    // 常态慢摇头：约 5.2 秒左右一摆 ±3°，只在 Idle 启用。
+    val swayPhase by breathTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(5200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "mascot-idle-sway",
     )
     val rotation by animateFloatAsState(
         targetValue = when (state) {
@@ -222,6 +260,8 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         scale = scale,
         rotation = if (animated) rotation else 0f,
         alpha = if (animated) alpha else 1f,
+        translationY = if (animated) -bobPhase * bobPx else 0f,
+        sway = if (animated && state == MascotState.Idle) (swayPhase * 2f - 1f) * 3f else 0f,
     )
 }
 
@@ -332,7 +372,8 @@ internal fun MascotFullscreenImage(
             Modifier.graphicsLayer(
                 scaleX = motion.scale,
                 scaleY = motion.scale,
-                rotationZ = motion.rotation,
+                rotationZ = motion.rotation + motion.sway,
+                translationY = motion.translationY,
                 alpha = motion.alpha,
             )
         )
