@@ -16,7 +16,6 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import org.junit.Rule
 import org.junit.Test
-import org.junit.BeforeClass
 
 /**
  * 改版第 c 步：资料页（设计图 03）——顶栏名字胶囊进，各组齐全、行点得进。
@@ -25,15 +24,6 @@ import org.junit.BeforeClass
  * 资料页里不许再出现；改名入口在资料页「名字」行。
  */
 class ProfilePageTest {
-    // P0 #1 首开门控：完整应用测试先把 first_run_done_v1 置 true，否则主界面永不出现（#1806）。
-    companion object {
-        @JvmStatic
-        @BeforeClass
-        fun seedFirstRunDone() {
-            FirstRunGateFixtures.seedFirstRunDone()
-        }
-    }
-
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
