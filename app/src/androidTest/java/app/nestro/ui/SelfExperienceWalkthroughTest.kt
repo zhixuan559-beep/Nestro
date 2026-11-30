@@ -100,8 +100,11 @@ class SelfExperienceWalkthroughTest {
 
         // b. 点顶栏名字胶囊进主助手资料页——必须是资料页，不是设置页。
         composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        waitForContentDescription("主助手资料")
-        composeRule.onNodeWithContentDescription("主助手资料").assertIsDisplayed()
+        // 注意：不要用 contentDescription「主助手资料」等资料页打开——顶栏头像（NestroApp.kt:2447）
+        // 与资料页卡片（ProfilePage.kt:127）共用这个描述，资料页打开时树里有 2 个节点，
+        // onNodeWithContentDescription 会因「恰好一个」抛错、waitUntil 一直等到 30 秒超时（#1919）。
+        // 「名字」只在资料页出现（ProfilePage.kt:149，改名框未开时标签不在树里），等它即证明资料页已打开。
+        waitForText("名字")
         composeRule.onNodeWithText("名字", substring = false).assertIsDisplayed()
         composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(0)
         screenshot("02-profile")
