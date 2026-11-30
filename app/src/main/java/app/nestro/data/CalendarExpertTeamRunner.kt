@@ -35,8 +35,9 @@ internal class CalendarExpertTeamRunner(
 
     private fun directory(): Directory {
         val names = runCatching {
-            val rows = JSONArray(preferences.getString("experts", """["文案官","选题狐","代码佬"]""") ?: "[]")
-            (0 until rows.length()).map { rows.getString(it).trim() }.filter { it.isNotBlank() }.distinct()
+            val rows = JSONArray(preferences.getString("experts", "[]") ?: "[]")
+            (0 until rows.length()).map { rows.getString(it).trim() }.filter { it.isNotBlank() }
+                .filterNot { it in ExpertCatalogRules.REMOVED_PRESET_EXPERTS }.distinct()
         }.getOrDefault(emptyList())
         val prompts = runCatching {
             val json = JSONObject(preferences.getString("expert_prompts", "{}") ?: "{}")
