@@ -1,0 +1,189 @@
+package app.nestro.ui
+
+import android.graphics.Bitmap
+import app.nestro.MainActivity
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.io.FileOutputStream
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/**
+ * 第三轮第 7 项：交付前自体验——以全新用户身份从头走一遍，全程截图留证。
+ * 只加测试，不动业务逻辑；每个导航断言失败即测试失败，不吞异常、不放宽断言。
+ *
+ * 走查链：首开直达主界面 → 点顶栏名字胶囊进主助手资料页（不是设置）→ 抽屉底部进设置
+ * → 设置进模型列表 → 给 DeepSeek 填一把假 Key 并保存 → 确认语音/视频模型 Key 入口都在
+ * → 回主界面开抽屉，确认无预置专家、主助手名字无后缀。
+ *
+ * 吉祥物动效不由本测试重复验证：MascotAnimationFrameDiffTest 已有两帧差覆盖。
+ * 截图用 Compose captureToImage（仓库已有先例，不引新依赖；拍的是应用内容，不含系统状态栏），
+ * 存到测试包的外部文件目录，由 run-android-instrumentation.sh 拉回 CI 产物。
+ */
+class SelfExperienceWalkthroughTest {
+    @get:Rule
+    val composeRule = createAndroidComposeRule<MainActivity>()
+
+    companion object {
+        /** 明显假的测试 Key，绝不用真 Key；保存后只证明保存链路走通，不产生任何真实调用。 */
+        private const val TEST_KEY = "test-key-walkthrough"
+        /** maskApiKey("test-key-walkthrough")：前 3＋8 个 •＋后 4。 */
+        private const val MASKED_TEST_KEY = "tes••••••••ough"
+    }
+
+    private fun waitForText(text: String, timeoutMillis: Long = 30_000) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            runCatching {
+                composeRule.onNodeWithText(text, substring = false).assertIsDisplayed()
+            }.isSuccess
+        }
+    }
+
+    private fun waitForContentDescription(description: String, timeoutMillis: Long = 30_000) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            runCatching {
+                composeRule.onNodeWithContentDescription(description).assertIsDisplayed()
+            }.isSuccess
+        }
+    }
+
+    /** 拍当前 Compose 根节点，存走查截图；存不下来就直接失败，不静默跳过。 */
+    private fun screenshot(name: String) {
+        composeRule.waitForIdle()
+        val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        val dir = File(
+            InstrumentationRegistry.getInstrumentation().context.getExternalFilesDir(null)
+                ?: error("外部存储不可用，无法保存走查截图：$name"),
+            "walkthrough"
+        )
+        check(dir.mkdirs() || dir.isDirectory) { "走查截图目录建不出来：${dir.absolutePath}" }
+        val file = File(dir, "$name.png")
+        FileOutputStream(file).use { out ->
+            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { "走查截图编码失败：$name" }
+        }
+        assertTrue("走查截图没写到磁盘：${file.absolutePath}", file.exists() && file.length() > 0)
+    }
+
+    @Test
+    fun freshUserWalkthroughFromFirstOpenToSavedKey() {
+        // a. 全新用户：清掉 nestro_local、重建 Activity，回到全新安装（沿用 FirstOpenDirectToMainTest 的做法）。
+        composeRule.activity.getSharedPreferences("nestro_local", 0)
+            .edit().clear().commit()
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+
+        waitForText("长按说话，轻触输入")
+        composeRule.onNodeWithText("长按说话，轻触输入").assertIsDisplayed()
+        composeRule.onAllNodesWithText("先给你的助手起个名字").assertCountEquals(0)
+        composeRule.onNodeWithText("小轩").assertIsDisplayed()
+        screenshot("01-home")
+
+        // b. 点顶栏名字胶囊进主助手资料页——必须是资料页，不是设置页。
+        composeRule.onNodeWithContentDescription("打开资料页").performClick()
+        waitForContentDescription("主助手资料")
+        composeRule.onNodeWithContentDescription("主助手资料").assertIsDisplayed()
+        composeRule.onNodeWithText("名字", substring = false).assertIsDisplayed()
+        composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(0)
+        screenshot("02-profile")
+
+        // 系统返回回主界面（BackHandler：资料页返回即回主界面）。
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        waitForText("长按说话，轻触输入")
+
+        // c. 开抽屉，点底部「设置」行进设置总页。
+        composeRule.onNodeWithContentDescription("菜单").performClick()
+        waitForContentDescription("主助手对话")
+        composeRule.onNodeWithText("设置", substring = false).performClick()
+        // 等抽屉内容彻底卸载再断言（沿用 ProfilePageTest 的做法：点得太快会被滑出的抽屉吞掉）。
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty()
+        }
+        waitForText("模型")
+        composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
+        screenshot("03-settings")
+        // 设置首层只有 7 行：记忆与备份在第二组；首层不许有 Key 直填区。
+        composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("API Key", substring = false).assertCountEquals(0)
+
+        // d. 设置 → 模型列表 → DeepSeek Key 页，填假 Key 保存。
+        // 上一步滚到过「记忆与备份」，「模型」行可能已在折叠线外：先滚回可见再点。
+        composeRule.onNodeWithText("模型", substring = false).performScrollTo().performClick()
+        waitForText("语言模型")
+        composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("DeepSeek", substring = false).assertIsDisplayed()
+        screenshot("04-models")
+
+        composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
+        waitForText("API Key")
+        composeRule.onNodeWithText("保存 Key", substring = false).assertIsDisplayed()
+        // 第一次点「保存 Key」：打开编辑表单（saveKey 未编辑时只开表单，不保存）。
+        composeRule.onNodeWithText("保存 Key", substring = false).performClick()
+        waitForText("API Key 密钥")
+        composeRule.onNodeWithText("API Key 密钥", substring = false).performScrollTo()
+            .performTextInput(TEST_KEY)
+        // 第二次点「保存 Key」：真正保存；页内留「已保存」与掩码 Key。
+        composeRule.onNodeWithText("保存 Key", substring = false).performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("已保存", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(MASKED_TEST_KEY, substring = false).assertIsDisplayed()
+        screenshot("05-provider-key")
+
+        // 回模型列表（Key 页的返回在滚动列顶端：先滚回可见再点，屏外点按会被静默丢弃）。
+        composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
+        waitForText("语言模型")
+
+        // e. 语音/视频模型 Key 入口都在模型列表里，且点得进各自的 Key 页。
+        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().performClick()
+        waitForText("保存 Key")
+        composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
+        waitForText("语言模型")
+        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().performClick()
+        waitForText("保存 Key")
+        composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
+        waitForText("语言模型")
+        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
+        screenshot("06-models-voice-video")
+
+        // 回主界面（列表页的返回也在滚动列顶端：先滚回可见再点）。
+        composeRule.onNodeWithText("‹ 返回", substring = false).performScrollTo().performClick()
+        waitForText("长按说话，轻触输入")
+
+        // f. 抽屉：无预置专家，主助手行名字无「（主助手）」后缀。
+        composeRule.onNodeWithContentDescription("菜单").performClick()
+        waitForContentDescription("主助手对话")
+        composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
+        composeRule.onAllNodesWithText("文案官", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("选题狐", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("代码佬", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("我的专家", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("（主助手）", substring = false).assertCountEquals(0)
+        assertTrue(
+            "抽屉主助手行应显示默认名「小轩」",
+            composeRule.onAllNodesWithText("小轩", substring = false).fetchSemanticsNodes().isNotEmpty()
+        )
+        screenshot("07-drawer")
+    }
+}
