@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -83,15 +84,16 @@ class NestroAppSmokeTest {
     @Test
     fun systemBackClosesNavigationDrawerWithoutLeavingChat() {
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 改版第 b 步：抽屉顶上是主助手与「我的专家」，用它判定抽屉开合。
-        composeRule.onNodeWithText("我的专家", substring = true).assertIsDisplayed()
+        // 第三轮第 3 项：预置专家已删，专家为空时「我的专家」标题不再出现；
+        // 改用抽屉里常驻的主助手行（contentDescription「主助手对话」）判定抽屉开合。
+        composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
 
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.onBackPressedDispatcher.onBackPressed()
         }
 
         composeRule.onNodeWithText("有什么可以帮忙？").assertIsDisplayed()
-        composeRule.onNodeWithText("我的专家", substring = true).assertIsNotDisplayed()
+        composeRule.onAllNodesWithContentDescription("主助手对话").assertCountEquals(0)
     }
 
     @Test
@@ -158,7 +160,8 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithText("本地知识库").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：抽屉里不再有「新建对话」行，点主助手行回主对话。
-        composeRule.onNodeWithText("小轩（主助手）", substring = true).performClick()
+        // 第三轮第 3 项：行文案就是「小轩」，与顶栏名字胶囊撞车，改按行的 contentDescription 定位。
+        composeRule.onNodeWithContentDescription("主助手对话").performClick()
         // 改版新 a 步：顶栏标题「Nestro」已撤，用只在对话页出现的输入框占位文案判定已回到对话页。
         composeRule.onNodeWithText("长按说话，轻触输入").assertIsDisplayed()
     }
@@ -248,12 +251,14 @@ class NestroAppSmokeTest {
         // 改版第 c 步：抽屉「更多」组已撤，最近对话改走资料页——先点主助手行收起抽屉回对话页，
         // 再点顶栏名字胶囊进资料页（窄屏下抽屉开着时主内容已卸载，胶囊不在树里）。
         composeRule.onNodeWithContentDescription("菜单").performClick()
+        // 第三轮第 3 项：预置专家已删，专家为空时「我的专家」标题不再出现，改等主助手行。
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
-                composeRule.onNodeWithText("我的专家", substring = true).assertIsDisplayed()
+                composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
             }.isSuccess
         }
-        composeRule.onNodeWithText("小轩（主助手）", substring = true).performScrollTo().performClick()
+        // 第三轮第 3 项：行文案就是「小轩」，与顶栏名字胶囊撞车，改按行的 contentDescription 定位。
+        composeRule.onNodeWithContentDescription("主助手对话").performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
                 composeRule.onNodeWithContentDescription("打开资料页").assertIsDisplayed()
