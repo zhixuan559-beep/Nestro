@@ -11,9 +11,10 @@ class ExpertCatalogRulesTest {
         assertEquals("专家角色指令必须为 1 到 8000 个字符", ExpertCatalogRules.validateDefinition("研究员", "指令".repeat(8001), "", emptyList()))
     }
 
-    @Test fun protectsBuiltinNamesAndRejectsDuplicates() {
+    @Test fun rejectsDuplicatesAndAllowsRenamingFormerBuiltinNames() {
         assertEquals("已存在同名专家，请更换名称", ExpertCatalogRules.validateDefinition("研究员", "分析任务", "", listOf("研究员")))
-        assertEquals("内置专家不可改名", ExpertCatalogRules.validateDefinition("新名字", "分析任务", "文案官", listOf("文案官")))
+        // 预置专家已全部删除（2026-11-30 第三轮第 3 项）：旧名字如今只是普通名字，改名不再受限。
+        assertNull(ExpertCatalogRules.validateDefinition("新名字", "分析任务", "文案官", listOf("文案官")))
         assertNull(ExpertCatalogRules.validateDefinition("文案官", "更新后的角色要求", "文案官", listOf("文案官")))
     }
 
