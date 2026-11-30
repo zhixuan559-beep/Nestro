@@ -86,10 +86,13 @@ class MascotSystemTest {
         assertEquals(1f, blinkOpenness(2999L), 0.001f)
         assertEquals(0f, blinkOpenness(3090L), 0.001f)
         assertEquals(0f, blinkOpenness(3179L), 0.001f)
-        assertEquals(1f, blinkOpenness(3270L), 0.001f)
+        // 第三轮：闭合保持延长到 3300ms，3270ms 时仍全闭。
+        assertEquals(0f, blinkOpenness(3270L), 0.001f)
+        assertEquals(1f, blinkOpenness(3390L), 0.001f)
         assertEquals(1f, blinkOpenness(3400L), 0.001f)
-        // 闭合中点 3045ms 时张开度约一半。
+        // 闭合中点 3045ms 时张开度约一半；睁开中点 3345ms 时张开度约一半。
         assertEquals(0.5f, blinkOpenness(3045L), 0.01f)
+        assertEquals(0.5f, blinkOpenness(3345L), 0.01f)
         // 任意时刻都在 [0, 1] 内。
         (0L..6800L step 137).forEach { elapsed ->
             val openness = blinkOpenness(elapsed)
