@@ -922,7 +922,7 @@ private fun KeyPageBottomBar(
     onDelete: (() -> Unit)? = null
 ) {
     Column(
-        Modifier.fillMaxWidth().background(Card).padding(horizontal = 18.dp, top = 12.dp, bottom = 28.dp),
+        Modifier.fillMaxWidth().background(Card).padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         HorizontalDivider(color = Line)
