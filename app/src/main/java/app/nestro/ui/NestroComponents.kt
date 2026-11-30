@@ -308,7 +308,8 @@ internal fun MascotAvatar(
                     .graphicsLayer(
                         scaleX = motion.scale,
                         scaleY = motion.scale,
-                        rotationZ = motion.rotation,
+                        rotationZ = motion.rotation + motion.sway,
+                        translationY = motion.translationY,
                         alpha = motion.alpha,
                     )
                     .clip(CircleShape),
@@ -321,7 +322,8 @@ internal fun MascotAvatar(
                     .graphicsLayer(
                         scaleX = motion.scale,
                         scaleY = motion.scale,
-                        rotationZ = motion.rotation,
+                        rotationZ = motion.rotation + motion.sway,
+                        translationY = motion.translationY,
                         alpha = motion.alpha,
                     )
                     .clip(CircleShape),
