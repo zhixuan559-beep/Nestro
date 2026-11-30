@@ -442,7 +442,7 @@ internal fun NavigationDrawerContent(
     // ② 去掉外层 Column 的 spacedBy(4.dp)：它在每处显式间距之外又各加 4dp，整列看着松散，
     //    间距只按设计图给——顶行下 14dp、分组标题上 22dp/下 9dp、行内 10dp；
     // ③ 底部区（连接＋设置）钉在抽屉底部，不随专家列表滚动、不被折到屏外（设计图 02 底部绝对定位），
-    //    底部留手势条高度＋16dp；④ 删掉设计图 02 没有的「本地优先 · 免注册」尾巴（同款文案仍在首开页）。
+    //    底部留手势条高度＋16dp；④ 删掉设计图 02 没有的「本地优先 · 免注册」尾巴（同款文案仍在设置页顶部）。
     Column(
         modifier.background(Bg).padding(horizontal = 14.dp).statusBarsPadding().padding(top = 12.dp),
     ) {
