@@ -497,13 +497,16 @@ internal fun NavigationDrawerContent(
                 ) {
                     MascotAvatar(mascot = "capybara", avatar = "✦", name = assistantName, size = 40.dp, customImage = customImage, animated = false)
                     Text(
-                        "$assistantName（主助手）",
+                        assistantName,
                         color = Ink,
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }
             }
-            DrawerSectionTitle("我的专家")
+            // 预置专家已删（2026-11-30 第三轮第 3 项）：专家与群聊都为空时不留空分组标题，抽屉只剩主助手一行。
+            if (shownExperts.isNotEmpty() || shownTeams.isNotEmpty()) {
+                DrawerSectionTitle("我的专家")
+            }
             shownExperts.forEach { name ->
                 val profile = expertProfiles[name]
                 DrawerChatRow(
