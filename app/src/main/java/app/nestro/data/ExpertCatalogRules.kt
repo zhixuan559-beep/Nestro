@@ -1,6 +1,9 @@
 package app.nestro.data
 
 object ExpertCatalogRules {
+    /** 已删除的预置专家（2026-11-30 第三轮第 3 项）：这三个名字不再是内置专家；老用户存量里若还留着，读取时一律过滤，不再出现。 */
+    val REMOVED_PRESET_EXPERTS: Set<String> = setOf("文案官", "选题狐", "代码佬")
+
     fun validateDefinition(name: String, prompt: String, oldName: String, existingNames: List<String>): String? {
         val cleanName = name.trim()
         val cleanPrompt = prompt.trim()
@@ -10,7 +13,6 @@ object ExpertCatalogRules {
             return "已存在同名专家，请更换名称"
         }
         if (oldName.isBlank() && existingNames.size >= 100) return "专家数量已达到 100 个上限"
-        if (oldName in setOf("文案官", "选题狐", "代码佬") && cleanName != oldName) return "内置专家不可改名"
         return null
     }
 
