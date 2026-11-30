@@ -152,7 +152,7 @@ class SelfExperienceWalkthroughTest {
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithText("已保存", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText(MASKED_TEST_KEY, substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText(MASKED_TEST_KEY, substring = false).performScrollTo().assertIsDisplayed()
         screenshot("05-provider-key")
 
         // 回模型列表（Key 页的返回在滚动列顶端：先滚回可见再点，屏外点按会被静默丢弃）。
