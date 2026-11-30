@@ -149,6 +149,17 @@ adb logcat -d -b all -v threadtime > "$DIAG/emulator-logcat-final.txt" 2>&1 || t
 # 设备上没有截图时也不让这一步拖垮整轮。
 adb pull /sdcard/Android/data/app.nestro.test/files/walkthrough "$DIAG/walkthrough-screenshots" > "$DIAG/walkthrough-pull.txt" 2>&1 || true
 
+# 外部存储不可用时测试把截图写进测试包内部 files/walkthrough（见 #1915）；
+# 上一步拉不到文件时，用 run-as（测试 APK 可调试，模拟器上可用）逐个取出来。
+if [[ -z "$(ls -A "$DIAG/walkthrough-screenshots" 2>/dev/null)" ]]; then
+  mkdir -p "$DIAG/walkthrough-screenshots"
+  while IFS= read -r name; do
+    [[ -z "$name" ]] && continue
+    adb exec-out run-as app.nestro.test cat "files/walkthrough/$name" > "$DIAG/walkthrough-screenshots/$name" 2>> "$DIAG/walkthrough-pull.txt" || true
+  done < <(adb shell run-as app.nestro.test ls files/walkthrough 2>/dev/null | tr -d '\r' || true)
+  ls -la "$DIAG/walkthrough-screenshots" >> "$DIAG/walkthrough-pull.txt" 2>&1 || true
+fi
+
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|Error:' "$DIAG/instrumentation-run.txt"; then
   exit 1
 fi
