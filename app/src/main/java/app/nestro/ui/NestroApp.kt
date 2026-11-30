@@ -153,6 +153,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
@@ -222,6 +223,77 @@ private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
     HorizontalDivider(color = Line)
 }
 
+// 第三轮第 5 项（效果图 14-settings）：设置总页照图卡片式——4 组 7 行，
+// 白色大圆角卡片＋组标签＋图标框；行高 49dp（≥48dp 触摸底线），组间距 13dp（≥8dp）。
+// 首层不再放 API Key 直填区——Key 只在「模型 › 服务商 Key 页」填。
+@Composable
+private fun SettingsGroupLabel(text: String) {
+    Text(
+        text,
+        color = Muted,
+        style = MaterialTheme.typography.labelMedium,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+}
+
+/** 设置总页的白色大圆角卡片（设计图 04/14：圆角 22dp、轻阴影）。 */
+@Composable
+private fun SettingsGroupCard(content: @Composable () -> Unit) {
+    Surface(
+        color = Card,
+        shape = RoundedCornerShape(22.dp),
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupDivider() {
+    HorizontalDivider(color = Line)
+}
+
+/** 设置总页的一行：图标框＋标题＋右值＋ chevron，整行可点；右值过长省略。 */
+@Composable
+private fun SettingsGroupRow(icon: ImageVector, title: String, value: String?, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = Card, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            Surface(
+                color = Card2,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(33.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                }
+            }
+            Text(
+                title,
+                color = Ink,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f)
+            )
+            if (value != null) {
+                Text(
+                    value,
+                    color = Muted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
+        }
+    }
+}
+
 // 改版第 d 步（设计图 05）：专家团过程清单（学 Manus）——对话里干活时默认只显示
 // 状态行，计划清单收成可展开的一条；展开后是灰底圆角卡片里的实时打勾清单：
 // 完成=黑底白勾、进行中=黑边空心圆、待执行=灰边空心圆＋灰字；状态复用既有
@@ -288,7 +360,8 @@ fun NestroApp(initialPage: String = "home") {
     var databaseReady by remember { mutableStateOf(false) }
     val persistedConversationVersions = remember { mutableStateMapOf<String, Int>() }
     var page by remember(initialPage) { mutableStateOf(initialPage) }
-    // 改版第 c 步：设置只分两层。null = 第一层六行日常项；其余值 = 第二层详情（backup/appearance/phone/about）。
+    // 改版第 c 步：设置只分两层。null = 第一层卡片式四组七行；其余值 = 第二层详情（backup/appearance/phone/about）。
+    // 第三轮第 5 项：首层 Key 直填区已删，Key 只在「模型 › 服务商 Key 页」填。
     var settingsDetail by remember { mutableStateOf<String?>(null) }
     var pendingOpenMediaAssetId by remember { mutableStateOf("") }
     var showModelDialog by remember { mutableStateOf(false) }
@@ -410,8 +483,6 @@ fun NestroApp(initialPage: String = "home") {
     var customMascotPath by remember { mutableStateOf(loadCustomMascotPath(prefs)) }
     val customMascotBitmap = remember(customMascotPath) { loadCustomMascotBitmap(customMascotPath) }
     var showMascotFullscreen by remember { mutableStateOf(false) }
-    // 改版第 ④ 步：设置首层直填 Key 的草稿——进设置页时读当前模型的已存 Key，改完点保存即写盘。
-    var firstLayerKeyDraft by remember(activeModelProfileId) { mutableStateOf(if (activeModelProfileId.isBlank()) "" else modelRepository.readProfileKey(activeModelProfileId)) }
     var mascotHappy by remember { mutableStateOf(false) }
     var mascotLastActiveMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var mascotIdleSeconds by remember { mutableLongStateOf(0L) }
@@ -3118,7 +3189,9 @@ fun NestroApp(initialPage: String = "home") {
                                         status = "尚未配置可用模型"
                                     }
                                 }
-                            }
+                            },
+                            // 第三轮第 5 项：模型列表页的页内返回与系统返回一致，回主界面。
+                            onBack = { page = "home" }
                         )
                         "workflows" -> {
                              Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -3827,78 +3900,74 @@ fun NestroApp(initialPage: String = "home") {
                             }
                         }
                         "settings" -> {
-                            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            // 第三轮第 5 项（效果图 14）：设置页走卡片语言——浅灰底＋白色大圆角卡片。
+                            Column(Modifier.weight(1f).fillMaxWidth().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                                 Text("设置", color = Ink, style = MaterialTheme.typography.headlineSmall)
                                 Text("免注册、本地优先。模型 API 由你自行配置；不需要 Nestro 账号。", color = Muted)
-                                // 改版第 c 步（设计意见底稿第 5 条）：设置只分两层，第一层只留七行日常项；
+                                // 改版第 c 步（设计意见底稿第 5 条）：设置只分两层，第一层是卡片式 4 组 7 行日常项；
                                 // 模型与已连接的服务走已有页面，手机控制/记忆与备份/外观与语言/虚拟形象/关于在本页展开第二层。
                                 if (settingsDetail != null) {
                                     TextButton(onClick = { settingsDetail = null }) { Text("‹ 返回设置", color = Mint) }
                                 }
                                 when (settingsDetail) {
                                     null -> {
-                                        SettingsRow(
-                                            "模型",
-                                            when {
-                                                config.model.isBlank() -> "还没配置模型"
-                                                activeModelProfileId.isNotBlank() && modelRepository.readProfileKey(activeModelProfileId).isNotBlank() -> "${config.model} · Key 已填"
-                                                else -> "${config.model} · Key 未填"
-                                            }
-                                        ) { page = "models" }
-                                        // 改版第 ④ 步：Key 首层直填——不用进模型页也能填/改当前模型的 API Key；
-                                        // 没配模型时不显示这一块，点上面「模型」行先加配置。
-                                        if (activeModelProfileId.isNotBlank()) {
-                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text("API Key", color = Ink, style = MaterialTheme.typography.titleMedium)
-                                                Text(
-                                                    if (config.apiKey.isNotBlank()) "当前模型的 Key 已填，可直接改；保存后立即生效。" else "当前模型还没填 Key，填上就能直接派活。",
-                                                    color = Muted, style = MaterialTheme.typography.bodySmall
-                                                )
-                                                OutlinedTextField(
-                                                    value = firstLayerKeyDraft,
-                                                    onValueChange = { firstLayerKeyDraft = it },
-                                                    label = { Text("API Key") },
-                                                    placeholder = { Text("粘贴 Key") },
-                                                    visualTransformation = PasswordVisualTransformation(),
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                                    singleLine = true,
-                                                    modifier = Modifier.fillMaxWidth()
-                                                )
-                                                Button(
-                                                    onClick = {
-                                                        val trimmedKey = firstLayerKeyDraft.trim()
-                                                        if (trimmedKey.isBlank()) {
-                                                            status = "请先填写 API Key"
-                                                        } else {
-                                                            modelRepository.writeProfileKey(activeModelProfileId, trimmedKey)
-                                                            val activeProfile = modelProfiles.firstOrNull { it.id == activeModelProfileId }
-                                                            if (activeProfile != null) {
-                                                                modelRegistry = modelRegistry.upsertLegacyProfile(activeProfile, keyAvailable = true, enableKey = true)
-                                                                modelRepository.saveRegistry(modelRegistry)
-                                                            }
-                                                            config = ModelConfig(config.baseUrl, config.model, trimmedKey)
-                                                            modelRepository.writeActiveConfig(config)
-                                                            status = "API Key 已保存，可直接派活"
-                                                        }
-                                                    },
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg)
-                                                ) { Text("保存 Key") }
-                                            }
-                                            HorizontalDivider(color = Line)
+                                        // 第三轮第 5 项（效果图 14-settings）：首层只留 7 行，分 4 组卡片；
+                                        // 首层 API Key 直填区已删——Key 只在「模型 › 服务商 Key 页」填。
+                                        SettingsGroupLabel("模型与服务")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Psychology,
+                                                "模型",
+                                                when {
+                                                    config.model.isBlank() -> "还没配置模型"
+                                                    activeModelProfileId.isNotBlank() && modelRepository.readProfileKey(activeModelProfileId).isNotBlank() -> "${config.model} · Key 已填"
+                                                    else -> "${config.model} · Key 未填"
+                                                }
+                                            ) { page = "models" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Extension,
+                                                "已连接的服务",
+                                                "MCP 工具服务"
+                                            ) { page = "tools" }
                                         }
-                                        SettingsRow("已连接的服务", "连接外部工具服务（MCP）") { page = "tools" }
-                                        SettingsRow("手机控制", "虚拟屏与无障碍授权") { settingsDetail = "phone" }
-                                        SettingsRow("记忆与备份", "本地数据备份") { settingsDetail = "backup" }
-                                        SettingsRow(
-                                            "外观与语言",
-                                            when (appearanceMode) { "light" -> "纯白"; "dark" -> "纯黑"; "custom" -> "自定义"; else -> "跟随系统" }
-                                        ) { settingsDetail = "appearance" }
-                                        // 改版第 f 步：虚拟形象 › 显示大小（设计图 13），五档只列文字选项。
-                                        SettingsRow(
-                                            "虚拟形象",
-                                            "卡皮巴拉 · ${mascotDisplaySize.title}" + if (customMascotPath != null) " · 已上传造型" else ""
-                                        ) { settingsDetail = "mascot" }
-                                        SettingsRow("关于", "免责声明、开发者文档与意见反馈") { settingsDetail = "about" }
+                                        SettingsGroupLabel("手机与数据")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Computer,
+                                                "手机控制",
+                                                "虚拟屏与无障碍授权"
+                                            ) { settingsDetail = "phone" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Storage,
+                                                "记忆与备份",
+                                                "本地数据备份"
+                                            ) { settingsDetail = "backup" }
+                                        }
+                                        SettingsGroupLabel("外观与形象")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Palette,
+                                                "外观与语言",
+                                                when (appearanceMode) { "light" -> "纯白"; "dark" -> "纯黑"; "custom" -> "自定义"; else -> "跟随系统" }
+                                            ) { settingsDetail = "appearance" }
+                                            SettingsGroupDivider()
+                                            // 改版第 f 步：虚拟形象 › 显示大小（设计图 13），五档只列文字选项。
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Pets,
+                                                "虚拟形象",
+                                                "卡皮巴拉 · ${mascotDisplaySize.title}" + if (customMascotPath != null) " · 已上传造型" else ""
+                                            ) { settingsDetail = "mascot" }
+                                        }
+                                        SettingsGroupLabel("其他")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Info,
+                                                "关于",
+                                                "免责声明、开发者文档与意见反馈"
+                                            ) { settingsDetail = "about" }
+                                        }
                                     }
                                     "phone" -> {
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
