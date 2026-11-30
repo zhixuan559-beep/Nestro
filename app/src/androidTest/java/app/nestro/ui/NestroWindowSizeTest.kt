@@ -62,14 +62,14 @@ class NestroWindowSizeTest {
         }
 
         val destinations = listOf(
-            // 改版第 c 步：抽屉「更多」组已撤，最近对话/项目空间/设置改走资料页（第三个分量 true）；
-            // 主助手行与连接入口仍走抽屉。「新建对话」行已撤（主助手行即对话页）。
+            // 改版第 c 步：抽屉「更多」组已撤，最近对话/项目空间改走资料页（第三个分量 true）；
+            // 主助手行与连接入口仍走抽屉。真机回归第 2 轮：设置只走抽屉底部，不再从资料页进。
             // 输入框占位文案只在对话页出现，用它判定已进对话页，不受残留消息影响。
             Triple("小轩（主助手）", "长按说话，轻触输入", false),
             Triple("最近对话", "对话历史", true),
             Triple("项目空间", "项目空间", true),
             Triple("连接你的应用", "工具与扩展", false),
-            Triple("设置", "设置", true)
+            Triple("设置", "设置", false)
         )
 
         windowSizes.forEach { size ->
@@ -83,9 +83,9 @@ class NestroWindowSizeTest {
                     waitForNodeWithContentDescription("菜单")
                     composeRule.onNodeWithContentDescription("菜单").performClick()
                 }
-                // 真机回归第 9 项（#1861）：「连接你的应用」已钉在抽屉底部、不随列表滚动，
+                // 真机回归第 9 项（#1861）：「连接你的应用」与「设置」已钉在抽屉底部、不随列表滚动，
                 // performScrollTo 要求可滚动祖先，在钉死行上抛错；钉死行直接点，其余行仍先滚后点。
-                if (navigationLabel == "连接你的应用") {
+                if (navigationLabel == "连接你的应用" || navigationLabel == "设置") {
                     composeRule.onNodeWithText(navigationLabel, substring = true).performClick()
                 } else {
                     composeRule.onNodeWithText(navigationLabel, substring = true)
@@ -164,7 +164,7 @@ class NestroWindowSizeTest {
             contentView = LocalView.current
             NestroApp()
         }
-        waitForNodeWithContentDescription("设置")
+        waitForNodeWithContentDescription("主助手资料")
         composeRule.waitForIdle()
         val statusBarPx = contentView?.rootWindowInsets
             ?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
@@ -172,7 +172,7 @@ class NestroWindowSizeTest {
         // 本项目 Compose 版本没有单节点 fetchSemanticsNode() 扩展（#1857 编译失败）：
         // 走全仓通用的集合版 fetchSemanticsNodes().first()。
         // 坐标系用 boundsInWindow（窗口坐标，见上文 #1858 注释），不是 boundsInRoot。
-        val avatarTopPx = composeRule.onAllNodesWithContentDescription("设置")
+        val avatarTopPx = composeRule.onAllNodesWithContentDescription("主助手资料")
             .fetchSemanticsNodes().first().boundsInWindow.top
         val tolerancePx = with(composeRule.density) { 2.dp.toPx() }
         assertTrue(
