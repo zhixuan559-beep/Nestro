@@ -467,10 +467,13 @@ class NestroAppSmokeTest {
                 }.isSuccess
             }
             composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().performClick()
-            // 横屏＋Crossfade 切换后新页标题可能晚于点击返回；先等它真正能滚到可见再断言。
+            // 横屏重组后新页标题可能晚于点击返回；先等它真正显示再断言。
+            // 注意：项目空间页标题在非滚动 Column 顶端（NestroApp.kt:4619），performScrollTo 在无滚动祖先的
+            // 节点上抛错、waitUntil 永远等不到——06:14 那轮加的「先滚再断言」就是这么把 #1923 等成 30 秒超时的。
+            // 这里只等显示，不滚。
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 runCatching {
-                    composeRule.onNodeWithText("项目空间", substring = false).performScrollTo().assertIsDisplayed()
+                    composeRule.onNodeWithText("项目空间", substring = false).assertIsDisplayed()
                 }.isSuccess
             }
             composeRule.onNodeWithText("项目空间", substring = false).assertIsDisplayed()
