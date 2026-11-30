@@ -1,6 +1,8 @@
 package app.nestro.ui
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.view.inputmethod.InputMethodManager
 import app.nestro.MainActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
@@ -64,6 +66,34 @@ class SelfExperienceWalkthroughTest {
                 composeRule.onNodeWithContentDescription(description).assertIsDisplayed()
             }.isSuccess
         }
+    }
+
+    /**
+     * 等 Key 页标签：先等节点进树（证明跳页成功），再滚到可见并断言显示。
+     * 只等「显示」分不清「没跳页」和「标签在折叠线下」——#1923 的语音页就卡在这：
+     * 点「语音服务」后等「API Key」显示 30 秒超时，静态看跳页本身没毛病。
+     * Key 页标签在可滚列里，performScrollTo 在这里合法（项目空间页标题不在滚动容器里，
+     * 那边不许用，见 NestroAppSmokeTest.remainsNavigableAfterLandscapeWindowChange）。
+     */
+    private fun waitForTextInView(text: String, timeoutMillis: Long = 30_000) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            composeRule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(text, substring = false).performScrollTo().assertIsDisplayed()
+    }
+
+    /**
+     * 收软键盘：d 步填 Key 时弹出的键盘不会自己消失，会一直盖着后续页面的下半截
+     * （#1923：点「语音服务」后「API Key」与底部「保存 Key」30 秒等不到）。
+     * 真用户切页时键盘早随输入框卸载而收起，这里显式收掉，还原真人状态。
+     */
+    private fun hideKeyboard() {
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.currentFocus?.clearFocus()
+            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+        }
+        composeRule.waitForIdle()
     }
 
     /** 拍当前 Compose 根节点，存走查截图；存不下来就直接失败，不静默跳过。 */
@@ -153,6 +183,8 @@ class SelfExperienceWalkthroughTest {
             composeRule.onAllNodesWithText("已保存", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText(MASKED_TEST_KEY, substring = false).performScrollTo().assertIsDisplayed()
+        // d 步填 Key 弹出的软键盘不收会一直盖着后续页面（#1923 教训）：先收掉再往下走。
+        hideKeyboard()
         screenshot("05-provider-key")
 
         // 回模型列表（Key 页的返回在滚动列顶端：先滚回可见再点，屏外点按会被静默丢弃）。
@@ -166,13 +198,15 @@ class SelfExperienceWalkthroughTest {
         composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().performClick()
-        waitForText("API Key")
+        // #1923 教训：直接等「API Key」显示 30 秒超时——分不清没跳页还是标签在折叠线下。
+        // 两步等：先等节点进树（跳页成功），再滚到可见（语音/视频 Key 页标签在可滚列里）。
+        waitForTextInView("API Key")
         waitForText("保存 Key")
         composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
         waitForText("语言模型")
         composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().performClick()
-        waitForText("API Key")
+        waitForTextInView("API Key")
         waitForText("保存 Key")
         composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
