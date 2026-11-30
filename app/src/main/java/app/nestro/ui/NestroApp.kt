@@ -315,7 +315,7 @@ fun NestroApp(initialPage: String = "home") {
         }
     }
     var appearanceMode by remember(prefs) { mutableStateOf(prefs.getString("appearance_mode_v1", "system") ?: "system") }
-    // 改版第 c 步：自动备份开关（资料页一个开关，全自动；默认开，与设计图 03 的开关状态一致）。
+    // 改版第 c 步：自动备份开关（设置 › 记忆与备份里的开关，全自动；默认开）。
     var autoBackupEnabled by remember(prefs) { mutableStateOf(AutoBackupScheduler.isEnabled(context)) }
     var customBgHex by remember(prefs) { mutableStateOf(prefs.getString("appearance_custom_bg_v1", "#FFFFFF") ?: "#FFFFFF") }
     val modelRepository = remember { appRuntime.modelConfigurationRepository }
@@ -2381,15 +2381,15 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         val capsuleName = if (selectedExpert != "通用助手") selectedExpert else assistantDisplayName
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆形框）；真机回归第 1 项：
-                            // 点头像直接进设置总页（第一层），虚拟形象设置走设置页里的「虚拟形象」行。
+                            // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆形框）；真机回归第 2 轮：
+                            // 点头像进主助手资料页（与点名字胶囊同一页），设置只走抽屉底部，不再从头像进。
                             // 最大档住在顶栏下方大窗、关闭档顶栏中间彻底空（形象与名字都不出现，只留左右两个圆钮）。
                             // 最大档头像不住顶栏、住下方大窗；关闭档顶栏中间彻底空。名字胶囊只在头像在时才上贴 7dp。
                             val topAvatarVisible = mascotDisplaySize != MascotDisplaySize.Off && mascotDisplaySize != MascotDisplaySize.Max
                             if (topAvatarVisible) {
                                 Box(
-                                    Modifier.clickable { settingsDetail = null; page = "settings" }
-                                        .semantics { contentDescription = "设置" }
+                                    Modifier.clickable { page = "profile" }
+                                        .semantics { contentDescription = "主助手资料" }
                                 ) {
                                     MascotAvatar(
                                         mascot = "capybara",
@@ -2439,12 +2439,12 @@ fun NestroApp(initialPage: String = "home") {
                     }
 
                     // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
-                    // 顶栏中间只留名字胶囊。点大窗进设置总页（第一层），与点头像一致。
+                    // 顶栏中间只留名字胶囊。点大窗进主助手资料页（与点头像一致，真机回归第 2 轮）。
                     if (firstRunDone && page == "home" && mascotDisplaySize == MascotDisplaySize.Max) {
                         Surface(
-                            onClick = { settingsDetail = null; page = "settings" },
+                            onClick = { page = "profile" },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                                .semantics { contentDescription = "设置" },
+                                .semantics { contentDescription = "主助手资料" },
                             shape = RoundedCornerShape(24.dp),
                             color = Card2,
                             border = BorderStroke(1.dp, Line),
@@ -2880,8 +2880,9 @@ fun NestroApp(initialPage: String = "home") {
                             // 通话时的小窗视角在通话页里，点小窗互换大小，不受影响）。全屏入口改走设置 › 虚拟形象 › 全屏看看。
                             }
                         }
-                        // 改版第 c 步：资料页（设计图 03）——模型与用量、专家、技能、应用、电话、
-                        // 电脑（虚拟屏）、自动化、记忆、文件、自动备份、设置，外加最近对话/项目空间。
+                        // 改版第 c 步：资料页（设计图 03）——名字、模型与用量、专家、技能、应用、电话、
+                        // 电脑（虚拟屏）、自动化、文件，外加最近对话/项目空间。
+                        // 真机回归第 2 轮：记忆、备份、设置是软件级的，全部归设置页，资料页里不放。
                         "profile" -> {
                             val activeUsage = modelUsage[activeModelProfileId]
                             val modelSubtitle = when {
@@ -2901,13 +2902,16 @@ fun NestroApp(initialPage: String = "home") {
                                 connectedAppCount = connectedAppCount,
                                 workflowCount = workflows.size,
                                 projectId = activeProjectId,
-                                autoBackupEnabled = autoBackupEnabled,
-                                onAutoBackupChange = { enabled ->
-                                    autoBackupEnabled = enabled
-                                    prefs.edit().putBoolean(AutoBackupScheduler.PREF_KEY, enabled).apply()
-                                    AutoBackupScheduler.ensureScheduled(context)
-                                },
                                 onNavigate = { destination -> if (destination == "settings") settingsDetail = null; page = destination },
+                                // 真机回归第 2 轮：改名入口在资料页——名字写进 assistant_display_name_v1，顶栏胶囊同步变。
+                                onRename = { newName ->
+                                    val clean = newName.trim()
+                                    if (clean.isNotEmpty()) {
+                                        prefs.edit().putString("assistant_display_name_v1", clean).apply()
+                                        assistantDisplayName = clean
+                                        status = "主助手已改名：$clean"
+                                    }
+                                },
                                 customImage = customMascotBitmap,
                             )
                         }
@@ -3976,6 +3980,28 @@ fun NestroApp(initialPage: String = "home") {
                                                     Text("从备份恢复")
                                                 }
                                                 Text(backupStatus, color = if (backupStatus.startsWith("恢复失败") || backupStatus.startsWith("导出失败")) MaterialTheme.colorScheme.error else Muted, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                        // 真机回归第 2 轮：自动备份是软件级的，开关从资料页搬到这里（全自动，默认开）。
+                                        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Row(
+                                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(13.dp)
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text("自动备份", color = Ink, style = MaterialTheme.typography.bodyLarge)
+                                                    Text("每天一次写进本机私有目录", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                }
+                                                Switch(
+                                                    checked = autoBackupEnabled,
+                                                    onCheckedChange = { enabled ->
+                                                        autoBackupEnabled = enabled
+                                                        prefs.edit().putBoolean(AutoBackupScheduler.PREF_KEY, enabled).apply()
+                                                        AutoBackupScheduler.ensureScheduled(context)
+                                                    },
+                                                    modifier = Modifier.semantics { contentDescription = "自动备份开关" }
+                                                )
                                             }
                                         }
                                         TextButton(onClick = { settingsDetail = null; page = "memory" }) { Text("查看它记住了什么", color = Mint) }
