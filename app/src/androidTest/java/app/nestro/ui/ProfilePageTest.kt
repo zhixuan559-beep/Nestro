@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -75,7 +76,29 @@ class ProfilePageTest {
         // 真机回归第 2 轮：自动备份是软件级的，开关从资料页搬到设置 › 记忆与备份。
         composeRule.onNodeWithContentDescription("菜单").performClick()
         composeRule.onNodeWithText("设置", substring = false).performClick()
+        // #1910：抽屉是全屏覆盖层，点「设置」后它还要 160ms 退出动画＋LaunchedEffect 延迟才卸载；
+        // waitForIdle 等不到这个延迟，下一行点得太快会被正在滑出的抽屉吞掉——旧版设置页首层高、
+        // 「记忆与备份」在折叠线下，performScrollTo 的滚动耗时正好盖过了动画；第 5 项删了首层 Key
+        // 直填区后该行直接可见，点就撞上动画，表现为导航没发生（:79 用行右值「本地数据备份」照过、
+        // :80 找不到「自动备份」）。等抽屉内容彻底卸载（「主助手对话」行离树）再点。
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().performClick()
+        // 点进第二层是状态切换，等「自动备份」真正出现；若点仍被吞掉，补点一次（最多 3 轮）。
+        // 补点只救时序竞态——开关本身不在树里时，最终断言仍会如实失败，不掩盖生产问题。
+        repeat(3) {
+            val shown = runCatching {
+                composeRule.waitUntil(timeoutMillis = 10_000) {
+                    composeRule.onAllNodesWithText("自动备份", substring = false).fetchSemanticsNodes().isNotEmpty()
+                }
+                true
+            }.getOrDefault(false)
+            if (shown) return@repeat
+            if (composeRule.onAllNodesWithText("记忆与备份", substring = false).fetchSemanticsNodes().isNotEmpty()) {
+                composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().performClick()
+            }
+        }
         composeRule.onNodeWithText("本地数据备份", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("自动备份", substring = false).performScrollTo().assertIsDisplayed()
         val switch = composeRule.onNodeWithContentDescription("自动备份开关")
