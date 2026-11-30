@@ -175,10 +175,11 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithText("返回工作流").performClick()
         composeRule.onNodeWithText("工作流").assertIsDisplayed()
 
-        composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        // 改版第 c 步：抽屉「更多」组已撤，设置改走资料页（顶栏名字胶囊进）。
-        composeRule.onNodeWithText("设置", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("菜单").performClick()
+        // 真机回归第 2 轮：设置只走抽屉底部，不再从资料页进。
+        composeRule.onNodeWithText("设置", substring = false).performClick()
         composeRule.onNodeWithText("设置", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("本地数据备份").assertIsDisplayed()
     }
 
