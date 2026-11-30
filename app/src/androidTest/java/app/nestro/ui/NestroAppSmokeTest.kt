@@ -197,9 +197,11 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("语言模型", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("DeepSeek", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("自定义服务商", substring = false).assertIsDisplayed()
+        // 列表页是整页滚动的 Column：语言 7 预置之后，「语音服务」「视频服务」「自定义服务商」
+        // 三行在折叠线下——节点在树里但不可见，直接断言会报「not displayed」（#1910），先滚到可见再断言。
+        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("自定义服务商", substring = false).performScrollTo().assertIsDisplayed()
         // 列表页不再展开 Key 表单、用量卡、高级设置卡。
         composeRule.onAllNodesWithText("API Key", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("用量", substring = false).assertCountEquals(0)
