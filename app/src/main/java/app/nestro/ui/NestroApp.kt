@@ -21,7 +21,6 @@ import app.nestro.data.GeneratedPluginPackage
 import app.nestro.data.GeneratedPluginStore
 import app.nestro.data.ConversationRecord
 import app.nestro.data.ConversationPreferencesStore
-import app.nestro.data.shouldMigrateLegacyFirstRun
 import app.nestro.data.ProjectRecord
 import app.nestro.data.ProjectPreferencesStore
 import app.nestro.data.ConversationListItem
@@ -435,10 +434,8 @@ fun NestroApp(initialPage: String = "home") {
         prevBusy = busy
     }
     // 改版新 a 步（设计图 01/01b/07）：输入胶囊与语音消息的状态。
-    // 助手显示名默认「小轩」（设计图 01 顶栏名字胶囊）；首开取名在 06 号图，名字由首开页写进 assistant_display_name_v1。
+    // 助手显示名默认「小轩」（设计图 01 顶栏名字胶囊）；改名入口在主助手资料页，名字写进 assistant_display_name_v1。
     var assistantDisplayName by remember(prefs) { mutableStateOf(prefs.getString("assistant_display_name_v1", "小轩") ?: "小轩") }
-    // P0 验收补（06 首开页）：首次打开先起名＋给一件工作，完成后才进主界面。
-    var firstRunDone by remember(prefs) { mutableStateOf(prefs.getBoolean("first_run_done_v1", false)) }
     var pendingVoiceDurationMs by remember { mutableLongStateOf(0L) }
     var voiceRecordStartedAtMs by remember { mutableLongStateOf(0L) }
     val inputFocusRequester = remember { FocusRequester() }
@@ -1403,18 +1400,6 @@ fun NestroApp(initialPage: String = "home") {
         }
         modelUiState.initialize()
         val startup = appRuntime.conversationStartupCoordinator.restore(prefs)
-        // M-2 验收补（老用户升级迁移）：首开页是 P0 #1 新加的门控；老用户升级后若仍被当作全新用户，
-        // 会被再问一次名字和第一件工作。恢复结果里已有使用痕迹的，直接标首开已完成，不弹首开页。
-        // （仅升级后第一次启动会先闪过首开页再切回主界面，之后不再出现。）
-        if (!firstRunDone && shouldMigrateLegacyFirstRun(
-                prefs.contains("assistant_display_name_v1"),
-                startup.conversations,
-                startup.messages
-            )
-        ) {
-            prefs.edit().putBoolean("first_run_done_v1", true).apply()
-            firstRunDone = true
-        }
         // 恢复快照取自恢复开始前：恢复期间新建的会话不在快照里，直接覆盖会把它从列表抹掉。
         val conversationsBeforeRestore = conversations
         conversations = startup.conversations
@@ -2295,7 +2280,7 @@ fun NestroApp(initialPage: String = "home") {
     ) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Box(Modifier.fillMaxSize()) {
-                if (firstRunDone && drawerMounted && screenWidthDp < 600) {
+                if (drawerMounted && screenWidthDp < 600) {
                     AnimatedVisibility(
                         visible = showDrawer,
                         enter = slideInHorizontally(animationSpec = tween(NestroMotion.DRAWER_IN)) { -it } + fadeIn(tween(NestroMotion.FADE_IN)),
@@ -2319,7 +2304,7 @@ fun NestroApp(initialPage: String = "home") {
                     }
                 } else {
                 Row(Modifier.fillMaxSize()) {
-                    if (firstRunDone && drawerMounted && screenWidthDp >= 600) {
+                    if (drawerMounted && screenWidthDp >= 600) {
                         AnimatedVisibility(
                             visible = showDrawer,
                             enter = expandHorizontally(animationSpec = tween(NestroMotion.DRAWER_IN), expandFrom = Alignment.Start) + fadeIn(tween(NestroMotion.FADE_IN)),
@@ -2361,8 +2346,7 @@ fun NestroApp(initialPage: String = "home") {
                         idleSeconds = mascotIdleSeconds,
                         celebrating = mascotHappy,
                     )
-                    // 首开未完成时（设计图 06 干净门控）：顶栏、抽屉、大窗与横幅都不出现，首开页独占整屏。
-                    if (firstRunDone && page != "call") Row(
+                    if (page != "call") Row(
                         Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -2440,7 +2424,7 @@ fun NestroApp(initialPage: String = "home") {
 
                     // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
                     // 顶栏中间只留名字胶囊。点大窗进主助手资料页（与点头像一致，真机回归第 2 轮）。
-                    if (firstRunDone && page == "home" && mascotDisplaySize == MascotDisplaySize.Max) {
+                    if (page == "home" && mascotDisplaySize == MascotDisplaySize.Max) {
                         Surface(
                             onClick = { page = "profile" },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
@@ -2501,7 +2485,6 @@ fun NestroApp(initialPage: String = "home") {
                     // P1-7(b) 验收补：横幅同时看环境与无障碍两项事实——环境已挂载但系统里关了无障碍时
                     // 也要亮横幅（否则首页看着正常、实际执行会失败）；缺哪项显示哪项文案与去处。
                     val phoneAgentBannerState = resolvePhoneAgentBanner(
-                        firstRunDone = firstRunDone,
                         page = page,
                         environmentActive = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active != null,
                         accessibilityEnabled = isPhoneAgentAccessibilityEnabled(context),
@@ -2543,27 +2526,12 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
                     Crossfade(
-                        targetState = if (!firstRunDone) "first-run" else if (page == "teams") "experts" else page,
+                        targetState = if (page == "teams") "experts" else page,
                         modifier = Modifier.weight(1f),
                         animationSpec = tween(NestroMotion.STANDARD),
                         label = "page-transition"
                     ) { targetPage ->
                     when (targetPage) {
-                        "first-run" -> {
-                            // P0 验收补（06 首开页）：起名＋第一件工作；名字写进 assistant_display_name_v1，
-                            // 完成后进主界面，有第一件工作就直接派活（Key 在派活时再填，不堵门）。
-                            FirstRunPage(
-                                onStart = { name, firstTask ->
-                                    prefs.edit()
-                                        .putString("assistant_display_name_v1", name)
-                                        .putBoolean("first_run_done_v1", true)
-                                        .apply()
-                                    assistantDisplayName = name
-                                    firstRunDone = true
-                                    if (firstTask.isNotBlank()) sendPrompt(firstTask)
-                                }
-                            )
-                        }
                         "home", "chat" -> {
                             // 对话区与输入框纵向排列：内容占剩余高度，输入框贴底（此前两者是 Crossfade 内 Box 的重叠孩子，输入框盖住了内容顶部）。
                             // 步骤 b：单对话主界面——对话即主屏，虚拟屏小窗叠在对话上，底部双板块保留。
