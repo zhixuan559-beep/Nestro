@@ -142,6 +142,13 @@ adb shell dumpsys activity lastanr > "$DIAG/last-anr.txt" 2>&1 || true
 adb shell pm list instrumentation -f > "$DIAG/instrumentation-list-after.txt" 2>&1 || true
 adb logcat -d -b all -v threadtime > "$DIAG/emulator-logcat-final.txt" 2>&1 || true
 
+# 第三轮第 7 项：把自体验走查截图从设备上拉下来，放进已上传的 instrumentation 报告目录
+# （app/build/reports/androidTests/connected/** 已由 android.yml 的报告上传步骤覆盖，
+# 截图落在这里即进 Nestro-android-instrumentation-reports 产物，无需改 workflow）。
+# 设备路径是测试包的外部文件目录（SelfExperienceWalkthroughTest 写 walkthrough/*.png）；
+# 设备上没有截图时也不让这一步拖垮整轮。
+adb pull /sdcard/Android/data/app.nestro.test/files/walkthrough "$DIAG/walkthrough-screenshots" > "$DIAG/walkthrough-pull.txt" 2>&1 || true
+
 if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|Error:' "$DIAG/instrumentation-run.txt"; then
   exit 1
 fi
