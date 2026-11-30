@@ -21,7 +21,7 @@ fun isPhoneAgentAccessibilityEnabled(context: Context): Boolean {
 
 /** 首页 Phone Agent 横幅的显示状态。 */
 enum class PhoneAgentBannerState {
-    /** 不显示横幅：首开未完成、不在首页或聊天页，或环境与无障碍都就绪。 */
+    /** 不显示横幅：不在首页或聊天页，或环境与无障碍都就绪。 */
     HIDDEN,
 
     /** 环境未建立（虚拟屏未挂载），无障碍已开。点横幅去手机控制页。 */
@@ -32,16 +32,15 @@ enum class PhoneAgentBannerState {
 }
 
 /**
- * 首页横幅判定（纯函数）：首开完成且在首页或聊天页时，
+ * 首页横幅判定（纯函数）：在首页或聊天页时，
  * 环境与无障碍缺任一项就显示；无障碍优先，它是前置条件。
  */
 fun resolvePhoneAgentBanner(
-    firstRunDone: Boolean,
     page: String,
     environmentActive: Boolean,
     accessibilityEnabled: Boolean,
 ): PhoneAgentBannerState {
-    if (!firstRunDone || (page != "home" && page != "chat")) return PhoneAgentBannerState.HIDDEN
+    if (page != "home" && page != "chat") return PhoneAgentBannerState.HIDDEN
     if (!accessibilityEnabled) return PhoneAgentBannerState.MISSING_ACCESSIBILITY
     if (!environmentActive) return PhoneAgentBannerState.MISSING_ENVIRONMENT
     return PhoneAgentBannerState.HIDDEN
