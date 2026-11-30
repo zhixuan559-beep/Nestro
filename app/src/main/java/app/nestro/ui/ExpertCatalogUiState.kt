@@ -16,7 +16,8 @@ import app.nestro.data.ExpertTemplateCodec
 @Stable
 internal class ExpertCatalogUiState(private val preferences: SharedPreferences) {
     val experts: MutableState<List<String>> =
-        mutableStateOf(listOf("文案官", "选题狐", "代码佬"))
+        // 预置专家已全部删除（2026-11-30 第三轮第 3 项）：专家只由用户自己添加，初始为空。
+        mutableStateOf(emptyList())
     val expertPrompts: MutableState<Map<String, String>> =
         mutableStateOf(loadExpertPrompts(preferences))
     val expertProfiles: MutableState<Map<String, ExpertProfile>> =
