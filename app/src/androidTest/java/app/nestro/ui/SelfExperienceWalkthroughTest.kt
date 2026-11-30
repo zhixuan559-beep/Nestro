@@ -160,14 +160,19 @@ class SelfExperienceWalkthroughTest {
         waitForText("语言模型")
 
         // e. 语音/视频模型 Key 入口都在模型列表里，且点得进各自的 Key 页。
+        // #1920 教训：点「语音服务」后直接等「保存 Key」30 秒超时，但日志没写卡在哪。
+        // 两步等、分开定责——先等 Key 页独有的「API Key」标签（跳页成功），再等底栏「保存 Key」
+        // （底栏显示）：卡第一步 = 点击没跳页，卡第二步 = 页开了但底栏没显示。两页同款式。
         composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().performClick()
+        waitForText("API Key")
         waitForText("保存 Key")
         composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
         waitForText("语言模型")
         composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().performClick()
+        waitForText("API Key")
         waitForText("保存 Key")
         composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
