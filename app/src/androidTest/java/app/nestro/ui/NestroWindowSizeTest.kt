@@ -65,7 +65,7 @@ class NestroWindowSizeTest {
             // 改版第 c 步：抽屉「更多」组已撤，最近对话/项目空间改走资料页（第三个分量 true）；
             // 主助手行与连接入口仍走抽屉。真机回归第 2 轮：设置只走抽屉底部，不再从资料页进。
             // 输入框占位文案只在对话页出现，用它判定已进对话页，不受残留消息影响。
-            Triple("小轩（主助手）", "长按说话，轻触输入", false),
+            Triple("小轩", "长按说话，轻触输入", false),
             Triple("最近对话", "对话历史", true),
             Triple("项目空间", "项目空间", true),
             Triple("连接你的应用", "工具与扩展", false),
@@ -85,7 +85,13 @@ class NestroWindowSizeTest {
                 }
                 // 真机回归第 9 项（#1861）：「连接你的应用」与「设置」已钉在抽屉底部、不随列表滚动，
                 // performScrollTo 要求可滚动祖先，在钉死行上抛错；钉死行直接点，其余行仍先滚后点。
-                if (navigationLabel == "连接你的应用" || navigationLabel == "设置") {
+                if (navigationLabel == "小轩") {
+                    // 第三轮第 3 项：主助手行不再带「（主助手）」后缀，行文案就是名字本身；
+                    // 顶栏名字胶囊也是「小轩」，按文案找会撞车，改按行的 contentDescription 定位。
+                    composeRule.onNodeWithContentDescription("主助手对话")
+                        .performScrollTo()
+                        .performClick()
+                } else if (navigationLabel == "连接你的应用" || navigationLabel == "设置") {
                     composeRule.onNodeWithText(navigationLabel, substring = true).performClick()
                 } else {
                     composeRule.onNodeWithText(navigationLabel, substring = true)
@@ -136,8 +142,9 @@ class NestroWindowSizeTest {
             // 改版第 b 步：抽屉里不再有「工具与扩展」行，工具目录改走「连接你的应用」；
             // 抽屉打开时窄屏主内容已卸载，「菜单」圆钮不在树里、点它收不起来（#1758 失败根因）。
             // 真用户收抽屉靠返回键或点一行进对话——这里点主助手行回对话页收起。
+            // 第三轮第 3 项：行文案就是「小轩」，与顶栏名字胶囊撞车，改按行的 contentDescription 定位。
             composeRule.onNodeWithText("连接你的应用", substring = true).assertIsDisplayed()
-            composeRule.onNodeWithText("小轩（主助手）", substring = true)
+            composeRule.onNodeWithContentDescription("主助手对话")
                 .performScrollTo()
                 .performClick()
             composeRule.waitForIdle()
@@ -198,10 +205,11 @@ class NestroWindowSizeTest {
         }
         waitForNodeWithContentDescription("菜单")
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 抽屉开合是 if/else 二选一：等「我的专家」出现再断言，避免动画时序抖动。
+        // 抽屉开合是 if/else 二选一：等主助手行出现再断言，避免动画时序抖动。
+        // （第三轮第 3 项：预置专家已删，专家为空时「我的专家」标题不再出现，改等主助手行。）
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
-                composeRule.onNodeWithText("我的专家", substring = true).assertIsDisplayed()
+                composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
             }.isSuccess
         }
         composeRule.waitForIdle()
