@@ -45,3 +45,44 @@ fun resolvePhoneAgentBanner(
     if (!environmentActive) return PhoneAgentBannerState.MISSING_ENVIRONMENT
     return PhoneAgentBannerState.HIDDEN
 }
+
+/** 派活前置检查的结论（第 4 轮第 2 项①）：缺任一项就不入队、不静默失败。 */
+enum class PhoneAgentDispatchGate {
+    /** 无障碍、环境、授权全齐，可以入队。 */
+    READY,
+
+    /** 无障碍桥接未开：一切的前提，先报这一项。 */
+    MISSING_ACCESSIBILITY,
+
+    /** 无障碍已开，但隔离虚拟屏环境未连上。 */
+    MISSING_ENVIRONMENT,
+
+    /** 环境已连，但这次任务没有有效的操作授权。 */
+    MISSING_GRANT;
+
+    /** 缺口的人话指引：告诉用户缺什么、去哪开、回来怎么办；READY 时为空。 */
+    fun guidance(): String = when (this) {
+        READY -> ""
+        MISSING_ACCESSIBILITY ->
+            "无障碍桥接还没开，任务跑不起来：点首页横幅「立即授权」去系统设置里开启，回来再派活。"
+        MISSING_ENVIRONMENT ->
+            "隔离虚拟屏还没连上，任务跑不起来：去手机控制页建立虚拟屏环境，回来再派活。"
+        MISSING_GRANT ->
+            "这次任务还没给操作授权，授权后才能入队执行。"
+    }
+}
+
+/**
+ * 派活前置检查（纯函数）：按依赖顺序报第一道缺口——
+ * 无障碍是执行桥接的前提，优先于环境；环境优先于授权。
+ */
+fun resolvePhoneAgentDispatchGate(
+    accessibilityEnabled: Boolean,
+    environmentActive: Boolean,
+    hasValidGrant: Boolean,
+): PhoneAgentDispatchGate = when {
+    !accessibilityEnabled -> PhoneAgentDispatchGate.MISSING_ACCESSIBILITY
+    !environmentActive -> PhoneAgentDispatchGate.MISSING_ENVIRONMENT
+    !hasValidGrant -> PhoneAgentDispatchGate.MISSING_GRANT
+    else -> PhoneAgentDispatchGate.READY
+}
