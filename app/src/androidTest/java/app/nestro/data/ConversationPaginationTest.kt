@@ -56,9 +56,9 @@ class ConversationPaginationTest {
     @Test
     fun archivedPageListsOnlyExpertAndTeamConversations() = runBlocking {
         dao.putConversation(ConversationEntity("main-chat", "新对话", 3L, "project-a"))
-        dao.putConversation(ConversationEntity("expert-chat", "专家会话", 2L, "project-a"))
-        dao.putConversation(ConversationEntity("team-chat", "专家团会话", 1L, "project-a"))
-        dao.putConversation(ConversationEntity("other-project-expert", "专家会话", 4L, "project-b"))
+        dao.putConversation(ConversationEntity("expert-chat", "Agent 会话", 2L, "project-a"))
+        dao.putConversation(ConversationEntity("team-chat", "群聊会话", 1L, "project-a"))
+        dao.putConversation(ConversationEntity("other-project-expert", "Agent 会话", 4L, "project-b"))
 
         val page = dao.archivedConversationListPage(
             "project-a", "", listOf("expert-chat", "team-chat"), 30, 0
