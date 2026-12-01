@@ -151,12 +151,20 @@ adb pull /sdcard/Android/data/app.nestro/files/walkthrough "$DIAG/walkthrough-sc
 
 # 外部存储不可用时测试把截图写进被测应用内部 files/walkthrough（见 #1915）；
 # 上一步拉不到文件时，用 run-as（debug APK 可调试，模拟器上可用）逐个取出来。
+# #1931 实测：adb pull 外部路径报 Permission denied（Android 11+ 作用域存储，
+# adb shell 读不了别家应用的外部数据目录），而 run-as 的内部 ls 又是空的——
+# 测试优先写外部目录（本轮模拟器 getExternalFilesDir 非空），截图全在外部那份。
+# 修法：run-as 兜底时内部与外部两个位置都枚举（run-as 以应用身份可读自己的外部目录）。
 if [[ -z "$(ls -A "$DIAG/walkthrough-screenshots" 2>/dev/null)" ]]; then
   mkdir -p "$DIAG/walkthrough-screenshots"
-  while IFS= read -r name; do
-    [[ -z "$name" ]] && continue
-    adb exec-out run-as app.nestro cat "files/walkthrough/$name" > "$DIAG/walkthrough-screenshots/$name" 2>> "$DIAG/walkthrough-pull.txt" || true
-  done < <(adb shell run-as app.nestro ls files/walkthrough 2>/dev/null | tr -d '\r' || true)
+  for remote_dir in "files/walkthrough" "/sdcard/Android/data/app.nestro/files/walkthrough"; do
+    while IFS= read -r name; do
+      [[ -z "$name" ]] && continue
+      adb exec-out run-as app.nestro cat "$remote_dir/$name" > "$DIAG/walkthrough-screenshots/$name" 2>> "$DIAG/walkthrough-pull.txt" || true
+      # 拉取失败会留下空文件：删掉，不让空文件冒充截图进产物。
+      [[ -s "$DIAG/walkthrough-screenshots/$name" ]] || rm -f "$DIAG/walkthrough-screenshots/$name"
+    done < <(adb shell run-as app.nestro ls "$remote_dir" 2>/dev/null | tr -d '\r' || true)
+  done
   ls -la "$DIAG/walkthrough-screenshots" >> "$DIAG/walkthrough-pull.txt" 2>&1 || true
 fi
 
