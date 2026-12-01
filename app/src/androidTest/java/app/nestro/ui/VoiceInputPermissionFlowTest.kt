@@ -197,10 +197,18 @@ class VoiceInputPermissionFlowTest {
         composeRule.waitForIdle()
 
         clickAllowOnPermissionDialog(device)
-        composeRule.waitForIdle()
 
         // 授权后自动开始识别，无需第二按；CI 模拟器无识别服务，应出现可见提示。
+        // #1963 attempt 2 教训：授权结果是系统侧异步投递的，clickAllow 返回后
+        // 回调可能还没到——waitForIdle 只等主线程当前空闲，等不到还在路上的
+        // binder 结果，裸断言会撞上这个窗口（本轮从测试开始到断言失败共 16 秒，
+        // 弹窗本身在负重模拟器上就晚到）。改成轮询等状态，10 秒内到都算过；
+        // 超时再断言，断言带实际状态，方便下次定位。
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            lastStatus.get()?.contains("没有可用的语音识别服务") == true
+        }
         assertTrue(
+            "授权后自动开始识别应提示无识别服务，实际状态=${lastStatus.get()}",
             lastStatus.get()?.contains("没有可用的语音识别服务") == true
         )
     }
