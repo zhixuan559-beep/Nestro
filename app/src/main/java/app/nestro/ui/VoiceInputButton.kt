@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
-import android.speech.SpeechRecognizer
 import app.nestro.speech.AndroidSpeechRecognitionController
 import app.nestro.speech.OpenAiCompatibleSpeechInputProvider
 import app.nestro.speech.SpeechProviderConfigStore
@@ -224,7 +223,10 @@ fun VoiceInputButton(
      * 调用方不得再等松开/再调 stop——不许出现「亮着聆听但没在听」的窗口。
      */
     fun startRecognition(listeningMessage: String = "正在聆听，松开结束"): Boolean {
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+        // 第四轮修正（#1943）：查控制器自身的 isAvailable()，不查系统静态检查——
+        // 真控制器同样查系统服务（行为不变）；注入的假控制器/第三方控制器按自身可用性走，
+        // 否则假控制器永远启动不了，测试与自定义控制器都被这道门拦死。
+        if (!controller.isAvailable()) {
             if (providerStore.read() == null) {
                 latestStatus.value("当前设备没有可用的语音识别服务，请在设置 › 语音模型里配置远程语音识别")
                 return false
