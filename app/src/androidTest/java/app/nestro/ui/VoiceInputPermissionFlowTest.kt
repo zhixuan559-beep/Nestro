@@ -99,19 +99,24 @@ class VoiceInputPermissionFlowTest {
             )
         }
 
-        // 按压时长用真实 Thread.sleep 控：按钮按 SystemClock.uptimeMillis() 量按住时长，
-        // advanceEventTime 只拨合成事件时间戳、拨不动真实时钟（#1943 教训：600ms 仍量出 ~0ms
-        // 会被误判成轻触）。600ms 对 300ms 分界留足余量。
+        // 下发事件是整块批量发送的：同一个 performTouchInput 块里 down→sleep→up，
+        // down 与 up 会在块返回后作为一次突发一起送达，按钮量出的按住时长 ~0ms，
+        // 永远走轻触分支（#1946：CI 上 focusCalled 为 true）。
+        // 正确做法是把手势拆成两块：先 down，等按钮真的启动识别（downAt 已采），
+        // 再睡满 600ms，最后另起一块 up——块与块之间手指仍视为按住（官方文档）。
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
             down(center)
-            Thread.sleep(600)
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) { fake.startCount.get() >= 1 }
+        Thread.sleep(600)
+        composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
             up()
         }
         composeRule.waitForIdle()
 
         assertEquals("你好", received.get())
         assertEquals(1, fake.startCount.get())
-        assertTrue(!focusCalled.get())
+        assertTrue("长按 600ms 不应触发轻触聚焦", !focusCalled.get())
     }
 
     @Test
