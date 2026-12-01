@@ -5,15 +5,16 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiSelector
 import app.nestro.speech.AndroidSpeechRecognitionController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runners.MethodSorters
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -27,15 +28,31 @@ import java.util.concurrent.atomic.AtomicReference
  * - CI 模拟器无系统识别服务 → 点按必须出现可见提示，绝不静默；
  * - 未授权点按钮 → 弹出系统权限申请 → 点允许后自动开始识别（无需第二按），
  *   随后因模拟器无识别服务而出现可见提示。
+ *
+ * 权限状态的写法（#1942 教训，勿改回）：
+ * - 绝不用 `pm revoke` / UiAutomation.revokeRuntimePermission：Android 撤销运行权限会
+ *   以 "permissions revoked" 杀掉应用进程，而 instrumented 测试就跑在该进程里——
+ *   #1942 的 deniedPermission 测试死于此（app-exit-info reason=8 PERMISSION CHANGE，
+ *   logcat "Killing 2847:app.nestro/u0a130: permissions revoked"，零 FATAL EXCEPTION）。
+ * - 也不用 GrantPermissionRule：它在每项测试前都授权，拒权限测试永远拿不到未授权状态。
+ * - 改为：拒权限测试靠新装默认未授权（全仓只有本类碰 RECORD_AUDIO，无跨类污染），
+ *   并用 @FixMethodOrder(NAME_ASCENDING) 让它在类内第一个跑（方法名 denied… 本就排首）；
+ *   需要授权的 3 项在 setContent 之前用 UiAutomation.grantRuntimePermission 显式授权——
+ *   授权不杀进程，只有撤销才杀。
  */
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class VoiceInputPermissionFlowTest {
 
     @get:Rule
     val composeRule = createComposeRule()
 
-    @get:Rule
-    val grantPermissionRule: GrantPermissionRule =
-        GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
+    /** 显式授权录音权限（授权不杀进程）；必须在 setContent 之前调，按钮组合时才读到已授权。 */
+    private fun grantRecordAudio() {
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            "app.nestro",
+            Manifest.permission.RECORD_AUDIO
+        )
+    }
 
     /** 只记调用、不跑真引擎的假控制器；resultText 非空时在 start 里立即交付结果。 */
     private class FakeSpeechController(
@@ -65,6 +82,7 @@ class VoiceInputPermissionFlowTest {
 
     @Test
     fun grantedPermission_longPress_deliversRecognizedText() {
+        grantRecordAudio()
         val received = AtomicReference<String?>(null)
         val focusCalled = AtomicBoolean(false)
         val fake = FakeSpeechController(resultText = "你好")
@@ -91,6 +109,7 @@ class VoiceInputPermissionFlowTest {
 
     @Test
     fun tapMic_cancelsRecognitionAndFocusesInput() {
+        grantRecordAudio()
         val received = AtomicReference<String?>(null)
         val focusCalled = AtomicBoolean(false)
         val fake = FakeSpeechController(resultText = null)
@@ -119,6 +138,7 @@ class VoiceInputPermissionFlowTest {
     fun noRecognitionService_pressMic_reportsVisibleStatus() {
         // CI 模拟器是 API 30 default 镜像（无 Google 应用、无识别服务），
         // 用真控制器：点按必须出现可见提示，绝不允许回到「什么都没发生」。
+        grantRecordAudio()
         val lastStatus = AtomicReference<String?>(null)
         composeRule.setContent {
             VoiceInputButton(
@@ -142,8 +162,9 @@ class VoiceInputPermissionFlowTest {
 
     @Test
     fun deniedPermission_pressMic_showsSystemDialogAndAutoStartsAfterAllow() {
+        // 未授权是新装默认状态：本测试在类内第一个跑（方法名排序），此前无人授权过。
+        // 绝不在此调 pm revoke——那会杀掉测试进程本身（见类注释，#1942）。
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-        device.executeShellCommand("pm revoke app.nestro android.permission.RECORD_AUDIO")
         val lastStatus = AtomicReference<String?>(null)
         composeRule.setContent {
             VoiceInputButton(
