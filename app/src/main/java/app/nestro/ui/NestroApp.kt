@@ -294,7 +294,7 @@ private fun SettingsGroupRow(icon: ImageVector, title: String, value: String?, o
     }
 }
 
-// 改版第 d 步（设计图 05）：专家团过程清单（学 Manus）——对话里干活时默认只显示
+// 改版第 d 步（设计图 05）：群聊过程清单（学 Manus）——对话里干活时默认只显示
 // 状态行，计划清单收成可展开的一条；展开后是灰底圆角卡片里的实时打勾清单：
 // 完成=黑底白勾、进行中=黑边空心圆、待执行=灰边空心圆＋灰字；状态复用既有
 // teamMemberStatuses，不另起执行状态源；标题取工作包指令首行，单色纪律内只用 Ink/Muted/Line。
@@ -692,7 +692,7 @@ fun NestroApp(initialPage: String = "home") {
         if (expertTeamPauseController.isPaused()) {
             expertTeamPauseController.resume()
             teamExecutionPaused = false
-            teamRunStatus = "专家团已恢复执行"
+            teamRunStatus = "群聊已恢复执行"
         } else {
             expertTeamPauseController.pause()
             teamExecutionPaused = expertTeamPauseController.isPaused()
@@ -744,7 +744,7 @@ fun NestroApp(initialPage: String = "home") {
             .putString("selected_team_id", nextSelectedTeamId)
             .commit()
         if (!persisted) {
-            status = "专家团变更未能确认写入。"
+            status = "群聊变更未能确认写入。"
             return
         }
         expertTeams = nextTeams
@@ -796,7 +796,7 @@ fun NestroApp(initialPage: String = "home") {
                 }
             }
         }
-        status = if (deleteChats) "专家团及其群聊已删除。" else "专家团已解散，原群聊记录已保留。"
+        status = if (deleteChats) "群聊及其群聊已删除。" else "群聊已解散，原群聊记录已保留。"
     }
 
     fun openExpertTeamChat(teamId: String, teamName: String) {
@@ -885,7 +885,7 @@ fun NestroApp(initialPage: String = "home") {
         }
     }
 
-    // 改版第 b 步：抽屉「＋」菜单与专家页共用的创建入口——只清草稿、打开对应对话框。
+    // 改版第 b 步：抽屉「＋」菜单与 Agent 页共用的创建入口——只清草稿、打开对应对话框。
     fun openCreateExpertDialog() {
         editingExpertName = ""
         expertDraft = ""
@@ -997,7 +997,7 @@ fun NestroApp(initialPage: String = "home") {
         }.all { canWriteProjectResource(ProjectResourceKind.WORKFLOW, it.id) }
         val owners = ProjectResourceScopeStore.ownerProjectIds(projectResourceScopes, ProjectResourceKind.SKILL, skillName)
         val templatesAllowed = owners == null || "*" in owners || expertTemplates.none { skillName in it.profile.skillNames }
-        if (!templatesAllowed) status = "该技能被全局专家模板引用，不能在项目空间内单独重命名或删除。"
+        if (!templatesAllowed) status = "该技能被全局 Agent 模板引用，不能在项目空间内单独重命名或删除。"
         return expertsAllowed && workflowsAllowed && templatesAllowed
     }
     fun canDisableSkill(skillName: String): Boolean {
@@ -1256,40 +1256,40 @@ fun NestroApp(initialPage: String = "home") {
     val importTeamLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val result=withContext(Dispatchers.IO) { runCatching {
-                val raw=context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: error("无法读取团队文件")
+                val raw=context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: error("无法读取群聊文件")
                 ExpertTeamBundleParser.parse(raw)
             } }
             result.fold({ pendingTeamBundle=it; teamImportStatus="" },{ teamImportStatus="导入失败：${it.message ?: "文件格式无效"}" })
         }
     }
     val exportTeamLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        if (uri==null) teamExportStatus="已取消团队导出。"
+        if (uri==null) teamExportStatus="已取消群聊导出。"
         else scope.launch {
             val content=teamExportJson
             val result=withContext(Dispatchers.IO) { runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } ?: error("无法创建团队文件")
+                context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } ?: error("无法创建群聊文件")
             } }
-            teamExportStatus=result.fold({ "专家团队及成员角色已导出。" },{ "导出失败：${it.message ?: "未知错误"}" })
+            teamExportStatus=result.fold({ "群聊及成员角色已导出。" },{ "导出失败：${it.message ?: "未知错误"}" })
         }
     }
 
     val importExpertLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val result=withContext(Dispatchers.IO) { runCatching {
-                val raw=context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: error("无法读取专家文件")
-                ExpertBundleParser.parse(raw,uri.lastPathSegment ?: "本地专家")
+                val raw=context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: error("无法读取 Agent 文件")
+                ExpertBundleParser.parse(raw,uri.lastPathSegment ?: "本地 Agent")
             } }
             result.fold({ pendingExpertBundle=it; expertImportStatus="" },{ expertImportStatus="导入失败：${it.message ?: "文件格式无效"}" })
         }
     }
     val exportExpertLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
-        if (uri==null) expertExportStatus="已取消专家导出。"
+        if (uri==null) expertExportStatus="已取消 Agent 导出。"
         else scope.launch {
             val content=expertExportJson
             val result=withContext(Dispatchers.IO) { runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } ?: error("无法创建专家文件")
+                context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } ?: error("无法创建 Agent 文件")
             } }
-            expertExportStatus=result.fold({ "专家配置已导出。" },{ "导出失败：${it.message ?: "未知错误"}" })
+            expertExportStatus=result.fold({ "Agent 配置已导出。" },{ "导出失败：${it.message ?: "未知错误"}" })
         }
     }
 
@@ -1322,7 +1322,7 @@ fun NestroApp(initialPage: String = "home") {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
                     ?: error("无法创建模板文件")
             } }
-            templateStatus = result.fold({ "专家模板已导出。" }, { "模板导出失败：" + (it.message ?: "未知错误") })
+            templateStatus = result.fold({ "Agent 模板已导出。" }, { "模板导出失败：" + (it.message ?: "未知错误") })
         }
     }
 
@@ -1424,7 +1424,7 @@ fun NestroApp(initialPage: String = "home") {
         lastConversationIdForDraft = activeConversationId
     }
 
-    // 侧栏归档只收专家/专家团会话，主对话不归档。专家会话 id 由专家名/专家团 id 与项目 id
+    // 侧栏归档只收 Agent/群聊会话，主对话不归档。Agent 会话 id 由 Agent 名/群聊 id 与项目 id
     // 确定性派生，与 applyConversationContext / removeExpertTeam 用的是同一派生规则。
     val archivedConversationIds = remember(expertTeams, experts, activeProjectId) {
         buildSet {
@@ -1639,15 +1639,16 @@ fun NestroApp(initialPage: String = "home") {
         reuseLastUserOnSend = false
         if (messages.lastOrNull()?.id != user.id) messages = messages + user
         conversations = ConversationPreferencesStore.saveConversationMessages(prefs, activeConversationId, messages, activeProjectId, conversations)
+        // 创建意图关键词双语兼容：用户说「创建专家」也要认（输入理解，不可见文案）；新词是 Agent。
         val creationKind = when {
-            isCreationIntent(prompt, "专家") -> "expert"
+            isCreationIntent(prompt, "专家") || isCreationIntent(prompt, "Agent") || isCreationIntent(prompt, "agent") -> "expert"
             isCreationIntent(prompt, "技能") -> "skill"
             else -> ""
         }
         if (creationKind.isNotBlank() && config.apiKey.isNotBlank() && config.model.isNotBlank()) {
             busy = true
             stopRequested = false
-            status = if (creationKind == "expert") "正在设计专家…" else "正在设计技能…"
+            status = if (creationKind == "expert") "正在设计 Agent…" else "正在设计技能…"
             val requestConversationId = activeConversationId
             val requestProjectId = activeProjectId
             val requestHistory = messages.toList()
@@ -1656,7 +1657,7 @@ fun NestroApp(initialPage: String = "home") {
                 try {
                 // P0 #3：技能先走可执行插件线——模型把需求编成声明式插件 JSON，校验通过后打开预览，
                 // 安装并启用即注册为 plugin.* 工具，下次派活可直接调用；走不通（需求无法编成现有
-                // 工具组合等）时回落到提示词技能，保持旧行为，不让用户空手而归。专家仍走提示词草案。
+                // 工具组合等）时回落到提示词技能，保持旧行为，不让用户空手而归。Agent 仍走提示词草案。
                 val pluginGenerated = if (creationKind == "skill") runCatchingCancellable {
                     withContext(Dispatchers.IO) {
                         GeneratedPluginFactory(
@@ -1808,22 +1809,22 @@ fun NestroApp(initialPage: String = "home") {
                 if (requestExecutionAuthorization.taskModeEnabled && requestExecutionAuthorization.selectedTeamId.isBlank()) ExpertProfileCodec.skillContext(requestExpertProfiles[requestSelectedExpert], requestSkills, requestDisabledSkills, skillMetadata) else "",
                 requestProjectInstructions,
                 if (manualExpertSelection.size in 2..4) {
-                    "用户已在专家中心主动选择以下专家，本轮若任务需要专家协作，应优先使用这些成员：" + manualExpertSelection.filter { it in requestExperts }.joinToString("、")
+                    "用户已在 Agent 中心主动选择以下 Agent，本轮若任务需要 Agent 协作，应优先使用这些成员：" + manualExpertSelection.filter { it in requestExperts }.joinToString("、")
                 } else "",
                 if (requestExperts.count { name -> requestExpertProfiles[name]?.enabled != false } >= 2) {
-                    "当前项目可用专家目录（主模型可按任务需要自动组队）：\n" + requestExperts
+                    "当前项目可用 Agent 目录（主模型可按任务需要自动组队）：\n" + requestExperts
                         .filter { requestExpertProfiles[it]?.enabled != false }
                         .sorted()
                         .take(24)
                         .joinToString("\n") { name ->
                             val role = requestExpertPrompts[name].orEmpty().ifBlank { ExpertTeamDefaults.rolePrompt(name) }
                             val skillContext = ExpertProfileCodec.skillContext(requestExpertProfiles[name], requestSkills, requestDisabledSkills, skillMetadata)
-                            "- 专家：$name\n  角色：${role.take(900)}\n  专属技能：${skillContext.take(700)}"
+                            "- Agent：$name\n  角色：${role.take(900)}\n  专属技能：${skillContext.take(700)}"
                         }.take(8_000)
                 } else "",
                 requestSkills[requestSelectedSkill].orEmpty().takeIf { requestExecutionAuthorization.taskModeEnabled && requestSelectedSkill !in requestDisabledSkills }.orEmpty()
             ).filter { it.isNotBlank() }.joinToString("\n\n").take(12000)
-            // P0 #4：Phone Agent 规划回调抽成 val，主执行与单专家独立调用共用同一份授权逻辑。
+            // P0 #4：Phone Agent 规划回调抽成 val，主执行与单 Agent 独立调用共用同一份授权逻辑。
             val requestPlanPhoneAgent: suspend (Map<String, String>) -> app.nestro.agent.AgentToolResult = { toolArguments ->
                 if (!requestExecutionAuthorization.shouldExecutePhoneAgent()) {
                     app.nestro.agent.AgentToolResult(false, error = "当前请求没有获得 Phone Agent 任务模式授权，未创建设备任务。")
@@ -1864,8 +1865,8 @@ fun NestroApp(initialPage: String = "home") {
                     stopRequested = false
                     return@launch
                 }
-                // P0 #4：选中的单专家先走一次独立模型调用（复用协调器，与专家团成员调用同一条线），
-                // 成果交回主模型整合、核验并交付；专家调用失败或无产出时回落为原有提示词注入，不中断主对话。
+                // P0 #4：选中的单 Agent 先走一次独立模型调用（复用协调器，与群聊成员调用同一条线），
+                // 成果交回主模型整合、核验并交付；Agent 调用失败或无产出时回落为原有提示词注入，不中断主对话。
                 val singleExpertName = requestSelectedExpert.takeIf {
                     shouldRunSingleExpertIndependently(
                         it,
@@ -1881,7 +1882,7 @@ fun NestroApp(initialPage: String = "home") {
                         ExpertProfileCodec.skillContext(singleExpertProfile, requestSkills, requestDisabledSkills, skillMetadata),
                         requestProjectInstructions
                     )
-                    status = "专家「$singleExpertName」正在独立处理…"
+                    status = "Agent「$singleExpertName」正在独立处理…"
                     val expertExecution = try {
                         withContext(Dispatchers.IO) {
                             appRuntime.chatRequestExecutionCoordinator.execute(
@@ -1907,7 +1908,7 @@ fun NestroApp(initialPage: String = "home") {
                                 onUsage = recordModelUsage,
                                 onProviderUsage = recordProviderModelUsage,
                                 planPhoneAgent = requestPlanPhoneAgent,
-                                runExpertTeam = { _, _ -> "单专家独立执行内不再拉起专家团。" },
+                                runExpertTeam = { _, _ -> "单 Agent 独立执行内不再拉起群聊。" },
                                 onPartialAnswer = {}
                             )
                         }
@@ -1963,11 +1964,11 @@ fun NestroApp(initialPage: String = "home") {
                         .filter { it in requestExperts && requestExpertProfiles[it]?.enabled != false }
                         .take(4)
                     check(chosenNames.size in 2..4) {
-                        if (selectedTeam != null) "当前专家团队至少需要 2 位已启用专家。"
-                        else "主模型没有从当前项目的专家目录中选出至少 2 位可用专家，已阻止启动空团队。"
+                        if (selectedTeam != null) "当前群聊至少需要 2 位已启用 Agent。"
+                        else "主模型没有从当前项目的 Agent 目录中选出至少 2 位可用 Agent，已阻止启动空群聊。"
                     }
                     val teamId = selectedTeam?.id ?: "auto-" + assistantId.take(48)
-                    val teamName = selectedTeam?.name ?: toolArguments["team_name"]?.take(40)?.ifBlank { null } ?: "临时专家团"
+                    val teamName = selectedTeam?.name ?: toolArguments["team_name"]?.take(40)?.ifBlank { null } ?: "临时群聊"
                     val teamDescription = selectedTeam?.description
                         ?: toolArguments["team_description"]?.take(300)?.ifBlank { null }
                         ?: prompt.take(300)
@@ -2030,9 +2031,9 @@ fun NestroApp(initialPage: String = "home") {
                         members = memberTasks
                     )
                     teamRunStatus = if (reworkRound == 0) {
-                        "专家团“$teamName”正在拆解并执行项目…"
+                        "群聊“$teamName”正在拆解并执行项目…"
                     } else {
-                        "专家团“$teamName”正在执行第 $reworkRound 轮验收返工…"
+                        "群聊“$teamName”正在执行第 $reworkRound 轮验收返工…"
                     }
                     teamMemberStatuses = executionPlan.packages.associate { it.id to "waiting" }
                     activeProjectPlan = executionPlan
@@ -2059,7 +2060,7 @@ fun NestroApp(initialPage: String = "home") {
                                 check(prefs.edit().putString(
                                     eventPrefsKey,
                                     app.nestro.data.ExpertTeamCollaborationEventCodec.encode(existing + event)
-                                ).commit()) { "专家协作事件保存失败" }
+                                ).commit()) { "Agent 协作事件保存失败" }
                                 withContext(Dispatchers.Main) {
                                     if (activeProjectId == requestProjectId) {
                                         expertTeamEvents = (expertTeamEvents + event).takeLast(100)
@@ -2071,10 +2072,10 @@ fun NestroApp(initialPage: String = "home") {
                             withContext(Dispatchers.Main) {
                                 teamMemberStatuses = teamMemberStatuses + (packageId to state)
                                 teamRunStatus = when (state) {
-                                    "running" -> "专家团执行中：$packageId 正在执行"
-                                    "success" -> "专家团执行中：$packageId 已提交成果"
-                                    "failed" -> "专家团执行中：$packageId 执行失败"
-                                    "blocked" -> "专家团执行中：$packageId 等待依赖"
+                                    "running" -> "群聊执行中：$packageId 正在执行"
+                                    "success" -> "群聊执行中：$packageId 已提交成果"
+                                    "failed" -> "群聊执行中：$packageId 执行失败"
+                                    "blocked" -> "群聊执行中：$packageId 等待依赖"
                                     else -> teamRunStatus
                                 }
                             }
@@ -2183,9 +2184,9 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
                     val projectResultContext = buildString {
-                        append("专家项目：").append(executionPlan.projectGoal).append("\n")
+                        append("Agent 项目：").append(executionPlan.projectGoal).append("\n")
                         append("最终验收标准：").append(executionPlan.finalAcceptanceCriteria).append("\n")
-                        append("团队任务 ID：").append(teamTaskId).append("\n")
+                        append("群聊任务 ID：").append(teamTaskId).append("\n")
                         append("返工轮次：").append(executionPlan.reworkRound).append("\n\n")
                         val verificationSection = ExpertTeamAcceptanceVerifier.renderVerificationSection(acceptanceChecks)
                         if (verificationSection.isNotBlank()) {
@@ -2197,7 +2198,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         append("项目执行状态：").append(if (projectPlanResult.isSuccessful) "全部工作包执行成功，尚待主模型验收" else "存在失败或阻塞工作包")
                     }.take(18_000)
-                    teamRunStatus = if (projectPlanResult.isSuccessful) "专家项目已完成，等待主模型审核" else "专家项目部分工作包未完成，交由主模型检查"
+                    teamRunStatus = if (projectPlanResult.isSuccessful) "Agent 项目已完成，等待主模型审核" else "Agent 项目部分工作包未完成，交由主模型检查"
                     projectResultContext
                     },
 
@@ -2401,7 +2402,7 @@ fun NestroApp(initialPage: String = "home") {
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                     // 改版新 a 步（设计图 01）：顶栏只剩三样——左白色圆钮抽屉、中间头像＋名字胶囊、右白色圆钮电话。
                     // 旧标题/状态/手机任务/工具/设置入口移出顶栏：工具与设置走抽屉，模型走设置页，状态反馈走底部 Snackbar；
-                    // 专家团暂停与历史引用移到对话区（忙碌行与列表末尾）；手机任务页仍可从虚拟屏小窗的「展开」进入。
+                    // 群聊暂停与历史引用移到对话区（忙碌行与列表末尾）；手机任务页仍可从虚拟屏小窗的「展开」进入。
                     // 头像说明：2026-11-28 新定版 Logo 为白底＋蓝色立体 N＋卡皮巴拉趴在 N 上（黑底白 N 版作废）；
                     // 应用图标已换新版 Logo（第 a 步，见 AndroidManifest）；顶栏中间是吉祥物主场（第 f 步）：
                     // 卡皮巴拉本尊住圆形框里随状态动，大小五档在设置 › 虚拟形象里选。
@@ -2459,7 +2460,7 @@ fun NestroApp(initialPage: String = "home") {
                             }
                             if (mascotDisplaySize != MascotDisplaySize.Off) {
                             Surface(
-                                // 改版第 c 步：名字胶囊点进资料页（设计图 03）；专家页改走资料页里的「专家」行。
+                                // 改版第 c 步：名字胶囊点进资料页（设计图 03）；Agent 页改走资料页里的「Agent」行。
                                 onClick = { page = "profile" },
                                 modifier = Modifier.offset(y = if (topAvatarVisible) (-7).dp else 0.dp).semantics { contentDescription = "打开资料页" },
                                 shape = RoundedCornerShape(13.dp),
@@ -2742,7 +2743,7 @@ fun NestroApp(initialPage: String = "home") {
                                                     )
                                                     if (busy && teamRunStatus.isNotBlank()) {
                                                         TextButton(onClick = { toggleExpertTeamPause() }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                                            Text(if (teamExecutionPaused) "继续专家团" else "暂停专家团", color = Mint, style = MaterialTheme.typography.labelSmall)
+                                                            Text(if (teamExecutionPaused) "继续群聊" else "暂停群聊", color = Mint, style = MaterialTheme.typography.labelSmall)
                                                         }
                                                     }
                                                     if (planForConversation != null) {
@@ -2780,8 +2781,8 @@ fun NestroApp(initialPage: String = "home") {
                                 // 输入框上方不再挂任何常驻板块。
                                 // 改版新 a 步（设计图 01/01b/07）：输入区只剩一根长胶囊——左＋、中占位/输入、右麦克风；
                                 // 打字后发送键冒出（01b），语音录完自动发；空间/模型/思考档位三个快捷片移出底栏
-                                // （空间与模型走抽屉/设置页，思考档位收进专家页与高级设置——第 c 步落位）。
-                                // 偏差说明：「＋」菜单按落位表只应有选专家/专家团、选技能两类；「添加素材」是 12 项功能之一，
+                                // （空间与模型走抽屉/设置页，思考档位收进 Agent 页与高级设置——第 c 步落位）。
+                                // 偏差说明：「＋」菜单按落位表只应有选 Agent/群聊、选技能两类；「添加素材」是 12 项功能之一，
                                 // 无处可放会丢功能，暂以第三行留在菜单里，等 Adrian 定夺再移。
                                 val inputPlaceholder = when (voiceStatus) {
                                     "正在聆听，松开结束" -> "正在聆听，松开结束"
@@ -2910,7 +2911,7 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                     }
                                     DropdownMenu(expanded = showInputPlusMenu, onDismissRequest = { showInputPlusMenu = false }) {
-                                        DropdownMenuItem(text = { Text("选专家 / 专家团") }, onClick = { showInputPlusMenu = false; showExpertPicker = true })
+                                        DropdownMenuItem(text = { Text("选 Agent / 群聊") }, onClick = { showInputPlusMenu = false; showExpertPicker = true })
                                         DropdownMenuItem(text = { Text("选技能") }, onClick = { showInputPlusMenu = false; showSkillPicker = true })
                                         DropdownMenuItem(text = { Text("添加素材") }, onClick = { showInputPlusMenu = false; chatMediaImportLauncher.launch(arrayOf("image/*", "audio/*", "video/*")) })
                                     }
@@ -2926,7 +2927,7 @@ fun NestroApp(initialPage: String = "home") {
                             // 通话时的小窗视角在通话页里，点小窗互换大小，不受影响）。全屏入口改走设置 › 虚拟形象 › 全屏看看。
                             }
                         }
-                        // 改版第 c 步：资料页（设计图 03）——名字、模型与用量、专家、技能、应用、电话、
+                        // 改版第 c 步：资料页（设计图 03）——名字、模型与用量、Agent、技能、应用、电话、
                         // 电脑（虚拟屏）、自动化、文件，外加最近对话/项目空间。
                         // 真机回归第 2 轮：记忆、备份、设置是软件级的，全部归设置页，资料页里不放。
                         "profile" -> {
@@ -3206,7 +3207,7 @@ fun NestroApp(initialPage: String = "home") {
                                      Text("工作流", color = Ink, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                                      TextButton(onClick = { page = "workflow-schedule" }) { Text("自动调度", color = Mint) }
                                  }
-                                 Text("把复杂任务拆成连续步骤。每一步接收上一步结果，支持提示词、专家角色和技能指令。", color = Muted)
+                                 Text("把复杂任务拆成连续步骤。每一步接收上一步结果，支持提示词、Agent 角色和技能指令。", color = Muted)
                                  OutlinedTextField(value = workflowInputDraft, onValueChange = { workflowInputDraft = it.take(12000) }, label = { Text("本次运行目标") }, placeholder = { Text("例如：研究一个市场，最后形成可执行分析。") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                                  if (workflowRunStatus.isNotBlank()) AnimatedStatusText(workflowRunStatus, color = Mint, style = MaterialTheme.typography.bodySmall)
                                  if (runningWorkflowId.isNotBlank()) {
@@ -3259,7 +3260,7 @@ fun NestroApp(initialPage: String = "home") {
                                              TextButton(onClick = { updateProjectResourceScope(ProjectResourceKind.WORKFLOW, workflow.id, workflowIsGlobal.not()) }) {
                                                  Text(if (workflowIsGlobal) "限定到当前项目" else "设为全局共享", color = Mint)
                                              }
-                                             workflow.steps.forEachIndexed { index, step -> Text("${index + 1}. ${step.title} · ${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "专家"; WorkflowStepKind.SKILL -> "技能" }}", color = Mint, style = MaterialTheme.typography.bodySmall) }
+                                             workflow.steps.forEachIndexed { index, step -> Text("${index + 1}. ${step.title} · ${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "Agent"; WorkflowStepKind.SKILL -> "技能" }}", color = Mint, style = MaterialTheme.typography.bodySmall) }
                                              val savedWorkflowTaskIdForCard = prefs.getString("workflow_task_id_v1", "").orEmpty()
                                              val savedWorkflowInputForCard = prefs.getString("workflow_resume_input_v1", "").orEmpty()
                                              val hasPendingSavedWorkflow = savedWorkflowTaskState?.let { task ->
@@ -3336,10 +3337,10 @@ fun NestroApp(initialPage: String = "home") {
                                                                      val expertName = step.targetId.ifBlank { step.title }
                                                                      check(!projectResourceScopesReadOnly &&
                                                                          ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.EXPERT, expertName, projectId, workflowReadableProjectIds)) {
-                                                                         "工作流引用的专家「$expertName」不属于当前项目，已阻止跨项目调用"
+                                                                         "工作流引用的 Agent「$expertName」不属于当前项目，已阻止跨项目调用"
                                                                      }
                                                                      val profile = expertProfiles[expertName]
-                                                                     check(profile?.enabled != false) { "工作流引用的专家「$expertName」已停用" }
+                                                                     check(profile?.enabled != false) { "工作流引用的 Agent「$expertName」已停用" }
                                                                      val workflowSkills = skills.filterKeys { skillName ->
                                                                          !projectResourceScopesReadOnly &&
                                                                              ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.SKILL, skillName, projectId, workflowReadableProjectIds)
@@ -3653,10 +3654,10 @@ fun NestroApp(initialPage: String = "home") {
                          }
                          "experts" -> {
                             Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("专家与专家团", color = Ink, style = MaterialTheme.typography.headlineSmall)
-                                Text("单个专家可以独立聊天；专家团由多个专家组成，可以在群聊上下文中协作。", color = Muted)
+                                Text("Agent 与群聊", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                Text("单个 Agent 可以独立聊天；群聊由多个 Agent 组成，可以在群聊上下文中协作。", color = Muted)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { importExpertLauncher.launch(arrayOf("application/json", "text/plain")) }) { Text("导入专家") }
+                                    OutlinedButton(onClick = { importExpertLauncher.launch(arrayOf("application/json", "text/plain")) }) { Text("导入 Agent") }
                                      OutlinedButton(onClick = {
                                         templateNameDraft = selectedExpert.takeIf { it != "通用助手" } ?: ""
                                         templateSearchDraft = ""
@@ -3665,7 +3666,7 @@ fun NestroApp(initialPage: String = "home") {
                                         showExpertTemplatesDialog = true
                                     }) { Text("模板库") }
                                 }
-                                Text("已选专家：${manualExpertSelection.size}/4。可直接临时组队，不必先创建固定团队。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("已选 Agent：${manualExpertSelection.size}/4。可直接临时组队，不必先创建固定群聊。", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 Button(
                                     enabled = manualExpertSelection.size in 2..4,
                                     onClick = {
@@ -3675,7 +3676,7 @@ fun NestroApp(initialPage: String = "home") {
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                                ) { Text("用所选专家开始协作（${manualExpertSelection.size}）") }
+                                ) { Text("用所选 Agent 开始协作（${manualExpertSelection.size}）") }
                                 if (expertImportStatus.isNotBlank()) Text(expertImportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
                                 if (expertExportStatus.isNotBlank()) Text(expertExportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
 
@@ -3800,9 +3801,9 @@ fun NestroApp(initialPage: String = "home") {
                                     }
                                 }
                                 Button(onClick = { openCreateExpertDialog() }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
-                                    Text("＋ 创建专家")
+                                    Text("＋ 创建 Agent")
                                 }
-                                Text("专家团", color = Ink, style = MaterialTheme.typography.titleLarge)
+                                Text("群聊", color = Ink, style = MaterialTheme.typography.titleLarge)
                                 if (teamRunStatus.isNotBlank()) {
                                     AnimatedStatusText(teamRunStatus, color = Mint, style = MaterialTheme.typography.bodySmall)
                                 }
@@ -3853,7 +3854,7 @@ fun NestroApp(initialPage: String = "home") {
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(onClick = { importTeamLauncher.launch(arrayOf("application/json")) }) { Text("导入团队") }
+                                    OutlinedButton(onClick = { importTeamLauncher.launch(arrayOf("application/json")) }) { Text("导入群聊") }
                                 }
                                 if (teamImportStatus.isNotBlank()) Text(teamImportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
                                 if (teamExportStatus.isNotBlank()) Text(teamExportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -3876,8 +3877,8 @@ fun NestroApp(initialPage: String = "home") {
                                                     teamExportJson = ExpertTeamBundleParser.exportJson(team.name, team.description, memberBundles)
                                                     val safeName = team.name.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").take(40).ifBlank { "team" }
                                                     exportTeamLauncher.launch("$safeName.nestro-team.json")
-                                                } else teamExportStatus = "团队成员缺少角色指令，无法完整导出。"
-                                            }) { Text("导出团队", color = Mint) }
+                                                } else teamExportStatus = "群聊成员缺少角色指令，无法完整导出。"
+                                            }) { Text("导出群聊", color = Mint) }
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Button(onClick = { openExpertTeamChat(team.id, team.name) }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("进入群聊") }
                                                 TextButton(onClick = {
@@ -3896,12 +3897,12 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                     }
                                 }
-                                Button(onClick = { openCreateTeamDialog() }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("＋ 创建专家团队") }
+                                Button(onClick = { openCreateTeamDialog() }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("＋ 创建群聊") }
                                 if (selectedTeamId.isNotBlank()) {
                                     OutlinedButton(onClick = {
                                         selectedTeamId = ""
                                         prefs.edit().remove("selected_team_id").apply()
-                                    }, modifier = Modifier.fillMaxWidth()) { Text("本轮不使用团队") }
+                                    }, modifier = Modifier.fillMaxWidth()) { Text("本轮不使用群聊") }
                                 }
 
                             }
@@ -4007,11 +4008,11 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                     }
                                     "backup" -> {
-                                        Text("本地备份可迁移会话与专家配置。API Key 由当前设备的 Android Keystore 保护，不会写入备份。", color = Muted)
+                                        Text("本地备份可迁移会话与 Agent 配置。API Key 由当前设备的 Android Keystore 保护，不会写入备份。", color = Muted)
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 Text("本地数据备份", color = Ink, style = MaterialTheme.typography.titleMedium)
-                                                Text("包含本机完整会话与消息、项目空间、知识库文档索引与文本片段、全局及项目记忆、模型配置元数据、专家/团队、技能、工作流和 Phone Agent 记录。API Key 不进入备份，迁移设备后需重新配置。备份带完整性校验，请保存到安全位置。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                Text("包含本机完整会话与消息、项目空间、知识库文档索引与文本片段、全局及项目记忆、模型配置元数据、Agent/群聊、技能、工作流和 Phone Agent 记录。API Key 不进入备份，迁移设备后需重新配置。备份带完整性校验，请保存到安全位置。", color = Muted, style = MaterialTheme.typography.bodySmall)
                                                 Button(onClick = {
                                                     val name = "Nestro-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
                                                     exportBackupLauncher.launch(name)
@@ -4630,7 +4631,7 @@ fun NestroApp(initialPage: String = "home") {
                                     Text("项目空间数据校验失败：原始数据已保留，当前仅允许查看和切换默认空间。请先导出备份并修复数据。", color = ColorStop)
                                 }
                                 if (projectResourceScopesReadOnly) {
-                                    Text("专家、团队、技能和工作流的项目归属数据校验失败，已停止加载这些资源以防跨项目泄漏。请恢复有效备份后再使用。", color = ColorStop)
+                                    Text("Agent、群聊、技能和工作流的项目归属数据校验失败，已停止加载这些资源以防跨项目泄漏。请恢复有效备份后再使用。", color = ColorStop)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Button(enabled = deletingProjectId.isBlank() && !projectStorageReadOnly, onClick = {
@@ -4833,7 +4834,7 @@ fun NestroApp(initialPage: String = "home") {
                                                                                 "该空间还有媒体素材、时间线或导出文件，请先导出并清理媒体项目后再删除"
                                                                             }
                                                                             check(ProjectResourceScopeStore.resourcesOwnedOnlyByProject(projectResourceScopes, project.id).isEmpty()) {
-                                                                                "该空间仍有专属专家、团队、技能或工作流，请先转为全局共享或删除这些资源"
+                                                                                "该空间仍有专属 Agent、群聊、技能或工作流，请先转为全局共享或删除这些资源"
                                                                             }
                                                                             val hasLinkedData = appRuntime.projectSpaceRepository.hasLinkedData(project.id)
                                                                             val pendingRequest = runCatching { JSONObject(prefs.getString("chat_request_state_v1", "{}") ?: "{}") }.getOrNull()
@@ -5134,7 +5135,7 @@ fun NestroApp(initialPage: String = "home") {
                 Text(
                     "允许当前项目「" + (projects.firstOrNull { it.id == activeProjectId }?.name ?: activeProjectId) +
                         "」访问「" + (sourceProject?.name ?: pendingAccessSourceProjectId) +
-                        "」中的资源。读取权限用于检索该项目的知识、记忆及调用可见专家/技能/工作流；写入权限用于管理该项目知识文档，并允许修改由该项目拥有的共享资源。授权仅对这两个项目生效。",
+                        "」中的资源。读取权限用于检索该项目的知识、记忆及调用可见 Agent/技能/工作流；写入权限用于管理该项目知识文档，并允许修改由该项目拥有的共享资源。授权仅对这两个项目生效。",
                     color = Muted
                 )
             },
@@ -5190,11 +5191,11 @@ fun NestroApp(initialPage: String = "home") {
     if (showTeamDialog) {
         AlertDialog(
             onDismissRequest = { showTeamDialog = false },
-            title = { Text(if (editingTeamId.isBlank()) "创建专家团队" else "编辑专家团队") },
+            title = { Text(if (editingTeamId.isBlank()) "创建群聊" else "编辑群聊") },
             text = {
                 Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(teamDraftName, { teamDraftName = it }, label = { Text("团队名称") }, singleLine = true)
-                    OutlinedTextField(teamDraftDescription, { teamDraftDescription = it }, label = { Text("团队分工") }, minLines = 2)
+                    OutlinedTextField(teamDraftName, { teamDraftName = it }, label = { Text("群聊名称") }, singleLine = true)
+                    OutlinedTextField(teamDraftDescription, { teamDraftDescription = it }, label = { Text("群聊分工") }, minLines = 2)
                     Text("选择成员，至少 2 位", color = Ink, style = MaterialTheme.typography.labelLarge)
                     experts.filter { expert ->
                         !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(
@@ -5230,11 +5231,11 @@ fun NestroApp(initialPage: String = "home") {
                             if (editingTeamId.isBlank() && !assignNewProjectResourceScope(ProjectResourceKind.TEAM, team.id)) return@TextButton
                             if (editingTeamId.isNotBlank() && !canWriteProjectResource(ProjectResourceKind.TEAM, editingTeamId)) return@TextButton
                             expertTeams = if (editingTeamId.isBlank()) expertTeams + team else expertTeams.map { if (it.id == editingTeamId) team else it }
-                            check(prefs.edit().putString("expert_teams_v1", expertTeamsToJson(expertTeams)).commit()) { "专家团队保存失败" }
+                            check(prefs.edit().putString("expert_teams_v1", expertTeamsToJson(expertTeams)).commit()) { "群聊保存失败" }
                         }
                         showTeamDialog = false
                     }
-                }) { Text("保存团队", color = Mint) }
+                }) { Text("保存群聊", color = Mint) }
             },
             dismissButton = { TextButton(onClick = { showTeamDialog = false }) { Text("取消") } }
         )
@@ -5269,19 +5270,19 @@ fun NestroApp(initialPage: String = "home") {
         )
     }
 
-    // 改版新 a 步：输入框「＋」选专家/专家团——选中后以标签贴在输入框里，发送时随请求生效（复用既有 selectedExpert/selectedTeamId）。
+    // 改版新 a 步：输入框「＋」选 Agent/群聊——选中后以标签贴在输入框里，发送时随请求生效（复用既有 selectedExpert/selectedTeamId）。
     if (showExpertPicker) {
         AlertDialog(
             onDismissRequest = { showExpertPicker = false },
-            title = { Text("选专家 / 专家团") },
+            title = { Text("选 Agent / 群聊") },
             text = {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (expertTeams.isNotEmpty()) {
-                        Text("专家团", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("群聊", color = Muted, style = MaterialTheme.typography.labelSmall)
                         expertTeams.forEach { team ->
                             PickerOptionRow(
                                 title = team.name,
-                                subtitle = "${team.members.size} 位专家" + if (team.description.isNotBlank()) " · ${team.description}" else "",
+                                subtitle = "${team.members.size} 位 Agent" + if (team.description.isNotBlank()) " · ${team.description}" else "",
                                 selected = selectedTeamId == team.id,
                                 onClick = {
                                     selectedTeamId = team.id
@@ -5293,10 +5294,10 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         Spacer(Modifier.height(8.dp))
                     }
-                    Text("专家", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Text("Agent", color = Muted, style = MaterialTheme.typography.labelSmall)
                     PickerOptionRow(
                         title = "通用助手",
-                        subtitle = "不指定专家，由主助手直接处理",
+                        subtitle = "不指定 Agent，由主助手直接处理",
                         selected = selectedTeamId.isBlank() && selectedExpert == "通用助手",
                         onClick = {
                             selectedTeamId = ""
@@ -5319,11 +5320,11 @@ fun NestroApp(initialPage: String = "home") {
                         )
                     }
                     if (experts.isEmpty()) {
-                        Text("还没有专家，去专家页创建一个。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("还没有 Agent，去 Agent 页创建一个。", color = Muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showExpertPicker = false; page = "experts" }) { Text("去专家页", color = Mint) } },
+            confirmButton = { TextButton(onClick = { showExpertPicker = false; page = "experts" }) { Text("去 Agent 页", color = Mint) } },
             dismissButton = { TextButton(onClick = { showExpertPicker = false }) { Text("取消") } }
         )
     }
@@ -5701,12 +5702,12 @@ fun NestroApp(initialPage: String = "home") {
         val bundle = pendingTeamBundle!!
         AlertDialog(
             onDismissRequest = { pendingTeamBundle = null },
-            title = { Text("导入团队预览") },
+            title = { Text("导入群聊预览") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(bundle.name, color = Ink, style = MaterialTheme.typography.titleMedium)
                 Text(bundle.description, color = Muted)
                 Text("成员：${bundle.members.joinToString("、") { it.name }}", color = Mint)
-                Text("导入后会一并安装成员专家配置；同名专家的角色指令将被更新。", color = Muted)
+                Text("导入后会一并安装成员 Agent 配置；同名 Agent 的角色指令将被更新。", color = Muted)
             } },
             confirmButton = { TextButton(onClick = {
                 if (projectResourceScopesReadOnly) {
@@ -5714,7 +5715,7 @@ fun NestroApp(initialPage: String = "home") {
                     return@TextButton
                 }
                 if (bundle.members.size !in 2..4 || bundle.members.map { it.name }.distinct().size != bundle.members.size) {
-                    teamImportStatus = "团队成员必须为 2–4 位且不能重复。"
+                    teamImportStatus = "群聊成员必须为 2–4 位且不能重复。"
                     pendingTeamBundle = null
                     return@TextButton
                 }
@@ -5737,9 +5738,9 @@ fun NestroApp(initialPage: String = "home") {
                     .putString("expert_prompts", expertPromptsToJson(expertPrompts))
                     .putString("expert_teams_v1", expertTeamsToJson(expertTeams))
                     .putString("selected_team_id",selectedTeamId).apply()
-                teamImportStatus = "已导入团队：" + bundle.name
+                teamImportStatus = "已导入群聊：" + bundle.name
                 pendingTeamBundle = null
-            }) { Text("导入团队", color = Mint) } },
+            }) { Text("导入群聊", color = Mint) } },
             dismissButton = { TextButton(onClick = { pendingTeamBundle = null }) { Text("取消") } }
         )
     }
@@ -5748,7 +5749,7 @@ fun NestroApp(initialPage: String = "home") {
         val bundle = pendingExpertBundle!!
         AlertDialog(
             onDismissRequest = { pendingExpertBundle = null },
-            title = { Text("导入专家预览") },
+            title = { Text("导入 Agent 预览") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(bundle.name, color = Ink, style = MaterialTheme.typography.titleMedium)
                 Text("版本：${bundle.version} · ${bundle.group} 组 · ${bundle.avatar}", color = Muted)
@@ -5757,7 +5758,7 @@ fun NestroApp(initialPage: String = "home") {
                 Text("状态：${if (bundle.enabled) "启用" else "停用"} · Temperature：${bundle.temperature ?: "模型默认"} · Max tokens：${bundle.maxTokens ?: "模型默认"}", color = Muted)
                 Text("角色指令", color = Mint)
                 Text(bundle.prompt, color = Ink)
-                if (bundle.name in experts) Text("同名专家已存在，导入将更新角色指令。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (bundle.name in experts) Text("同名 Agent 已存在，导入将更新角色指令。", color = MaterialTheme.colorScheme.onSurfaceVariant)
             } },
             confirmButton = { TextButton(onClick = {
                 if (projectResourceScopesReadOnly) {
@@ -5792,7 +5793,7 @@ fun NestroApp(initialPage: String = "home") {
                     .putString("expert_prompts", expertPromptsToJson(expertPrompts))
                     .putString("expert_profiles_v1", ExpertProfileCodec.encode(expertProfiles))
                     .putString("expert_versions_v1", ExpertRevisionCodec.encode(expertRevisions)).apply()
-                expertImportStatus = "已导入专家：" + bundle.name
+                expertImportStatus = "已导入 Agent：" + bundle.name
                 pendingExpertBundle = null
             }) { Text("导入", color = Mint) } },
             dismissButton = { TextButton(onClick = { pendingExpertBundle = null }) { Text("取消") } }
@@ -5819,11 +5820,11 @@ fun NestroApp(initialPage: String = "home") {
         }
         AlertDialog(
             onDismissRequest = { showWorkflowTargetPicker = false },
-            title = { Text(if (targetStep.kind == WorkflowStepKind.EXPERT) "选择专家" else "选择技能") },
+            title = { Text(if (targetStep.kind == WorkflowStepKind.EXPERT) "选择 Agent" else "选择技能") },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
                     if (targets.isEmpty()) {
-                        Text(if (targetStep.kind == WorkflowStepKind.EXPERT) "专家列表为空，请先创建专家。" else "技能库为空，请先创建或导入技能。", color = Muted)
+                        Text(if (targetStep.kind == WorkflowStepKind.EXPERT) "Agent 列表为空，请先创建 Agent。" else "技能库为空，请先创建或导入技能。", color = Muted)
                     }
                     targets.forEach { target ->
                         TextButton(
@@ -5912,7 +5913,7 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                             ) {
                                 Text(
-                                    "节点类型：${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "专家"; WorkflowStepKind.SKILL -> "技能" }}（点击切换）",
+                                    "节点类型：${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "Agent"; WorkflowStepKind.SKILL -> "技能" }}（点击切换）",
                                     color = Mint
                                 )
                             }
@@ -5923,7 +5924,7 @@ fun NestroApp(initialPage: String = "home") {
                                 }) {
                                     Text(
                                         when (step.kind) {
-                                            WorkflowStepKind.EXPERT -> "选择专家：${step.targetId.ifBlank { step.title }}"
+                                            WorkflowStepKind.EXPERT -> "选择 Agent：${step.targetId.ifBlank { step.title }}"
                                             WorkflowStepKind.SKILL -> "选择技能：${step.targetId.ifBlank { step.title }}"
                                             WorkflowStepKind.PROMPT -> ""
                                         },
@@ -6161,15 +6162,15 @@ fun NestroApp(initialPage: String = "home") {
     if (showExpertDialog) {
         AlertDialog(
             onDismissRequest = { showExpertDialog = false; expertDialogError = "" },
-            title = { Text(if (editingExpertName.isBlank()) "创建专家" else "编辑专家") },
+            title = { Text(if (editingExpertName.isBlank()) "创建 Agent" else "编辑 Agent") },
             text = {
                 Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = expertDraft, onValueChange = { expertDraft = it; expertDialogError = "" }, label = { Text("专家名称") }, singleLine = true)
+                    OutlinedTextField(value = expertDraft, onValueChange = { expertDraft = it; expertDialogError = "" }, label = { Text("Agent 名称") }, singleLine = true)
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = expertPromptDraft, onValueChange = { expertPromptDraft = it }, label = { Text("专家角色与工作要求") }, placeholder = { Text("例如：你是一位严谨的中文文案编辑，先判断目标读者，再给出可直接发布的文案。") }, minLines = 4)
+                    OutlinedTextField(value = expertPromptDraft, onValueChange = { expertPromptDraft = it }, label = { Text("Agent 角色与工作要求") }, placeholder = { Text("例如：你是一位严谨的中文文案编辑，先判断目标读者，再给出可直接发布的文案。") }, minLines = 4)
                     OutlinedTextField(value = expertGroupDraft, onValueChange = { expertGroupDraft = it.take(30) }, label = { Text("分组") }, singleLine = true)
                     OutlinedTextField(value = expertAvatarDraft, onValueChange = { expertAvatarDraft = it.take(8) }, label = { Text("头像 Emoji") }, singleLine = true)
-                    // 改版第 b 步：创建专家时可自定义吉祥物形象（目前内置只有卡皮巴拉；第 f 步接完整形象系统）。
+                    // 改版第 b 步：创建 Agent 时可自定义吉祥物形象（目前内置只有卡皮巴拉；第 f 步接完整形象系统）。
                     Text("吉祥物形象", color = Mint, style = MaterialTheme.typography.titleSmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
@@ -6185,8 +6186,8 @@ fun NestroApp(initialPage: String = "home") {
                             border = BorderStroke(1.dp, if (expertMascotDraft.isBlank()) Mint else Line)
                         ) { Text("无（只用头像）", modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), color = Ink) }
                     }
-                    OutlinedTextField(value = expertDescriptionDraft, onValueChange = { expertDescriptionDraft = it.take(300) }, label = { Text("专家简介") }, singleLine = false, minLines = 2)
-                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = expertEnabledDraft, onCheckedChange = { expertEnabledDraft = it }); Text("启用此专家", color = Ink) }
+                    OutlinedTextField(value = expertDescriptionDraft, onValueChange = { expertDescriptionDraft = it.take(300) }, label = { Text("Agent 简介") }, singleLine = false, minLines = 2)
+                    Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = expertEnabledDraft, onCheckedChange = { expertEnabledDraft = it }); Text("启用此 Agent", color = Ink) }
                     Text("挂载技能（仅启用技能可新挂载）", color = Mint, style = MaterialTheme.typography.titleSmall)
                     skills.filterKeys { skillName ->
                         !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(
@@ -6219,11 +6220,11 @@ fun NestroApp(initialPage: String = "home") {
                         return@TextButton
                     }
                     if (oldName.isNotBlank() && !canWriteProjectResource(ProjectResourceKind.EXPERT, oldName)) {
-                        expertDialogError = "当前项目没有该专家的写入权限。"
+                        expertDialogError = "当前项目没有该 Agent 的写入权限。"
                         return@TextButton
                     }
                     if (oldName.isNotBlank() && oldName != name && !canWriteExpertDependents(oldName)) {
-                        expertDialogError = "该专家被其他只读团队或工作流引用，不能在当前项目重命名。"
+                        expertDialogError = "该 Agent 被其他只读群聊或工作流引用，不能在当前项目重命名。"
                         return@TextButton
                     }
                     val temperature = expertTemperatureDraft.trim().takeIf { it.isNotBlank() }?.toDoubleOrNull()
@@ -6242,7 +6243,7 @@ fun NestroApp(initialPage: String = "home") {
                         maxTokens = maxTokens,
                         description = expertDescriptionDraft.trim(),
                         version = expertProfiles[oldName]?.version ?: "1.0.0",
-                        source = expertProfiles[oldName]?.source ?: "Nestro 本地专家"
+                        source = expertProfiles[oldName]?.source ?: "Nestro 本地 Agent"
                     )
                     val profileError = ExpertProfileCodec.validate(profile, skills.keys)
                     if (profileError != null) {
@@ -6281,7 +6282,7 @@ fun NestroApp(initialPage: String = "home") {
                     if (renamedExpertScopes != null) {
                         expertEditor.putString("project_resource_scopes_v1", ProjectResourceScopeStore.encode(renamedExpertScopes))
                     }
-                    check(expertEditor.commit()) { "专家及项目范围保存失败" }
+                    check(expertEditor.commit()) { "Agent 及项目范围保存失败" }
                     if (renamedExpertScopes != null) projectResourceScopes = renamedExpertScopes
                     if (selectedExpert == oldName || selectedExpert == name) {
                         selectedExpert = if (profile.enabled) name else "通用助手"
@@ -6292,7 +6293,7 @@ fun NestroApp(initialPage: String = "home") {
                     expertPromptDraft = ""
                     showExpertDialog = false
                     page = "experts"
-                }) { Text("保存专家", color = Mint) }
+                }) { Text("保存 Agent", color = Mint) }
             },
             dismissButton = { TextButton(onClick = { showExpertDialog = false; expertDialogError = "" }) { Text("取消") } }
         )
@@ -6308,7 +6309,7 @@ fun NestroApp(initialPage: String = "home") {
             text = {
                 Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("当前版本 v${expertProfiles[name]?.version ?: "1.0.0"}", color = Mint)
-                    if (revisions.isEmpty()) Text("暂无历史版本。修改并保存专家后，会自动留下上一版。", color = Muted)
+                    if (revisions.isEmpty()) Text("暂无历史版本。修改并保存 Agent 后，会自动留下上一版。", color = Muted)
                     revisions.asReversed().forEach { revision ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -6360,7 +6361,7 @@ fun NestroApp(initialPage: String = "home") {
         }
         AlertDialog(
             onDismissRequest = { showExpertTemplatesDialog = false },
-            title = { Text("专家模板库") },
+            title = { Text("Agent 模板库") },
             text = {
                 Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = templateNameDraft, onValueChange = { templateNameDraft = it.take(40) }, label = { Text("模板名称") }, singleLine = true)
@@ -6379,15 +6380,15 @@ fun NestroApp(initialPage: String = "home") {
                         if (projectResourceScopesReadOnly) {
                             templateStatus = "项目资源范围数据校验失败，已锁定全局模板创建。"
                         } else if (projectOnlyExpert) {
-                            templateStatus = "项目专属专家不能直接保存为全局模板，请先将专家设为全局共享。"
+                            templateStatus = "项目专属 Agent 不能直接保存为全局模板，请先将 Agent 设为全局共享。"
                         } else if (projectOnlySkills.isNotEmpty()) {
-                            templateStatus = "全局专家模板不能引用项目专属技能：" + projectOnlySkills.joinToString("、")
+                            templateStatus = "全局 Agent 模板不能引用项目专属技能：" + projectOnlySkills.joinToString("、")
                         } else if (name.isBlank() || prompt.isBlank()) {
-                            templateStatus = "模板名称或当前专家指令为空，无法保存。"
+                            templateStatus = "模板名称或当前 Agent 指令为空，无法保存。"
                         } else if (builtInName) {
                             templateStatus = "该名称属于内置模板，请换一个名称保存自定义副本。"
                         } else if (ExpertProfileCodec.validate(profile, skills.keys) != null) {
-                            templateStatus = "当前专家配置无效：" + (ExpertProfileCodec.validate(profile, skills.keys) ?: "")
+                            templateStatus = "当前 Agent 配置无效：" + (ExpertProfileCodec.validate(profile, skills.keys) ?: "")
                         } else {
                             val existing = expertTemplates.firstOrNull { it.name.equals(name, ignoreCase = true) }
                             if (existing == null && expertTemplates.size >= 100) {
@@ -6417,7 +6418,7 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                             }
                         }
-                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("保存当前专家为模板") }
+                    }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("保存当前 Agent 为模板") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = { importTemplateLauncher.launch(arrayOf("application/json", "text/plain")) }, modifier = Modifier.weight(1f)) { Text("导入模板") }
                         OutlinedButton(
@@ -6496,7 +6497,7 @@ fun NestroApp(initialPage: String = "home") {
         AlertDialog(
             onDismissRequest = { templateToDelete = null },
             title = { Text("删除自定义模板？") },
-            text = { Text("将删除模板「${target.name}」。已创建的专家不会受到影响，此操作不可撤销。") },
+            text = { Text("将删除模板「${target.name}」。已创建的 Agent 不会受到影响，此操作不可撤销。") },
             confirmButton = {
                 TextButton(onClick = {
                     val next = expertTemplates.filterNot { it.id == target.id }
@@ -6522,7 +6523,7 @@ fun NestroApp(initialPage: String = "home") {
                 templateEditorStatus = ""
                 showExpertTemplatesDialog = true
             },
-            title = { Text(if (source.builtIn) "复制内置模板" else "编辑专家模板") },
+            title = { Text(if (source.builtIn) "复制内置模板" else "编辑 Agent 模板") },
             text = {
                 Column(
                     Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
@@ -6559,7 +6560,7 @@ fun NestroApp(initialPage: String = "home") {
                         builtInConflict -> templateEditorStatus = "该名称属于内置模板，请更换名称。"
                         existingConflict != null -> templateEditorStatus = "已存在同名自定义模板，请更换名称。"
                         invalidSkills.isNotEmpty() -> templateEditorStatus = "模板引用了不存在或项目专属技能：" + invalidSkills.joinToString("、")
-                        profileError != null -> templateEditorStatus = "模板专家配置无效：" + profileError
+                        profileError != null -> templateEditorStatus = "模板 Agent 配置无效：" + profileError
                         source.builtIn && expertTemplates.size >= 100 -> templateEditorStatus = "自定义模板库已达到 100 个上限。"
                         else -> {
                             val updated = if (source.builtIn) {
@@ -6600,7 +6601,7 @@ fun NestroApp(initialPage: String = "home") {
     pendingTemplateBundle?.let { importedTemplates ->
         AlertDialog(
             onDismissRequest = { pendingTemplateBundle = null },
-            title = { Text("导入专家模板") },
+            title = { Text("导入 Agent 模板") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("共 ${importedTemplates.size} 个模板")
@@ -6646,7 +6647,7 @@ fun NestroApp(initialPage: String = "home") {
                         }.getOrDefault(false)
                         if (persisted) {
                             expertTemplates = next
-                            templateStatus = "已导入 ${importedTemplates.size} 个专家模板。"
+                            templateStatus = "已导入 ${importedTemplates.size} 个 Agent 模板。"
                         } else {
                             templateStatus = "导入失败：本机存储未确认写入。"
                         }
@@ -6666,7 +6667,7 @@ private fun jsonStringList(array: JSONArray?): List<String> = array?.let { value
 internal fun chatPluginInstalledMessage(plugin: GeneratedPluginPackage): String =
     "已安装并启用「${plugin.name}」，下次派活可以直接调用它（工具 plugin.${plugin.id}，插件中心可停用或卸载）。"
 
-/** P0 #4：单专家是否应走一次独立模型调用，而非只在主对话里做角色提示词注入。 */
+/** P0 #4：单 Agent 是否应走一次独立模型调用，而非只在主对话里做角色提示词注入。 */
 internal fun shouldRunSingleExpertIndependently(
     expertName: String,
     taskModeEnabled: Boolean,
@@ -6674,11 +6675,11 @@ internal fun shouldRunSingleExpertIndependently(
     expertEnabled: Boolean
 ): Boolean = expertName != "通用助手" && taskModeEnabled && selectedTeamId.isBlank() && expertEnabled
 
-/** P0 #4：单专家独立调用用的系统上下文——角色提示词＋专属技能＋项目指令。 */
+/** P0 #4：单 Agent 独立调用用的系统上下文——角色提示词＋专属技能＋项目指令。 */
 internal fun singleExpertSystemContext(rolePrompt: String, skillContext: String, projectInstructions: String): String =
     listOf(rolePrompt, skillContext, projectInstructions).filter { it.isNotBlank() }.joinToString("\n\n")
 
-/** P0 #4：主模型收到的专家独立成果段——供整合、核验并交付，不是角色扮演台词。 */
+/** P0 #4：主模型收到的 Agent 独立成果段——供整合、核验并交付，不是角色扮演台词。 */
 internal fun singleExpertResultSection(expertName: String, output: String): String =
-    "专家「$expertName」已针对本次任务独立完成初步工作（独立模型调用，非角色扮演），成果如下，请在最终回复中整合、核验并交付，不要只复述角色设定：\n$output"
+    "Agent「$expertName」已针对本次任务独立完成初步工作（独立模型调用，非角色扮演），成果如下，请在最终回复中整合、核验并交付，不要只复述角色设定：\n$output"
 

@@ -231,7 +231,7 @@ internal fun InputTagChip(label: String, onClear: () -> Unit) {
     }
 }
 
-/** 「＋」菜单里选专家/选技能用的单行选项：标题＋副标题，选中态打勾。 */
+/** 「＋」菜单里选 Agent/选技能用的单行选项：标题＋副标题，选中态打勾。 */
 @Composable
 internal fun PickerOptionRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
@@ -274,7 +274,7 @@ private fun WhiteRoundButton(icon: ImageVector, description: String, onClick: ()
 }
 
 /**
- * 专家/主助手头像：有吉祥物（卡皮巴拉）显示吉祥物图，否则显示头像 Emoji 或名字首字。
+ * Agent/主助手头像：有吉祥物（卡皮巴拉）显示吉祥物图，否则显示头像 Emoji 或名字首字。
  * 改版第 f 步：吉祥物随状态动（本地分层动画，见 MascotSystem.kt）——常态呼吸、聆听歪头、
  * 思考歪头、干活敲键盘（专属图）、说话嘴动（分层脸部动画）、完成开心弹跳、闲置打盹变暗；
  * 常态眨眼走眼皮层；用户上传的造型图享受同套整体动作。
@@ -348,7 +348,7 @@ internal fun MascotAvatar(
 }
 
 /**
- * 专家团图标（改版第 b 步）：成员吉祥物组合——几个小人同框挤在一个小图标里。
+ * 群聊图标（改版第 b 步）：成员吉祥物组合——几个小人同框挤在一个小图标里。
  * 2×2 迷你格：每个成员一个小圆（有吉祥物显示吉祥物图，否则显示名字首字）。
  */
 @Composable
@@ -411,9 +411,9 @@ private fun DrawerSectionTitle(text: String) {
 }
 
 /**
- * 改版第 b 步：抽屉照设计图 02 重排——顶部搜索＋「＋」圆钮，「＋」只有创建专家、创建群聊两项；
- * 列表 = 主助手＋专家/专家团/群聊（各自独立会话，点行进会话）；底部连接入口。
- * 抽屉里列出全部专家（含内置三位：各有独立会话，藏起来反而找不到）；主助手固定置顶。
+ * 改版第 b 步：抽屉照设计图 02 重排——顶部搜索＋「＋」圆钮，「＋」只有创建 Agent、创建群聊两项；
+ * 列表 = 主助手＋Agent/群聊（各自独立会话，点行进会话）；底部连接入口。
+ * 抽屉里列出用户自己创建的 Agent 与群聊；主助手固定置顶（第四轮第 3 项：「我的 Agent」分组已删，不留分组标题）。
  */
 @Composable
 internal fun NavigationDrawerContent(
@@ -441,7 +441,7 @@ internal fun NavigationDrawerContent(
     // ① 顶部吃系统状态栏 insets（第 6 项顶栏同款做法）：搜索/新建圆钮不撞状态栏与挖孔；
     // ② 去掉外层 Column 的 spacedBy(4.dp)：它在每处显式间距之外又各加 4dp，整列看着松散，
     //    间距只按设计图给——顶行下 14dp、分组标题上 22dp/下 9dp、行内 10dp；
-    // ③ 底部区（连接＋设置）钉在抽屉底部，不随专家列表滚动、不被折到屏外（设计图 02 底部绝对定位），
+    // ③ 底部区（连接＋设置）钉在抽屉底部，不随 Agent 列表滚动、不被折到屏外（设计图 02 底部绝对定位），
     //    底部留手势条高度＋16dp；④ 删掉设计图 02 没有的「本地优先 · 免注册」尾巴（同款文案仍在设置页顶部）。
     Column(
         modifier.background(Bg).padding(horizontal = 14.dp).statusBarsPadding().padding(top = 12.dp),
@@ -462,7 +462,7 @@ internal fun NavigationDrawerContent(
                     WhiteRoundButton(Icons.Outlined.Add, "新建") { showPlusMenu = true }
                     DropdownMenu(expanded = showPlusMenu, onDismissRequest = { showPlusMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text("创建专家") },
+                            text = { Text("创建 Agent") },
                             leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null, tint = Ink) },
                             onClick = { showPlusMenu = false; onCreateExpert() }
                         )
@@ -478,7 +478,7 @@ internal fun NavigationDrawerContent(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("搜索专家与群聊") },
+                    placeholder = { Text("搜索 Agent 与群聊") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                 )
@@ -503,10 +503,7 @@ internal fun NavigationDrawerContent(
                     )
                 }
             }
-            // 预置专家已删（2026-11-30 第三轮第 3 项）：专家与群聊都为空时不留空分组标题，抽屉只剩主助手一行。
-            if (shownExperts.isNotEmpty() || shownTeams.isNotEmpty()) {
-                DrawerSectionTitle("我的专家")
-            }
+            // 第四轮第 3 项：「我的 Agent」分组已删（2026-12-02 效果图审定修正①），抽屉不留分组标题，只列主助手与用户自建行。
             shownExperts.forEach { name ->
                 val profile = expertProfiles[name]
                 DrawerChatRow(
@@ -523,7 +520,7 @@ internal fun NavigationDrawerContent(
                 )
             }
             if (query.isNotBlank() && shownExperts.isEmpty() && shownTeams.isEmpty()) {
-                Text("没有匹配的专家或群聊", color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                Text("没有匹配的 Agent 或群聊", color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
             }
         }
         // 底部区钉在抽屉底部（设计图 02 底部绝对定位）：连接＋设置不随列表滚动，
@@ -564,7 +561,7 @@ internal fun NavigationDrawerContent(
             )
         }
         // 改版第 c 步：过渡组已撤——最近对话/项目空间改走资料页（点顶栏名字胶囊进），
-        // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、我的专家、连接，底部再加一个设置入口。
+        // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、Agent 与群聊、连接，底部再加一个设置入口。
     }
 }
 

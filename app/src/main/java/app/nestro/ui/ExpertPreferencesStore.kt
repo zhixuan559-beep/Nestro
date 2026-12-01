@@ -60,7 +60,7 @@ internal fun loadExperts(prefs: android.content.SharedPreferences): List<String>
     val array = JSONArray(prefs.getString("experts", "[]"))
     (0 until array.length()).map { array.getString(it) }
 }.getOrDefault(emptyList())
-    // 预置专家已全部删除（2026-11-30 第三轮第 3 项）：老用户存量里若还留着这三个名字，读取时一律过滤，不再出现。
+    // 预置 Agent 已全部删除（2026-11-30 第三轮第 3 项）：老用户存量里若还留着这三个名字，读取时一律过滤，不再出现。
     .filterNot { it in ExpertCatalogRules.REMOVED_PRESET_EXPERTS }
 
 
@@ -69,7 +69,7 @@ internal fun loadExpertPrompts(prefs: android.content.SharedPreferences): Map<St
     val json = JSONObject(raw)
     buildMap { val keys = json.keys(); while (keys.hasNext()) { val key = keys.next(); put(key, json.optString(key)) } }
 }.getOrDefault(emptyMap())
-    // 同上：预置专家的旧角色指令随专家一并清掉，不留存量。
+    // 同上：预置 Agent 的旧角色指令随 Agent 一并清掉，不留存量。
     .filterKeys { it !in ExpertCatalogRules.REMOVED_PRESET_EXPERTS }
 
 

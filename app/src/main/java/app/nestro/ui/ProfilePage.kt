@@ -54,11 +54,11 @@ import kotlinx.coroutines.withContext
 
 /**
  * 改版第 c 步：资料页照设计图 03——浅灰底＋白色大圆角卡片，收纳助手相关的非对话功能：
- * 名字、模型与用量、专家、技能、应用、电话、电脑（虚拟屏）、自动化、文件，
+ * 名字、模型与用量、Agent、技能、应用、电话、电脑（虚拟屏）、自动化、文件，
  * 外加过渡期的最近对话/项目空间（抽屉「更多」组已撤到这里），一项不丢。
  * 真机回归第 2 轮：资料页只借 Muse 资料页截图的排版样式（顶部卡片＋配置分组＋文件分组），
  * 不照抄它的行；记忆、备份、设置是软件级的，全部归设置页，资料页里不放。
- * 计数全部取真数据（专家/技能/自动化取内存态；文件数读产物库；应用数取已启用的 MCP 服务）；
+ * 计数全部取真数据（Agent/技能/自动化取内存态；文件数读产物库；应用数取已启用的 MCP 服务）；
  * 没有额度概念，不编「剩余百分比」——模型行只写当前模型名与已请求次数。
  * 资料卡头像显示当前形象（默认卡皮巴拉，用户在设置 › 虚拟形象里可换）。
  * 改名入口在这里：点「名字」行改主助手的名字，改完顶栏胶囊与抽屉同步变。
@@ -118,7 +118,7 @@ internal fun ProfilePage(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // 资料卡：头像是当前形象（默认卡皮巴拉），点进专家页看主助手详情。
+        // 资料卡：头像是当前形象（默认卡皮巴拉），点进 Agent 页看主助手详情。
         Surface(
             onClick = { onNavigate("experts") },
             color = Card,
@@ -165,7 +165,7 @@ internal fun ProfilePage(
         ProfileCard {
             ProfileRow(
                 icon = Icons.Outlined.Person,
-                title = "专家",
+                title = "Agent",
                 value = "$expertCount 位",
                 onClick = { onNavigate("experts") }
             )

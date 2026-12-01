@@ -69,9 +69,9 @@ fun CapabilityDirectoryPage(projectId: String) {
             CapabilityEntry("语音输入","调用 Android 系统语音识别。","Android 系统服务","麦克风运行时权限","已内置"),
             CapabilityEntry("语音输出","Android 本机 TTS，并支持用户主动配置远程语音合成服务。","Android TTS / 用户配置服务","本机 TTS 不外发；远程服务需用户配置并主动调用","已接入"),
             CapabilityEntry("本地知识库","导入文档并进行项目内检索。","Nestro 本地模块","用户主动选择文件","已内置"),
-            CapabilityEntry("专家与团队","使用本地专家配置和并行分析。","Nestro 本地模块","按模型配置发送请求","已内置"),
+            CapabilityEntry("Agent 与群聊","使用本地 Agent 配置和并行分析。","Nestro 本地模块","按模型配置发送请求","已内置"),
             CapabilityEntry("Skills","管理本地技能包；只解析提示词和元数据。","本地技能包","导入前预览；声明不自动授权","已内置"),
-            CapabilityEntry("工作流","按顺序执行提示词、专家和技能节点。","Nestro 本地模块","按节点实际调用能力","已内置"),
+            CapabilityEntry("工作流","按顺序执行提示词、Agent 和技能节点。","Nestro 本地模块","按节点实际调用能力","已内置"),
             CapabilityEntry("Phone Agent","用户授权下读取可见界面并执行受限动作。","Android Accessibility","无障碍授权；高风险动作交还用户","已内置"),
             CapabilityEntry("产物库","按项目保存 Markdown 成果、版本、分享和导出。","Nestro 本地存储","应用私有目录","已内置"),
             CapabilityEntry("MCP 工具","支持远程 HTTPS Streamable HTTP 服务发现、逐工具授权、调用预览、审计与撤销。","第13模块 MCP 工具中心","逐工具授权；每次调用需确认","已接入")

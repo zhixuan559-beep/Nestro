@@ -31,7 +31,7 @@ internal class ExpertTeamPauseController {
 
     suspend fun awaitResume(shouldStop: () -> Boolean = { false }) {
         while (true) {
-            if (shouldStop()) throw CancellationException("用户停止专家项目")
+            if (shouldStop()) throw CancellationException("用户停止 Agent 项目")
             val gate = resumeSignal.get() ?: return
             withTimeoutOrNull(100) { gate.await() }
         }
@@ -89,7 +89,7 @@ internal fun planStatusLineText(
     val items = projectPlanChecklistItems(plan, statuses)
     val doneCount = items.count { it.status == "success" }
     return when {
-        busy -> "正在处理 · ${teamRunStatus.ifBlank { "专家团干活中" }}"
+        busy -> "正在处理 · ${teamRunStatus.ifBlank { "群聊干活中" }}"
         items.isEmpty() -> "计划清单"
         doneCount == items.size -> "已完成 · $doneCount/${items.size} 项"
         else -> "计划清单 · 已完成 $doneCount/${items.size} 项"
@@ -107,7 +107,7 @@ internal class ExpertWorkspaceUiState(preferences: SharedPreferences) {
     val expertPromptDraft: MutableState<String> = mutableStateOf("")
     val expertGroupDraft: MutableState<String> = mutableStateOf("默认")
     val expertAvatarDraft: MutableState<String> = mutableStateOf("✦")
-    // 改版第 b 步：创建/编辑专家时可自定义的吉祥物形象（"capybara" / ""）。
+    // 改版第 b 步：创建/编辑 Agent 时可自定义的吉祥物形象（"capybara" / ""）。
     val expertMascotDraft: MutableState<String> = mutableStateOf("capybara")
     val expertEnabledDraft: MutableState<Boolean> = mutableStateOf(true)
     val expertSkillDraft: MutableState<Set<String>> = mutableStateOf(emptySet())
