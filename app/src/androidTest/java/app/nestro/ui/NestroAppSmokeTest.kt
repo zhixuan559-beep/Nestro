@@ -470,12 +470,38 @@ class NestroAppSmokeTest {
             composeRule.onNodeWithContentDescription("打开资料页").performClick()
             // 资料页经 Crossfade 异步切换，横屏重组后内容可能晚于点击返回；
             // 先等「项目空间」真正出现再滚到可见并点击，避免时序抖动。
-            composeRule.waitUntil(timeoutMillis = 30_000) {
-                runCatching {
-                    composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().assertIsDisplayed()
-                }.isSuccess
+            // #1963 attempt 2 教训（此前 #1709/#1921/#1923 同款 30 秒超时）：
+            // 旧写法把 performScrollTo 包进 waitUntil 轮询——页未打开或滚动祖先
+            // 未就绪时每次都抛错，30 秒等不到。改成两段：先等行进树（不滚，滚动
+            // 状态不影响进树），再滚一次断言；内容已铺满无需滚动时 performScrollTo
+            // 会抛错，行本身已可见即可。首次点击若落在横屏重建未稳的顶栏上导致
+            // 页没打开，重进一次（点胶囊是幂等的，已在资料页时再点无动作）。
+            val rowAppeared = runCatching {
+                composeRule.waitUntil(timeoutMillis = 20_000) {
+                    runCatching {
+                        composeRule.onNodeWithText("项目空间", substring = true).assertExists()
+                    }.isSuccess
+                }
+                true
+            }.getOrDefault(false)
+            if (!rowAppeared) {
+                composeRule.onNodeWithContentDescription("打开资料页").performClick()
+                composeRule.waitUntil(timeoutMillis = 30_000) {
+                    runCatching {
+                        composeRule.onNodeWithText("项目空间", substring = true).assertExists()
+                    }.isSuccess
+                }
             }
-            composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().performClick()
+            runCatching {
+                composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().assertIsDisplayed()
+            }.onFailure {
+                composeRule.onNodeWithText("项目空间", substring = true).assertIsDisplayed()
+            }
+            runCatching {
+                composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().performClick()
+            }.onFailure {
+                composeRule.onNodeWithText("项目空间", substring = true).performClick()
+            }
             // 横屏重组后新页标题可能晚于点击返回；先等它真正显示再断言。
             // 注意：项目空间页标题在非滚动 Column 顶端（NestroApp.kt:4619），performScrollTo 在无滚动祖先的
             // 节点上抛错、waitUntil 永远等不到——06:14 那轮加的「先滚再断言」就是这么把 #1923 等成 30 秒超时的。
