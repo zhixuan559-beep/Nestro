@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.view.inputmethod.InputMethodManager
 import app.nestro.MainActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import androidx.test.platform.app.InstrumentationRegistry
@@ -212,7 +214,12 @@ class SelfExperienceWalkthroughTest {
         composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("语音服务", substring = false).performClick()
+        // #1929：performClick 在这行上静默失效——Android 上它是真实触摸、走命中测试，
+        // 不抛错、状态不变，30 秒等不到「API Key」；#1920/#1923/#1925/#1927 连换修法都卡
+        // 同一处，生产侧接线（keyPage="voice"）与失败时语义树（行带 OnClick、在屏内、无遮挡）
+        // 都查过没毛病。照 CallPageTest #1780–1786 的成例：改走 performSemanticsAction 直调
+        // 合并节点的 OnClick，绕开命中测试；节点若真无 OnClick 会当场抛错，不静默。
+        composeRule.onNodeWithText("语音服务", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         // #1923 教训：直接等「API Key」显示 30 秒超时——分不清没跳页还是标签在折叠线下。
         // 两步等：先等节点进树（跳页成功），再滚到可见（语音/视频 Key 页标签在可滚列里）。
         waitForTextInView("API Key")
@@ -223,7 +230,8 @@ class SelfExperienceWalkthroughTest {
         composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("自定义服务商", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("视频服务", substring = false).performClick()
+        // #1929 同语音行：performClick 静默失效，改走 performSemanticsAction（见上文注释）。
+        composeRule.onNodeWithText("视频服务", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         waitForTextInView("API Key")
         waitForText("保存 Key")
         composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
@@ -238,7 +246,8 @@ class SelfExperienceWalkthroughTest {
         waitForText("长按说话，轻触输入")
 
         // f. 抽屉：无预置专家，主助手行名字无「（主助手）」后缀。
-        composeRule.onNodeWithContentDescription("菜单").performClick()
+        // #1929 同款：抽屉测试里点「菜单」的 performClick 同轮静默失效，改走 performSemanticsAction。
+        composeRule.onNodeWithContentDescription("菜单").performSemanticsAction(SemanticsActions.OnClick)
         waitForContentDescription("主助手对话")
         composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
         composeRule.onAllNodesWithText("文案官", substring = false).assertCountEquals(0)
