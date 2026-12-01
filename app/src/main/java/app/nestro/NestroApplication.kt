@@ -1023,14 +1023,19 @@ class NestroApplication : Application() {
                     planPhoneAgent = { arguments ->
                         val goal = arguments["goal"]?.trim()?.takeIf(String::isNotBlank) ?: prompt
                         val plan = app.nestro.phone.PhoneAgentPlanner.plan(goal)
-                        val created = phoneAgentTaskService.createAndScheduleIfAuthorized(
+                        val dispatched = phoneAgentTaskService.createAndScheduleIfAuthorized(
                             state.projectId,
                             conversationId,
                             plan
                         )
+                        val created = dispatched.task
                         app.nestro.agent.AgentToolResult(
                             true,
-                            output = "已创建 Phone Agent 任务：${created.id}；当前状态：${created.status}。"
+                            output = if (dispatched.gate == app.nestro.phone.PhoneAgentDispatchGate.READY) {
+                                "已创建 Phone Agent 任务：${created.id}；当前状态：${created.status}。"
+                            } else {
+                                "已创建 Phone Agent 任务：${created.id}；暂未加入队列。${dispatched.gate.guidance()}"
+                            }
                         )
                     },
                     runExpertTeam = { systemContext, arguments ->
