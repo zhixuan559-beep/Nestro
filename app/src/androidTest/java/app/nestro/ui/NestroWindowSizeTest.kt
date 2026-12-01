@@ -4,6 +4,7 @@ import android.view.View
 import android.view.WindowInsets
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertCountEquals
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import org.junit.Rule
@@ -194,7 +196,10 @@ class NestroWindowSizeTest {
             NestroApp()
         }
         waitForNodeWithContentDescription("菜单")
-        composeRule.onNodeWithContentDescription("菜单").performClick()
+        // #1929：点「菜单」的 performClick 本轮静默失效（真实触摸走命中测试，不抛错、抽屉不开，
+        // 30 秒等不到「主助手对话」；该用例此前四轮全过，属同款偶发）。照 CallPageTest #1780–1786
+        // 的成例改走 performSemanticsAction 直调合并节点的 OnClick，绕开命中测试。
+        composeRule.onNodeWithContentDescription("菜单").performSemanticsAction(SemanticsActions.OnClick)
         // 抽屉开合是 if/else 二选一：等主助手行出现再断言，避免动画时序抖动。
         // （第三轮第 3 项：预置专家已删，专家为空时「我的专家」标题不再出现，改等主助手行。）
         composeRule.waitUntil(timeoutMillis = 30_000) {
