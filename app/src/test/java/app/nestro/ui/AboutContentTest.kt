@@ -39,7 +39,7 @@ class AboutContentTest {
     @Test
     fun introAndNotesAreNonBlank() {
         assertTrue(AboutContent.DISCLAIMER_INTRO.contains("自备并填写自己的模型服务 Key"))
-        assertTrue(AboutContent.DEVELOPER_DOCS_INTRO.contains("专家 / 技能 / MCP"))
+        assertTrue(AboutContent.DEVELOPER_DOCS_INTRO.contains("Agent / 技能 / MCP"))
         assertTrue(AboutContent.FEEDBACK_INTRO.contains("写信告诉我们"))
         assertTrue(AboutContent.FEEDBACK_NOTE.contains("逐封阅读"))
     }

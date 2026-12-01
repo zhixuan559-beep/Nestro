@@ -70,7 +70,7 @@ class ProjectPlanChecklistTest {
     fun statusLineShowsOnlyOneLineWhileWorking() {
         // 改版第 d 步（设计图 05）：干活时对话里默认只显示状态行，清单默认收起。
         assertEquals(
-            "正在处理 · 专家团干活中",
+            "正在处理 · 群聊干活中",
             planStatusLineText(true, samplePlan(), mapOf("work-1" to "success"), "")
         )
         assertEquals(
