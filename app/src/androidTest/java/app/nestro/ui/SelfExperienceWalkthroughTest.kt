@@ -115,12 +115,12 @@ class SelfExperienceWalkthroughTest {
     private fun screenshot(name: String) {
         composeRule.waitForIdle()
         val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
-        // 外部存储可能不可用（CI 模拟器无 SD 卡时 getExternalFilesDir 返回 null，见 #1915）：
-        // 先用被测应用的外部文件目录，不可用时退回被测应用内部 filesDir，两种位置脚本都会拉。
+        // #1932 实测：截图写外部目录时，adb pull 报 Permission denied（Android 11+ 作用域存储），
+        // run-as 列外部目录也静默为空——7 张截图一张都拉不回来。改写被测应用内部 filesDir：
+        // run-as 以应用身份读自家内部目录是其本职，脚本的 run-as 兜底能稳定取回。
         // 用 targetContext 而不用测试包 context：#1917 实测测试包内部 filesDir 建目录失败。
         val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
-        val dir = targetContext.getExternalFilesDir(null)?.let { File(it, "walkthrough") }
-            ?: File(targetContext.filesDir, "walkthrough")
+        val dir = File(targetContext.filesDir, "walkthrough")
         check(dir.mkdirs() || dir.isDirectory) { "走查截图目录建不出来：${dir.absolutePath}" }
         val file = File(dir, "$name.png")
         FileOutputStream(file).use { out ->
