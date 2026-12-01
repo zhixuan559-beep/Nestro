@@ -22,6 +22,9 @@ open class AndroidSpeechRecognitionController(context: Context) : AutoCloseable 
     private var recognizer: SpeechRecognizer? = null
     private var activeListener: Listener? = null
 
+    /** 本机识别服务是否可用；可重写——测试用假控制器放行，不走系统服务检查。 */
+    open fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(appContext)
+
     open fun start(languageTag: String, listener: Listener) {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             listener.onStatus("当前设备没有可用的语音识别服务")
