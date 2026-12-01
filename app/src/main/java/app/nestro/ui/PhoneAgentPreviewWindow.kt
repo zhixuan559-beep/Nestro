@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -18,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -34,6 +36,14 @@ internal fun PhoneAgentPreviewWindow(
 ) {
     val scope = rememberCoroutineScope()
     val virtualFrame by session.frames.collectAsState()
+    // Stale 信号（第 4 轮第 2 项②）：画面停了要能看出来——收到过帧、但超过阈值没新帧就亮提示。
+    var frameStale by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session) {
+        while (true) {
+            frameStale = session.display.isFrameStale()
+            delay(500)
+        }
+    }
     var previewScale by remember(session) { mutableFloatStateOf(0.68f) }
     var windowOffset by remember(session) { mutableStateOf(Offset.Zero) }
     val previewWidthDp = 180.dp * previewScale
@@ -191,6 +201,22 @@ internal fun PhoneAgentPreviewWindow(
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("等待虚拟屏画面…", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (frameStale && bitmap != null) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                            Surface(
+                                color = Color.Black,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.padding(top = 6.dp)
+                            ) {
+                                Text(
+                                    "画面已停止",
+                                    color = Color(0xFFE8A33D),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }
