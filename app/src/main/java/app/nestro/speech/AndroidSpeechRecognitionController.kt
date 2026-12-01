@@ -8,7 +8,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
 /** Owns the Android speech-recognition engine independently of Compose presentation. */
-class AndroidSpeechRecognitionController(context: Context) : AutoCloseable {
+open class AndroidSpeechRecognitionController(context: Context) : AutoCloseable {
     interface Listener {
         fun onListening()
         fun onProcessing()
@@ -22,13 +22,18 @@ class AndroidSpeechRecognitionController(context: Context) : AutoCloseable {
     private var recognizer: SpeechRecognizer? = null
     private var activeListener: Listener? = null
 
-    fun start(languageTag: String, listener: Listener) {
+    open fun start(languageTag: String, listener: Listener) {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             listener.onStatus("当前设备没有可用的语音识别服务")
             listener.onIdle()
             return
         }
-        if (recognizer != null) return
+        // 第四轮：重入不再静默 return——按钮侧 phase 已是 LISTENING，静默会留出
+        // 「亮着但没在听」的窗口；报一句进行中，让调用方与用户都看得见。
+        if (recognizer != null) {
+            listener.onStatus("语音识别进行中…")
+            return
+        }
 
         val engine = try {
             SpeechRecognizer.createSpeechRecognizer(appContext)
@@ -92,13 +97,13 @@ class AndroidSpeechRecognitionController(context: Context) : AutoCloseable {
         }
     }
 
-    fun stopListening() {
+    open fun stopListening() {
         recognizer?.let { engine ->
             runCatching { engine.stopListening() }.onFailure { release(engine) }
         }
     }
 
-    fun cancel() {
+    open fun cancel() {
         recognizer?.let { engine -> release(engine) }
     }
 
