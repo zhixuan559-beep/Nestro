@@ -68,7 +68,7 @@ class ExpertTeamExecutionCoordinator(
             ?.let { runCatching { JSONObject(it) }.getOrNull() }
         if (savedPayload != null) {
             require(savedPayload.optString("teamFingerprint") == teamFingerprint) {
-                "专家团队检查点与当前团队、任务或成员配置不匹配，已停止恢复"
+                "群聊检查点与当前群聊、任务或成员配置不匹配，已停止恢复"
             }
         }
         val resumeMembers = if (strategy == ExpertTeamSchedulingStrategy.PARALLEL_WORK_PACKAGES) savedPayload?.optJSONArray("members")?.let { rows ->
@@ -185,7 +185,7 @@ class ExpertTeamExecutionCoordinator(
             )
             return try {
                 if (lease != null && invokeMemberWithTools == null) {
-                    error("专家成员 ${member.name} 声明了工具能力，但未提供工具感知的模型调用适配器")
+                    error("Agent 成员 ${member.name} 声明了工具能力，但未提供工具感知的模型调用适配器")
                 }
                 if (lease != null && invokeMemberWithTools != null) {
                     invokeMemberWithTools.invoke(member, prompt, lease.access)
@@ -340,7 +340,7 @@ class ExpertTeamExecutionCoordinator(
             require(savedPayload.optString("teamId") == teamId &&
                 savedPayload.optString("projectId") == projectId &&
                 savedPayload.optString("planFingerprint") == planFingerprint) {
-                "专家项目检查点与当前团队、项目或任务图不匹配，已停止恢复"
+                "Agent 项目检查点与当前群聊、项目或任务图不匹配，已停止恢复"
             }
         }
         val resumeResults = savedPayload?.optJSONArray("results")?.let { rows ->
@@ -380,20 +380,20 @@ class ExpertTeamExecutionCoordinator(
         ) { taskContext ->
             var sequence = 0L
             suspend fun awaitIfPaused() {
-                if (shouldStop()) throw CancellationException("用户停止专家项目")
+                if (shouldStop()) throw CancellationException("用户停止 Agent 项目")
                 if (!shouldPause()) return
-                taskContext.pause("用户暂停专家项目；当前执行批次已到安全检查点")
+                taskContext.pause("用户暂停 Agent 项目；当前执行批次已到安全检查点")
                 try {
                     awaitResume()
                 } catch (cancelled: CancellationException) {
-                    if (shouldStop()) taskContext.cancel("用户停止专家项目")
+                    if (shouldStop()) taskContext.cancel("用户停止 Agent 项目")
                     throw cancelled
                 }
                 if (shouldStop()) {
-                    taskContext.cancel("用户停止专家项目")
-                    throw CancellationException("用户停止专家项目")
+                    taskContext.cancel("用户停止 Agent 项目")
+                    throw CancellationException("用户停止 Agent 项目")
                 }
-                taskContext.transition(AgentTaskStatus.RUNNING, "用户恢复专家项目")
+                taskContext.transition(AgentTaskStatus.RUNNING, "用户恢复 Agent 项目")
             }
             suspend fun emit(type: String, member: String = "", status: String = "", message: String = "") {
                 eventSink?.append(
@@ -412,7 +412,7 @@ class ExpertTeamExecutionCoordinator(
                 awaitIfPaused = ::awaitIfPaused,
                 resumeResults = resumeResults,
                 invoke = { memberName, instruction ->
-                    val member = members[memberName] ?: error("专家不在当前团队中：$memberName")
+                    val member = members[memberName] ?: error("Agent 不在当前群聊中：$memberName")
                     val operation = "member-" + UUID.nameUUIDFromBytes(
                         "$taskId:${member.name}".toByteArray(Charsets.UTF_8)
                     ).toString()
@@ -423,7 +423,7 @@ class ExpertTeamExecutionCoordinator(
                     )
                     try {
                         if (lease != null && invokeMemberWithTools == null) {
-                            error("专家成员 ${member.name} 声明了工具能力，但未提供工具感知的模型调用适配器")
+                            error("Agent 成员 ${member.name} 声明了工具能力，但未提供工具感知的模型调用适配器")
                         }
                         invokeMemberWithTools?.invoke(member, instruction, lease?.access)
                             ?: invokeMember(member, instruction)

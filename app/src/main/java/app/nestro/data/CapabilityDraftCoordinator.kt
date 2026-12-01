@@ -43,7 +43,7 @@ internal class CapabilityDraftCoordinator(
         require(kind == "expert" || kind == "skill") { "未知能力类型" }
         val generatorPrompt = buildString {
             append("你是 Nestro 的能力设计器。根据用户需求设计一个可直接使用的")
-            append(if (kind == "expert") "AI 专家" else "工作技能")
+            append(if (kind == "expert") "AI Agent" else "工作技能")
             append("。只返回一个 JSON 对象，不要 Markdown 代码围栏或解释。字段必须是 name 和 prompt。name 是简短中文名称，prompt 是完整、具体、可执行的角色指令。不要要求扩大手机权限，不要包含可执行代码，不要虚构外部工具。现有名称：")
             append(existingNames.ifBlank { "无" })
             append("。名称必须与现有名称不同。")

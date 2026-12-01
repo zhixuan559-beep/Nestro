@@ -11,7 +11,7 @@ internal object ExpertProjectReworkPolicy {
         reworkRound: Int,
         reviewFeedbackJson: String
     ): ExpertProjectPlan {
-        require(reworkRound in 0..2) { "专家项目最多允许两轮返工" }
+        require(reworkRound in 0..2) { "Agent 项目最多允许两轮返工" }
         val rawFeedback = reviewFeedbackJson.trim()
         if (reworkRound == 0) {
             require(rawFeedback.isEmpty()) { "首次执行不能携带验收返工反馈" }

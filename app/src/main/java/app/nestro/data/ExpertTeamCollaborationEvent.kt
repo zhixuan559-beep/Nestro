@@ -69,7 +69,7 @@ object ExpertTeamCollaborationEventCodec {
         }.toString()
 
     fun decode(raw: String): List<ExpertTeamCollaborationEvent> = runCatching {
-        require(raw.length <= MAX_BYTES) { "专家协作事件记录过大" }
+        require(raw.length <= MAX_BYTES) { "Agent 协作事件记录过大" }
         val array = JSONArray(raw)
         (0 until minOf(array.length(), MAX_EVENTS)).mapNotNull { index ->
             val item = array.optJSONObject(index) ?: return@mapNotNull null

@@ -89,7 +89,7 @@ internal class CalendarExpertTeamRunner(
     fun hasAvailableTeam(): Boolean = availableMemberNames().size >= 2
 
     suspend fun run(systemContext: String, arguments: Map<String, String>): String {
-        require(modelConfigs.isNotEmpty()) { "当前没有可用的文本模型配置，无法执行专家项目" }
+        require(modelConfigs.isNotEmpty()) { "当前没有可用的文本模型配置，无法执行 Agent 项目" }
         val directory = directory()
         val scopes = ProjectResourceScopeStore.load(preferences)
         val availableNames = directory.names.filter { name ->
@@ -99,10 +99,10 @@ internal class CalendarExpertTeamRunner(
         val requestedNames = parseStringArray(arguments["member_names"].orEmpty())
         val chosenNames = requestedNames.distinct().filter { it in availableNames }.take(4)
         require(chosenNames.size in 2..4) {
-            "当前项目至少需要 2 位已启用且有权访问的专家；模型选择的成员不符合项目资源范围。"
+            "当前项目至少需要 2 位已启用且有权访问的 Agent；模型选择的成员不符合项目资源范围。"
         }
 
-        val planJson = JSONObject(arguments["plan"] ?: error("模型未提供专家项目工作包计划"))
+        val planJson = JSONObject(arguments["plan"] ?: error("模型未提供 Agent 项目工作包计划"))
         val packageRows = planJson.getJSONArray("packages")
         val plan = ExpertProjectPlan(
             projectGoal = planJson.optString("project_goal"),
@@ -143,7 +143,7 @@ internal class CalendarExpertTeamRunner(
             )
         }
 
-        val teamName = arguments["team_name"]?.trim()?.take(40)?.ifBlank { null } ?: "日历自动专家团"
+        val teamName = arguments["team_name"]?.trim()?.take(40)?.ifBlank { null } ?: "日历自动群聊"
         val teamDescription = arguments["team_description"]?.trim()?.take(300)?.ifBlank { null }
             ?: systemContext.take(300)
         val planFingerprint = planJson.toString()
@@ -165,7 +165,7 @@ internal class CalendarExpertTeamRunner(
                         preferences.getString(key, "[]") ?: "[]"
                     )
                     check(preferences.edit().putString(key, ExpertTeamCollaborationEventCodec.encode(existing + event)).commit()) {
-                        "专家协作事件保存失败"
+                        "Agent 协作事件保存失败"
                     }
                 }
             },
@@ -189,7 +189,7 @@ internal class CalendarExpertTeamRunner(
         )
 
         return buildString {
-            append("专家团：").append(teamName).append("\n")
+            append("群聊：").append(teamName).append("\n")
             append("项目目标：").append(plan.projectGoal).append("\n")
             append("最终验收标准：").append(plan.finalAcceptanceCriteria).append("\n")
             result.packageResults.forEach { item ->
@@ -199,8 +199,8 @@ internal class CalendarExpertTeamRunner(
                 if (item.output.isNotBlank()) append(item.output.take(4_000)).append("\n")
                 if (item.error.isNotBlank()) append("错误：").append(item.error.take(500)).append("\n")
             }
-            append("\n以上为专家工作包结果；主模型仍须按最终验收标准交叉审查，不得直接把提交状态视为验收通过。")
-            append("\n本次专家成员通过文本模型执行，未开放成员内部的工具调用。")
+            append("\n以上为 Agent 工作包结果；主模型仍须按最终验收标准交叉审查，不得直接把提交状态视为验收通过。")
+            append("\n本次 Agent 成员通过文本模型执行，未开放成员内部的工具调用。")
         }.take(12_000)
     }
 

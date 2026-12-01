@@ -207,7 +207,7 @@ class ConversationPersistenceService(private val database: NestroDatabase, priva
         archivedIds: List<String>? = null
     ): List<ConversationListItem> = withContext(Dispatchers.IO) {
         if (archivedIds != null) {
-            // 侧栏归档只收专家/专家团会话：无归档 id 时直接返回空，避免向 Room 传空 IN 列表；
+            // 侧栏归档只收 Agent/群聊会话：无归档 id 时直接返回空，避免向 Room 传空 IN 列表；
             // 传 null 时保持旧行为（返回全部会话），供其他调用方使用。
             if (archivedIds.isEmpty()) return@withContext emptyList()
             database.dao().archivedConversationListPage(projectId, query, archivedIds, limit, offset)

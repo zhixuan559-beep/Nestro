@@ -731,11 +731,11 @@ private suspend fun applyLocalBackup(
     val restoredWorkflowHistory = WorkflowRunHistoryCodec.decode(workflowHistoryRaw)
     require(restoredWorkflowHistory.size == workflowHistoryArray.length()) { "工作流运行记录包含无效数据" }
     val teamHistoryRaw = root.stringOrDefault("expert_team_runs_v1", "[]")
-    require(teamHistoryRaw.length<=500_000) { "专家团队运行记录过大" }
+    require(teamHistoryRaw.length<=500_000) { "群聊运行记录过大" }
     val teamHistoryArray = JSONArray(teamHistoryRaw)
-    require(teamHistoryArray.length()<=30) { "专家团队运行记录数量超出限制" }
+    require(teamHistoryArray.length()<=30) { "群聊运行记录数量超出限制" }
     val restoredTeamHistory = ExpertTeamRunHistoryCodec.decode(teamHistoryRaw)
-    require(restoredTeamHistory.size==teamHistoryArray.length()) { "专家团队运行记录包含无效数据" }
+    require(restoredTeamHistory.size==teamHistoryArray.length()) { "群聊运行记录包含无效数据" }
     val globalMemory = root.stringOrDefault("global_memory_v1", "")
     require(globalMemory.length <= 12000) { "全局记忆超出限制" }
     val restoredReasoningEffort = root.stringOrDefault("reasoning_effort_v1", "low")
@@ -1057,29 +1057,29 @@ private suspend fun applyLocalBackup(
         require(item.has("content") && item.has("id") && item.requiredString("id").isNotBlank() && item.requiredString("content").length <= 200_000) { "消息字段缺失或内容过长" }
     }
     val experts = JSONArray(root.getString("experts"))
-    require(experts.length() <= 100) { "专家数量超出限制" }
-    for (i in 0 until experts.length()) require(experts.getString(i).length <= 40) { "专家名称过长" }
+    require(experts.length() <= 100) { "Agent 数量超出限制" }
+    for (i in 0 until experts.length()) require(experts.getString(i).length <= 40) { "Agent 名称过长" }
     val expertNames = (0 until experts.length()).map { experts.getString(it) }.toSet()
-    require(expertNames.size == experts.length()) { "专家名称重复" }
+    require(expertNames.size == experts.length()) { "Agent 名称重复" }
     val prompts = JSONObject(root.getString("expert_prompts"))
     val profileRaw = root.stringOrDefault("expert_profiles_v1", "{}")
-    require(profileRaw.length <= 100_000) { "专家配置元数据过大" }
+    require(profileRaw.length <= 100_000) { "Agent 配置元数据过大" }
     val restoredExpertProfiles = ExpertProfileCodec.decode(profileRaw)
-    require(profileRaw == "{}" || restoredExpertProfiles.isNotEmpty()) { "专家配置元数据格式无效" }
-    require(restoredExpertProfiles.size <= 100 && restoredExpertProfiles.keys.all { it in expertNames }) { "专家配置元数据引用无效" }
+    require(profileRaw == "{}" || restoredExpertProfiles.isNotEmpty()) { "Agent 配置元数据格式无效" }
+    require(restoredExpertProfiles.size <= 100 && restoredExpertProfiles.keys.all { it in expertNames }) { "Agent 配置元数据引用无效" }
     val restoredSelectedExpertRaw = root.stringOrDefault("selected_expert", "通用助手")
     val revisionRaw = root.stringOrDefault("expert_versions_v1", "{}")
-    require(revisionRaw.length <= 500_000) { "专家版本历史过大" }
+    require(revisionRaw.length <= 500_000) { "Agent 版本历史过大" }
     val restoredExpertRevisions = ExpertRevisionCodec.decode(revisionRaw)
-    require(revisionRaw == "{}" || restoredExpertRevisions.isNotEmpty()) { "专家版本历史格式无效" }
-    require(restoredExpertRevisions.size <= 100 && restoredExpertRevisions.keys.all { it in expertNames }) { "专家版本历史引用无效" }
+    require(revisionRaw == "{}" || restoredExpertRevisions.isNotEmpty()) { "Agent 版本历史格式无效" }
+    require(restoredExpertRevisions.size <= 100 && restoredExpertRevisions.keys.all { it in expertNames }) { "Agent 版本历史引用无效" }
     val templateRaw = root.stringOrDefault("expert_templates_v1", "[]")
-    require(templateRaw.length <= 300_000) { "专家模板数据过大" }
+    require(templateRaw.length <= 300_000) { "Agent 模板数据过大" }
     val restoredExpertTemplates = ExpertTemplateCodec.decode(templateRaw)
-    require(templateRaw == "[]" || restoredExpertTemplates.isNotEmpty()) { "专家模板格式无效" }
-    require(restoredExpertTemplates.size <= 100) { "专家模板数量超出限制" }
+    require(templateRaw == "[]" || restoredExpertTemplates.isNotEmpty()) { "Agent 模板格式无效" }
+    require(restoredExpertTemplates.size <= 100) { "Agent 模板数量超出限制" }
     val teamArray = JSONArray(root.stringOrDefault("expert_teams_v1", "[]"))
-    require(teamArray.length() <= 50) { "专家团队数量超出限制" }
+    require(teamArray.length() <= 50) { "群聊数量超出限制" }
     val cleanTeams = JSONArray()
     for (i in 0 until teamArray.length()) {
         val item = teamArray.getJSONObject(i)
@@ -1089,10 +1089,10 @@ private suspend fun applyLocalBackup(
         val teamDescription = item.stringOrDefault("description", "")
         val memberNames = (0 until members.length()).map { members.getString(it) }
         require(teamId.isNotBlank() && teamName.isNotBlank() && teamName.length <= 40 && teamDescription.length <= 300) {
-            "专家团队标识或文本字段无效"
+            "群聊标识或文本字段无效"
         }
         require(memberNames.size in 2..4 && memberNames.distinct().size == memberNames.size && memberNames.all { it in expertNames }) {
-            "专家团队成员缺失、重复或引用了不存在的专家"
+            "群聊成员缺失、重复或引用了不存在的 Agent"
         }
         cleanTeams.put(
             JSONObject().put("id", teamId).put("name", teamName)
@@ -1101,13 +1101,13 @@ private suspend fun applyLocalBackup(
     }
     LocalBackupCompatibility.requireUniqueIds(
         (0 until cleanTeams.length()).map { cleanTeams.getJSONObject(it).getString("id") },
-        "专家团队"
+        "群聊"
     )
     val selectedTeam = root.stringOrDefault("selected_team_id", "")
     val selectedTeamExists = (0 until cleanTeams.length())
         .any { cleanTeams.getJSONObject(it).requiredString("id") == selectedTeam }
     require(selectedTeam.isBlank() || selectedTeamExists) {
-        "当前选中的专家团队不存在，拒绝恢复"
+        "当前选中的群聊不存在，拒绝恢复"
     }
     val validSelectedTeam = selectedTeam
     val skills = JSONObject(root.stringOrDefault("skills", "{}"))
@@ -1140,24 +1140,24 @@ private suspend fun applyLocalBackup(
     val restoredSelectedExpert = ExpertCatalogRules.resolveSelection(restoredSelectedExpertRaw, expertNames.toList(), restoredExpertProfiles)
     restoredExpertProfiles.forEach { (name, profile) ->
         val profileError = ExpertProfileCodec.validate(profile, availableSkillNames)
-        require(profileError == null) { "专家「$name」配置无效：$profileError" }
+        require(profileError == null) { "Agent「$name」配置无效：$profileError" }
     }
     restoredExpertRevisions.values.flatten().forEach { revision ->
-        require(revision.prompt.length <= 8000) { "专家历史提示词过长" }
+        require(revision.prompt.length <= 8000) { "Agent 历史提示词过长" }
         val revisionError = ExpertProfileCodec.validate(revision.profile, availableSkillNames)
-        require(revisionError == null) { "专家历史版本配置无效：$revisionError" }
+        require(revisionError == null) { "Agent 历史版本配置无效：$revisionError" }
     }
     restoredExpertTemplates.forEach { template ->
         val templateError = ExpertProfileCodec.validate(template.profile, availableSkillNames)
-        require(templateError == null) { "专家模板「${template.name}」配置无效：$templateError" }
+        require(templateError == null) { "Agent 模板「${template.name}」配置无效：$templateError" }
     }
-    require(prompts.length() <= 100) { "专家提示词数量超出限制" }
+    require(prompts.length() <= 100) { "Agent 提示词数量超出限制" }
     val cleanPrompts = JSONObject()
     val keys = prompts.keys()
     while (keys.hasNext()) {
         val name = keys.next()
         val prompt = prompts.requiredString(name)
-        require(prompt.length <= 8_000) { "专家提示词过长" }
+        require(prompt.length <= 8_000) { "Agent 提示词过长" }
         cleanPrompts.put(name, prompt)
     }
     val normalizedConversationBackup = JSONArray()

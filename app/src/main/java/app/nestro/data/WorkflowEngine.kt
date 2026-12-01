@@ -213,7 +213,7 @@ object WorkflowDefinitionCodec {
                 }
             }
             if(it.kind != WorkflowStepKind.PROMPT) {
-                require(it.targetId.isNotBlank()) { "步骤“${it.title}”尚未选择对应的专家或技能" }
+                require(it.targetId.isNotBlank()) { "步骤“${it.title}”尚未选择对应的 Agent 或技能" }
             }
         }
     }

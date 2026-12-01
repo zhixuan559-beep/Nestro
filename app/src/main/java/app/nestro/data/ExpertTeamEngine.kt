@@ -20,12 +20,12 @@ data class ExpertTeamMemberTask(
 )
 
 object ExpertTeamDefaults {
-    fun rolePrompt(name:String):String = when(name) {
-        "文案官" -> "负责内容表达与文案质量：梳理受众、核心信息、结构、语气和传播表达，指出空话与表达风险。"
-        "选题狐" -> "负责选题与用户洞察：识别真实需求、内容切口、差异化角度、受众痛点和选题验证方式。"
-        "代码佬" -> "负责技术分析与实现判断：评估技术可行性、系统结构、实现步骤、边界条件和工程风险。"
-        else -> ""
-    }
+    /**
+     * 第四轮第 3 项（2026-12-02）：文案官 / 选题狐 / 代码佬三位预置角色已删
+     *（第三轮第 3 项删预置，本轮清干净残留的默认角色提示词），不再给任何名字配默认提示词；
+     * 调用方用存量提示词或兜底文案。
+     */
+    fun rolePrompt(name: String): String = ""
 }
 
 data class ExpertTeamMemberRun(
@@ -59,7 +59,7 @@ data class ExpertTeamRunResult(
     val isUsable:Boolean get()=successfulMembers>0
     fun toContext(maxChars:Int=10_000):String {
         require(maxChars in 1000..20_000)
-        val header="专家团队“$teamName”的成员独立分析如下。请比较各成员依据，识别冲突和不确定点，再给出综合结论。\n\n"
+        val header="群聊“$teamName”的成员独立分析如下。请比较各成员依据，识别冲突和不确定点，再给出综合结论。\n\n"
         val body=members.joinToString("\n\n") { member ->
             if(member.status=="success" && member.output.isNotBlank()) {
                 "【${member.name}】\n${member.output.take(2200)}"
@@ -86,13 +86,13 @@ object ExpertTeamEngine {
         onMemberResult:suspend (List<ExpertTeamMemberRun>)->Unit = {},
         invoke:suspend (ExpertTeamMemberTask,String)->String
     ):ExpertTeamRunResult {
-        require(teamName.isNotBlank() && teamName.length<=40) { "团队名称无效" }
-        require(teamDescription.isNotBlank() && teamDescription.length<=300) { "团队分工不能为空" }
-        require(task.isNotBlank() && task.length<=12_000) { "团队任务为空或过长" }
-        require(members.size in 2..4) { "专家团队必须有 2 到 4 名有效成员" }
-        require(members.map { it.name }.distinct().size==members.size) { "专家团队成员不能重名" }
-        require(members.all { it.name.isNotBlank() && it.rolePrompt.isNotBlank() && it.assignedTask.length <= 8_000 }) { "团队成员缺少角色指令或任务超长" }
-        require(maxRetries in 0..2 && timeoutMillis in 5_000..120_000 && maxParallel in 1..4) { "团队执行参数超出安全范围" }
+        require(teamName.isNotBlank() && teamName.length<=40) { "群聊名称无效" }
+        require(teamDescription.isNotBlank() && teamDescription.length<=300) { "群聊分工不能为空" }
+        require(task.isNotBlank() && task.length<=12_000) { "群聊任务为空或过长" }
+        require(members.size in 2..4) { "群聊必须有 2 到 4 名有效成员" }
+        require(members.map { it.name }.distinct().size==members.size) { "群聊成员不能重名" }
+        require(members.all { it.name.isNotBlank() && it.rolePrompt.isNotBlank() && it.assignedTask.length <= 8_000 }) { "群聊成员缺少角色指令或任务超长" }
+        require(maxRetries in 0..2 && timeoutMillis in 5_000..120_000 && maxParallel in 1..4) { "群聊执行参数超出安全范围" }
         val started=System.currentTimeMillis()
         val semaphore=Semaphore(maxParallel)
         require(resumeMembers.map { it.name }.distinct().size == resumeMembers.size &&
@@ -116,13 +116,13 @@ object ExpertTeamEngine {
                         var output=""
                         var errorText=""
                         while(attempts<=maxRetries && output.isBlank()) {
-                            if(shouldStop()) throw CancellationException("用户停止专家团")
+                            if(shouldStop()) throw CancellationException("用户停止群聊")
                             attempts++
                             onMember?.invoke(member.name,if(attempts==1) "running" else "retrying")
                             val memberPrompt=buildString {
-                                append("你是专家团队“").append(teamName).append("”中的成员“").append(member.name).append("”。\n")
+                                append("你是群聊“").append(teamName).append("”中的成员“").append(member.name).append("”。\n")
                                 append("你的专业角色：").append(member.rolePrompt.take(4000)).append("\n")
-                                append("团队共同目标：").append(teamDescription).append("\n\n")
+                                append("群聊共同目标：").append(teamDescription).append("\n\n")
                                 append("分配给你的独立任务：\n")
                                 append(member.assignedTask.ifBlank { task }.take(8_000)).append("\n\n")
                                 append("请独立完成分析，给出结论、关键依据、风险、未知项和可执行建议。")
@@ -131,7 +131,7 @@ object ExpertTeamEngine {
                             }
                             try {
                                 output=withTimeout(timeoutMillis) { invoke(member,memberPrompt).trim().take(2200) }
-                                if(shouldStop()) throw CancellationException("用户停止专家团")
+                                if(shouldStop()) throw CancellationException("用户停止群聊")
                                 require(output.isNotBlank()) { "模型返回空结果" }
                             } catch(timeout: kotlinx.coroutines.TimeoutCancellationException) {
                                 errorText="成员执行超时（${timeoutMillis/1000} 秒）"
@@ -203,7 +203,7 @@ object ExpertTeamEngine {
             restored.nextMemberName.let { it.isBlank() || it in byName } &&
             restored.nextTask.length <= 2_000 && restored.handoff.length <= 2_000 &&
             restored.delegationCount in 0..maxDelegations
-        ) { "专家协作恢复检查点无效" }
+        ) { "Agent 协作恢复检查点无效" }
         val results = restored.completedMembers.toMutableList()
         val visited = restored.visitedMembers.toMutableSet()
         val retryFailed = restored.completedMembers.lastOrNull()?.takeIf {
@@ -214,7 +214,7 @@ object ExpertTeamEngine {
             visited.remove(retryFailed.name)
         }
         require(restored.nextMemberName.isBlank() || restored.nextMemberName !in visited) {
-            "专家协作恢复检查点出现重复委派成员"
+            "Agent 协作恢复检查点出现重复委派成员"
         }
         var current: ExpertTeamMemberTask? = restored.nextMemberName.takeIf { it.isNotBlank() }
             ?.let { byName[it] } ?: if (resumeCheckpoint == null ||
@@ -226,7 +226,7 @@ object ExpertTeamEngine {
         var delegationCount = restored.delegationCount
 
         while (current != null && results.size < maxDelegations + 1) {
-            if (shouldStop()) throw CancellationException("用户停止专家协作")
+            if (shouldStop()) throw CancellationException("用户停止 Agent 协作")
             val activeMember = current ?: break
             if (!visited.add(activeMember.name)) break
             val memberStarted = System.currentTimeMillis()
@@ -234,18 +234,18 @@ object ExpertTeamEngine {
             var output = ""
             var errorText = ""
             while (attempts < 2 && output.isBlank()) {
-                if (shouldStop()) throw CancellationException("用户停止专家协作")
+                if (shouldStop()) throw CancellationException("用户停止 Agent 协作")
                 attempts++
                 onMember?.invoke(activeMember.name, if (attempts == 1) "running" else "retrying")
                 val candidates = members.map { it.name }.filter { it !in visited }
                 val prompt = buildString {
-                    append("你是专家团队“").append(teamName).append("”中的成员“").append(activeMember.name).append("”。\n")
+                    append("你是群聊“").append(teamName).append("”中的成员“").append(activeMember.name).append("”。\n")
                     append("专业角色：").append(activeMember.rolePrompt.take(3000)).append("\n")
-                    append("团队目标：").append(teamDescription).append("\n\n")
+                    append("群聊目标：").append(teamDescription).append("\n\n")
                     append("本轮子任务：\n").append(currentTask.take(5000)).append("\n\n")
-                    if (handoff.isNotBlank()) append("前序专家交接（仅供参考）：\n").append(handoff.take(1800)).append("\n\n")
+                    if (handoff.isNotBlank()) append("前序 Agent 交接（仅供参考）：\n").append(handoff.take(1800)).append("\n\n")
                     append("请完成自己的专业工作，给出结论、依据、风险和未知项。")
-                    append("不要重复前序专家已经完成的工作。")
+                    append("不要重复前序 Agent 已经完成的工作。")
                     if (candidates.isNotEmpty() && delegationCount < maxDelegations) {
                         append("\n如果确实需要其他专业能力，可以请求一名成员继续处理。可选成员：")
                         append(candidates.joinToString("、"))
@@ -386,7 +386,7 @@ object ExpertTeamRunHistoryCodec {
         }.toString()
 
     fun decode(raw:String):List<ExpertTeamRunResult> = runCatching {
-        require(raw.length<=3_000_000) { "团队运行记录过大" }
+        require(raw.length<=3_000_000) { "群聊运行记录过大" }
         val array=JSONArray(raw)
         (0 until minOf(array.length(),30)).mapNotNull { index ->
             val item=array.optJSONObject(index) ?: return@mapNotNull null

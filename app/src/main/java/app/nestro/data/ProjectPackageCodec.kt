@@ -50,10 +50,10 @@ internal object ProjectPackageCodec {
         for (team in allTeams.objects()) {
             val id = team.optString("id")
             if (!visible(ProjectResourceKind.TEAM, id)) continue
-            val members = team.opt("members") as? JSONArray ?: error("项目团队成员列表格式无效")
+            val members = team.opt("members") as? JSONArray ?: error("项目群聊成员列表格式无效")
             val memberNames = members.toStringList()
             require(memberNames.size in 2..4 && memberNames.distinct().size == memberNames.size) {
-                "项目团队成员数量或成员 ID 无效"
+                "项目群聊成员数量或成员 ID 无效"
             }
             if (memberNames.all { it in selectedExperts }) teams.put(JSONObject(team.toString()))
         }
@@ -396,7 +396,7 @@ internal object ProjectPackageCodec {
         val incomingExperts = arrayField(incoming, "experts")
         val incomingExpertNames = incomingExperts.toStringList()
         require(incomingExpertNames.all { it.isNotBlank() } && incomingExpertNames.distinct().size == incomingExpertNames.size) {
-            "项目包专家名称为空或重复"
+            "项目包 Agent 名称为空或重复"
         }
         val currentNames = currentExperts.toStringList().toMutableSet()
         val currentPrompts = objectField(current, "expert_prompts")
@@ -408,10 +408,10 @@ internal object ProjectPackageCodec {
         for (name in incomingExperts.toStringList()) {
             requireImportedScope(ProjectResourceKind.EXPERT, name)
             if (name in currentNames) {
-                rejectScopeCollision(ProjectResourceKind.EXPERT, name, "专家")
+                rejectScopeCollision(ProjectResourceKind.EXPERT, name, "Agent")
                 require(sameValue(currentPrompts.opt(name), newPrompts.opt(name)) &&
                     sameValue(currentProfiles.opt(name), newProfiles.opt(name))) {
-                    "专家「$name」与本机已有配置冲突，请先在项目包来源端重命名"
+                    "Agent「$name」与本机已有配置冲突，请先在项目包来源端重命名"
                 }
             } else {
                 currentExperts.put(name)
@@ -419,9 +419,9 @@ internal object ProjectPackageCodec {
             }
         }
         current.put("experts", currentExperts.toString())
-        current.put("expert_prompts", mergeObjects(currentPrompts, newPrompts, "专家指令").toString())
-        current.put("expert_profiles_v1", mergeObjects(currentProfiles, newProfiles, "专家配置").toString())
-        current.put("expert_versions_v1", mergeObjects(currentVersions, newVersions, "专家版本历史").toString())
+        current.put("expert_prompts", mergeObjects(currentPrompts, newPrompts, "Agent 指令").toString())
+        current.put("expert_profiles_v1", mergeObjects(currentProfiles, newProfiles, "Agent 配置").toString())
+        current.put("expert_versions_v1", mergeObjects(currentVersions, newVersions, "Agent 版本历史").toString())
 
         val currentTeams = arrayField(current, "expert_teams_v1")
         val teamNames = currentTeams.objects().map { it.optString("name") }.toMutableSet()
@@ -429,19 +429,19 @@ internal object ProjectPackageCodec {
         val incomingTeams = arrayField(incoming, "expert_teams_v1")
         val incomingTeamRows = incomingTeams.objects()
         val incomingTeamIds = incomingTeamRows.map { row ->
-            row.opt("id") as? String ?: error("项目包团队 ID 无效")
+            row.opt("id") as? String ?: error("项目包群聊 ID 无效")
         }
         require(incomingTeamIds.all { it.isNotBlank() } && incomingTeamIds.distinct().size == incomingTeamIds.size) {
-            "项目包团队 ID 为空或重复"
+            "项目包群聊 ID 为空或重复"
         }
         for (team in incomingTeamRows) {
-            val members = team.opt("members") as? JSONArray ?: error("项目包团队成员列表格式无效")
+            val members = team.opt("members") as? JSONArray ?: error("项目包群聊成员列表格式无效")
             val memberNames = members.toStringList()
             require(memberNames.size in 2..4 && memberNames.distinct().size == memberNames.size) {
-                "项目包团队成员数量或成员 ID 无效"
+                "项目包群聊成员数量或成员 ID 无效"
             }
             require(memberNames.all { it in incomingExpertNames }) {
-                "项目包团队引用了未随包导入的专家"
+                "项目包群聊引用了未随包导入的 Agent"
             }
         }
         for (team in incomingTeamRows) {
@@ -449,7 +449,7 @@ internal object ProjectPackageCodec {
             requireImportedScope(ProjectResourceKind.TEAM, oldId)
             val newId = UUID.randomUUID().toString()
             teamIdMap[oldId] = newId
-            val name = uniqueName(team.optString("name").ifBlank { "导入团队" }, teamNames, 40)
+            val name = uniqueName(team.optString("name").ifBlank { "导入群聊" }, teamNames, 40)
             teamNames += name
             currentTeams.put(JSONObject(team.toString()).put("id", newId).put("name", name))
         }
@@ -473,7 +473,7 @@ internal object ProjectPackageCodec {
                 else "*" !in (incomingResourceScopes.optJSONArray(ProjectResourceScopeStore.resourceKey(ProjectResourceKind.SKILL, name))?.toStringList().orEmpty())
             }.toList()
         require(templateCollisions.isEmpty()) {
-            "项目包技能名称与本机全局专家模板引用冲突：" + templateCollisions.joinToString("、")
+            "项目包技能名称与本机全局 Agent 模板引用冲突：" + templateCollisions.joinToString("、")
         }
         current.put("skills", mergeObjects(currentSkills, newSkills, "技能").toString())
         current.put("skill_metadata_v1", mergeObjects(objectField(current, "skill_metadata_v1"), objectField(incoming, "skill_metadata_v1"), "技能元数据").toString())

@@ -264,7 +264,7 @@ interface NestroDao {
     ): List<ConversationListItem>
 
     /**
-     * 侧栏归档只收专家/专家团会话，主对话不归档：只返回 id 在 [archivedIds] 内的会话，
+     * 侧栏归档只收 Agent/群聊会话，主对话不归档：只返回 id 在 [archivedIds] 内的会话，
      * 分页（limit/offset）按过滤后的集合计，与旧的 conversationListPage 互不干扰。
      */
     @Query("""

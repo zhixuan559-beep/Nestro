@@ -60,10 +60,10 @@ object ExpertProjectPlanExecutor {
         require(plan.finalAcceptanceCriteria.isNotBlank() && plan.finalAcceptanceCriteria.length <= 4_000) {
             "项目最终验收标准为空或过长"
         }
-        require(plan.reworkRound in 0..2) { "专家项目最多允许两轮返工" }
+        require(plan.reworkRound in 0..2) { "Agent 项目最多允许两轮返工" }
         val minimumPackages = if (plan.reworkRound == 0) 2 else 1
         require(plan.packages.size in minimumPackages..12) {
-            if (plan.reworkRound == 0) "自主专家项目必须包含 2 到 12 个工作包"
+            if (plan.reworkRound == 0) "自主 Agent 项目必须包含 2 到 12 个工作包"
             else "返工项目必须包含 1 到 12 个需要返工的工作包"
         }
         require(plan.packages.map { it.id }.distinct().size == plan.packages.size) {
@@ -72,7 +72,7 @@ object ExpertProjectPlanExecutor {
         val ids = plan.packages.map { it.id }.toSet()
         plan.packages.forEach { item ->
             require(item.id.matches(Regex("[A-Za-z0-9_-]{1,64}"))) { "工作包 ID 格式无效：${item.id}" }
-            require(item.memberName in availableMembers) { "工作包指定了未加入团队的专家：${item.memberName}" }
+            require(item.memberName in availableMembers) { "工作包指定了未加入群聊的 Agent：${item.memberName}" }
             require(item.instruction.isNotBlank() && item.instruction.length <= 8_000) {
                 "工作包指令为空或过长：${item.id}"
             }
@@ -98,7 +98,7 @@ object ExpertProjectPlanExecutor {
             val ready = remaining.values
                 .filter { item -> item.dependsOn.all { it in completed } }
                 .sortedBy { it.id }
-            require(ready.isNotEmpty()) { "专家项目任务依赖存在循环，无法调度" }
+            require(ready.isNotEmpty()) { "Agent 项目任务依赖存在循环，无法调度" }
             waves += ready
             ready.forEach {
                 completed += it.id
@@ -141,13 +141,13 @@ object ExpertProjectPlanExecutor {
             awaitIfPaused()
             val pendingWave = wave.filterNot { it.id in results }
             if (pendingWave.isEmpty()) continue
-            if (shouldStop()) throw CancellationException("用户停止专家项目")
+            if (shouldStop()) throw CancellationException("用户停止 Agent 项目")
             val priorResults = resultMutex.withLock { results.toMap() }
             coroutineScope {
                 pendingWave.map { item ->
                     async {
                         val row = semaphore.withPermit {
-                            if (shouldStop()) throw CancellationException("用户停止专家项目")
+                            if (shouldStop()) throw CancellationException("用户停止 Agent 项目")
                             val failedDependency = item.dependsOn.firstOrNull {
                                 priorResults[it]?.status != "success"
                             }
@@ -185,14 +185,14 @@ object ExpertProjectPlanExecutor {
                                 }
                                 try {
                                     val output = invoke(item.memberName, prompt).trim().take(4_000)
-                                    require(output.isNotBlank()) { "专家未返回有效成果" }
+                                    require(output.isNotBlank()) { "Agent 未返回有效成果" }
                                     ExpertWorkPackageResult(item.id, item.memberName, "success", output)
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (error: Exception) {
                                     ExpertWorkPackageResult(
                                         item.id, item.memberName, "failed",
-                                        error = error.message?.take(1_000) ?: "专家执行失败"
+                                        error = error.message?.take(1_000) ?: "Agent 执行失败"
                                     )
                                 }.also { onPackage(item.id, it.status, it.output.ifBlank { it.error }) }
                             }
