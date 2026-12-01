@@ -32,7 +32,26 @@ class PhoneAgentService : AccessibilityService() {
         capsule ?: PhoneAgentCapsule(this).also { capsule = it }
 
     /** 任务开始执行时显示胶囊；服务未连接时调用方用伴生方法，内部判空。 */
-    fun showCapsule(label: String) = capsule().show(label)
+    fun showCapsule(label: String) {
+        capsule().show(label)
+        attachCapsuleFrameSource()
+    }
+
+    /**
+     * 胶囊接上当前虚拟会话的 10fps 帧流（第 4 轮第 2 项②后半）：执行全程实时显示虚拟屏画面。
+     * 无虚拟会话（主屏执行）时帧源为 null，胶囊退回纯文案；会话中途被重建时，旧流吐 null 清图，
+     * 下次任务开始重新挂——胶囊本来就随任务起落，不跨任务复用。
+     */
+    private fun attachCapsuleFrameSource() {
+        val session = (applicationContext as? NestroApplication)
+            ?.mikaVirtualDisplayController?.currentSession()
+        val display = session?.display
+        capsule().attachFrameSource(
+            frames = session?.frames,
+            isFrameStale = { display?.isFrameStale() ?: false },
+            hasReceivedFrame = { (display?.lastFrameReceivedAtMillis() ?: 0L) > 0L },
+        )
+    }
 
     /** 任务状态变化时刷新胶囊文案；需要用户接手时圆点变色提醒。 */
     fun updateCapsule(label: String, needsUser: Boolean) = capsule().update(label, needsUser)
@@ -78,7 +97,7 @@ class PhoneAgentService : AccessibilityService() {
 
     override fun onDestroy() {
         lastTextUndo = null
-        capsule?.hide()
+        capsule?.release()
         capsule = null
         deactivateMainScreenExecution()
         if (activeService === this) activeService = null
