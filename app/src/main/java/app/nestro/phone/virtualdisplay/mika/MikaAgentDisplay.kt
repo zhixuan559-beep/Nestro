@@ -25,6 +25,19 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
+/** 画面停滞阈值：超过这么久没收到新帧，就认为画面停了（stale 信号）。 */
+const val VIRTUAL_FRAME_STALE_THRESHOLD_MS = 2_000L
+
+/**
+ * 纯函数：上次收帧时间 + 当前时间 → 画面是否已停。
+ * 从未收到过不算停（等首帧）；超过阈值才算停，避免 10fps 帧间隔造成误报。
+ */
+fun isVirtualFrameStale(
+    lastFrameAtMillis: Long,
+    nowMillis: Long,
+    thresholdMs: Long = VIRTUAL_FRAME_STALE_THRESHOLD_MS,
+): Boolean = lastFrameAtMillis > 0 && nowMillis - lastFrameAtMillis > thresholdMs
+
 /** Dedicated virtual-screen frame receiver. Frames are capped at 10fps. */
 class MikaAgentDisplay(
     private val shell: MikaVirtualDisplayShell,
@@ -59,6 +72,7 @@ class MikaAgentDisplay(
     private var lastProcessedAt = 0L
     private var pending = false
     private var frameTimestampNanos = 0L
+    @Volatile private var lastFrameReceivedAtMillis = 0L
     @Volatile private var released = false
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -111,6 +125,7 @@ class MikaAgentDisplay(
                         fullFrame = null
                         hasFrame = false
                         frameTimestampNanos = 0L
+                        lastFrameReceivedAtMillis = 0L
                         _frames.value = null
                     }
                     reader = next
@@ -155,6 +170,7 @@ class MikaAgentDisplay(
                 bmp!!.copyPixelsFromBuffer(plane.buffer.rewind())
                 hasFrame = true
                 frameTimestampNanos = image.timestamp
+                lastFrameReceivedAtMillis = SystemClock.uptimeMillis()
                 frameGeometry = capturedGeometry
                 val nextPreview = uprightDisplayFrame(
                     bmp, capturedGeometry, capturedGeometry.previewWidth(previewLimit), paint
@@ -191,6 +207,15 @@ class MikaAgentDisplay(
         frameTimestampNanos.takeIf { !released && it > 0 }
     }
 
+    /** 最近一次收到虚拟屏画面的时间（uptime 毫秒）；从未收到返回 0。 */
+    fun lastFrameReceivedAtMillis(): Long = lastFrameReceivedAtMillis
+
+    /** 画面是否已停：收到过画面、且距今超过阈值（第 4 轮第 2 项② stale 信号）。 */
+    fun isFrameStale(
+        nowMillis: Long = SystemClock.uptimeMillis(),
+        thresholdMs: Long = VIRTUAL_FRAME_STALE_THRESHOLD_MS,
+    ): Boolean = isVirtualFrameStale(lastFrameReceivedAtMillis, nowMillis, thresholdMs)
+
     fun latestFrameBitmap(): Bitmap? = synchronized(frameLock) {
         val bmp = fullFrame
         if (!hasFrame || bmp == null) null else uprightDisplayFrame(bmp, frameGeometry, paint = paint)
@@ -216,6 +241,7 @@ class MikaAgentDisplay(
                 fullFrame = null
                 hasFrame = false
                 frameTimestampNanos = 0L
+                lastFrameReceivedAtMillis = 0L
                 _frames.value = null
                 frames.distinct()
             }
