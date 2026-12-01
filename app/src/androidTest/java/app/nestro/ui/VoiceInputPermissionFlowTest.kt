@@ -78,7 +78,7 @@ class VoiceInputPermissionFlowTest {
         }
 
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
-            down()
+            down(center)
             advanceEventTime(600)
             up()
         }
@@ -104,7 +104,7 @@ class VoiceInputPermissionFlowTest {
         }
 
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
-            down()
+            down(center)
             advanceEventTime(80)
             up()
         }
@@ -129,7 +129,7 @@ class VoiceInputPermissionFlowTest {
         }
 
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
-            down()
+            down(center)
             advanceEventTime(600)
             up()
         }
@@ -154,7 +154,7 @@ class VoiceInputPermissionFlowTest {
         }
 
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
-            down()
+            down(center)
             advanceEventTime(100)
             up()
         }
