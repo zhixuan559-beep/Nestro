@@ -61,7 +61,12 @@ class ArtifactLibraryWindowSizeTest {
         }
         composeRule.onNodeWithText("恢复为新版本").assertIsDisplayed()
         composeRule.onNodeWithText("恢复为新版本").performClick()
-        composeRule.waitForIdle()
+        // 恢复是异步协程（Dispatchers.IO 保存，refresh 后 LaunchedEffect 再异步重读），
+        // waitForIdle 不覆盖这类协程；等新版本真正落盘再断言，避免时序抖动。
+        // #1948：裸 waitForIdle 后立即断言，存盘未完成时 list 只有 2 条而失败。
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            ArtifactStore.list(context, "artifact-ui-project").size == 3
+        }
 
         // list() 按版本逐条返回（ArtifactStoreTest 已定：同一标题保存两次即 2 条记录）；
         // 恢复为新版本会新增一条 v2 记录：Keep Plan v1+v2、Other Notes v1，共 3 条。
