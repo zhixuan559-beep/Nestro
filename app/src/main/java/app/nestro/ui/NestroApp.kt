@@ -1833,18 +1833,18 @@ fun NestroApp(initialPage: String = "home") {
                     if (!PhoneAgentPlanner.shouldCreateTask(requestExecutionAuthorization.taskModeEnabled, phonePlan)) {
                         app.nestro.agent.AgentToolResult(false, error = "当前目标不需要 Phone Agent 后台设备任务，未创建任务。")
                     } else {
-                        val canSchedule = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
-                        val created = withContext(Dispatchers.IO) {
+                        val dispatched = withContext(Dispatchers.IO) {
                             appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
                                 requestProjectId,
                                 requestConversationId,
                                 phonePlan
                             )
                         }
-                        val message = if (canSchedule) {
+                        val created = dispatched.task
+                        val message = if (dispatched.gate == app.nestro.phone.PhoneAgentDispatchGate.READY) {
                             "已创建并加入后台队列的 Phone Agent 任务（${created.id}），当前状态：${created.status}。实际设备操作仍按任务权限与风险步骤执行。"
                         } else {
-                            "已创建 Phone Agent 任务（${created.id}），但设备服务尚未处于有效授权状态，暂未加入队列；实际设备操作尚未开始。"
+                            "已创建 Phone Agent 任务（${created.id}），暂未加入队列。${dispatched.gate.guidance()}"
                         }
                         app.nestro.agent.AgentToolResult(true, output = message)
                     }
@@ -2135,18 +2135,18 @@ fun NestroApp(initialPage: String = "home") {
                                             if (!PhoneAgentPlanner.shouldCreateTask(true, phonePlan)) {
                                                 app.nestro.agent.AgentToolResult(false, error = "当前目标不需要 Phone Agent 后台设备任务，未创建任务。")
                                             } else {
-                                                val canSchedule = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
-                                                val created = appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
+                                                val dispatched = appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
                                                     requestProjectId,
                                                     requestConversationId,
                                                     phonePlan
                                                 )
+                                                val created = dispatched.task
                                                 app.nestro.agent.AgentToolResult(
                                                     true,
-                                                    output = if (canSchedule) {
+                                                    output = if (dispatched.gate == app.nestro.phone.PhoneAgentDispatchGate.READY) {
                                                         "已创建并加入后台队列的 Phone Agent 任务（${created.id}），当前状态：${created.status}。"
                                                     } else {
-                                                        "已创建 Phone Agent 任务（${created.id}），但设备服务尚未获得有效授权，实际设备操作尚未开始。"
+                                                        "已创建 Phone Agent 任务（${created.id}），暂未加入队列。${dispatched.gate.guidance()}"
                                                     }
                                                 )
                                             }
@@ -3418,18 +3418,18 @@ fun NestroApp(initialPage: String = "home") {
                                                                                  if (!PhoneAgentPlanner.shouldCreateTask(true, phonePlan)) {
                                                                                      app.nestro.agent.AgentToolResult(false, error = "当前目标不需要 Phone Agent 后台设备任务，未创建任务。")
                                                                                  } else {
-                                                                                     val canSchedule = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
-                                                                                     val created = appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
+                                                                                     val dispatched = appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
                                                                                          projectId,
                                                                                          conversationId,
                                                                                          phonePlan
                                                                                      )
+                                                                                     val created = dispatched.task
                                                                                      app.nestro.agent.AgentToolResult(
                                                                                          true,
-                                                                                         output = if (canSchedule) {
+                                                                                         output = if (dispatched.gate == app.nestro.phone.PhoneAgentDispatchGate.READY) {
                                                                                              "已创建并加入后台队列的 Phone Agent 任务（${created.id}），当前状态：${created.status}。"
                                                                                          } else {
-                                                                                             "已创建 Phone Agent 任务（${created.id}），但设备服务尚未获得有效授权，实际设备操作尚未开始。"
+                                                                                             "已创建 Phone Agent 任务（${created.id}），暂未加入队列。${dispatched.gate.guidance()}"
                                                                                          }
                                                                                      )
                                                                                  }
