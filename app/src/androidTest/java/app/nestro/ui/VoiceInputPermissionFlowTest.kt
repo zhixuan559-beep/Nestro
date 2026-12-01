@@ -63,6 +63,10 @@ class VoiceInputPermissionFlowTest {
         val startCount = AtomicInteger(0)
         val cancelCount = AtomicInteger(0)
 
+        // 假控制器自认可用：按钮侧 startRecognition 查 controller.isAvailable()，
+        // 真控制器查系统服务；假的不重写此方法就永远启动不了（#1943 教训）。
+        override fun isAvailable(): Boolean = true
+
         override fun start(languageTag: String, listener: Listener) {
             startCount.incrementAndGet()
             listener.onListening()
@@ -95,9 +99,12 @@ class VoiceInputPermissionFlowTest {
             )
         }
 
+        // 按压时长用真实 Thread.sleep 控：按钮按 SystemClock.uptimeMillis() 量按住时长，
+        // advanceEventTime 只拨合成事件时间戳、拨不动真实时钟（#1943 教训：600ms 仍量出 ~0ms
+        // 会被误判成轻触）。600ms 对 300ms 分界留足余量。
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
             down(center)
-            advanceEventTime(600)
+            Thread.sleep(600)
             up()
         }
         composeRule.waitForIdle()
@@ -122,9 +129,10 @@ class VoiceInputPermissionFlowTest {
             )
         }
 
+        // 同上：80ms 轻触用真实时间控，advanceEventTime 拨不动按钮量的真实时钟。
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
             down(center)
-            advanceEventTime(80)
+            Thread.sleep(80)
             up()
         }
         composeRule.waitForIdle()
