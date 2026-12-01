@@ -515,7 +515,13 @@ class NestroAppSmokeTest {
                 composeRule.onNodeWithText("✦  风险审查员", substring = false).performScrollTo().assertIsDisplayed()
             }.isSuccess
         }
-        composeRule.onNodeWithText("✦  风险审查员", substring = false).performScrollTo().assertIsDisplayed()
+        // #1948：前两个 waitUntil 都过了，最后的裸断言仍撞上瞬时不可见而失败——
+        // 最终断言本身也要等稳定显示，不能裸断言。
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            runCatching {
+                composeRule.onNodeWithText("✦  风险审查员", substring = false).performScrollTo().assertIsDisplayed()
+            }.isSuccess
+        }
         composeRule.onNodeWithText("深度研究员", substring = true).assertIsNotDisplayed()
     }
 
