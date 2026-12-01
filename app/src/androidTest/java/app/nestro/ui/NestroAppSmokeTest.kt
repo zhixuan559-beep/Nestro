@@ -141,17 +141,26 @@ class NestroAppSmokeTest {
 
     @Test
     fun opensKnowledgeBaseAndReturnsToNewConversation() {
+        // #1927：本方法在 #1923/#1925 attempt #2 都通过，#1927 崩在涟漪动画
+        // （Animators may only be run on Looper threads，涟漪按压交互被测试帧时钟线程接走，
+        // 堆栈里无测试方法帧）。偶发、与测试代码行号无关：每次点按前等帧时钟空闲，
+        // 降低按压交互撞上重组帧的概率。生产代码未动——真机主线程自带 Looper，不会崩。
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         // “知识库”是工具页第 11 个入口，手机屏下在折叠线以下：直接点按会把触摸注到屏外坐标、被静默丢弃，
         // 页面切不过去（#1645 即因此在 :118 找不到“本地知识库”节点）。先滚到可见再点（同文件 :85/:93 既有模式）。
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("知识库", substring = false).performScrollTo().performClick()
 
         composeRule.onNodeWithText("本地知识库").performScrollTo().assertIsDisplayed()
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：抽屉里不再有「新建对话」行，点主助手行回主对话。
         // 第三轮第 3 项：行文案就是「小轩」，与顶栏名字胶囊撞车，改按行的 contentDescription 定位。
+        composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("主助手对话").performClick()
         // 改版新 a 步：顶栏标题「Nestro」已撤，用只在对话页出现的输入框占位文案判定已回到对话页。
         composeRule.onNodeWithText("长按说话，轻触输入").assertIsDisplayed()
