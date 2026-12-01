@@ -6,7 +6,7 @@ import org.junit.Test
 class ExpertTeamRunHistoryCodecTest {
     @Test fun roundTripPreservesProjectOwnership() {
         val record = ExpertTeamRunResult(
-            teamName = "项目团队",
+            teamName = "项目群聊",
             task = "分析任务",
             startedAt = 10L,
             finishedAt = 20L,
@@ -17,7 +17,7 @@ class ExpertTeamRunHistoryCodecTest {
     }
 
     @Test fun legacyHistoryWithoutProjectIdBelongsToDefaultProject() {
-        val legacy = """[{"teamName":"旧团队","task":"任务","startedAt":10,"finishedAt":20,"members":[{"name":"研究员","status":"success","attempts":1,"elapsedMillis":100,"output":"结论","error":""}]}]"""
+        val legacy = """[{"teamName":"旧群聊","task":"任务","startedAt":10,"finishedAt":20,"members":[{"name":"研究员","status":"success","attempts":1,"elapsedMillis":100,"output":"结论","error":""}]}]"""
         assertEquals("default", ExpertTeamRunHistoryCodec.decode(legacy).single().projectId)
     }
 }

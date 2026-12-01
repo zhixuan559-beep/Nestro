@@ -78,11 +78,12 @@ class ExpertTeamEngineTest {
         assertTrue(result.members.first { it.name=="研究员" }.error.contains("超时"))
     }
 
-    @Test fun builtInExpertsHaveUsableDefaultRoles() {
-        listOf("文案官","选题狐","代码佬").forEach { name ->
-            assertTrue(ExpertTeamDefaults.rolePrompt(name).isNotBlank())
+    // 第四轮第 3 项（2026-12-02）：三位预置角色的默认提示词已清，不再给任何名字配默认角色。
+    @Test fun removedPresetExpertsHaveNoDefaultRole() {
+        listOf("文案官", "选题狐", "代码佬").forEach { name ->
+            assertEquals("", ExpertTeamDefaults.rolePrompt(name))
         }
-        assertEquals("",ExpertTeamDefaults.rolePrompt("未知专家"))
+        assertEquals("", ExpertTeamDefaults.rolePrompt("未知 Agent"))
     }
 
     @Test fun rejectsInvalidTeamSizeAndMissingRoles()=runBlocking {
@@ -152,7 +153,7 @@ class ExpertTeamEngineTest {
             members = members
         ) { member, _ ->
             calls += member.name
-            "本专家已完成"
+            "本 Agent 已完成"
         }
         assertEquals(1, calls.size)
         assertEquals(1, result.successfulMembers)
@@ -174,7 +175,7 @@ class ExpertTeamEngineTest {
         val saved = mutableListOf<List<ExpertTeamMemberRun>>()
         val calls = mutableListOf<String>()
         val result = ExpertTeamEngine.run(
-            teamName = "恢复团队",
+            teamName = "恢复群聊",
             teamDescription = "独立分工",
             task = "完成研究",
             members = members,

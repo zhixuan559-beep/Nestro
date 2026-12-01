@@ -29,7 +29,7 @@ class ExpertTeamExecutionCoordinatorTest {
         try {
             val result = service.execute(
                 teamId = "team-1",
-                teamName = "内容团队",
+                teamName = "内容群聊",
                 teamDescription = "分别分析并提供可执行结论",
                 task = "设计一篇文章",
                 members = listOf(
@@ -72,7 +72,7 @@ class ExpertTeamExecutionCoordinatorTest {
         try {
             val result = service.execute(
                 teamId = "team-tools",
-                teamName = "内容团队",
+                teamName = "内容群聊",
                 teamDescription = "分析任务",
                 task = "设计一篇文章",
                 members = listOf(
@@ -110,7 +110,7 @@ class ExpertTeamExecutionCoordinatorTest {
             runCatching {
                 service.execute(
                     teamId = "team-resume",
-                    teamName = "恢复团队",
+                    teamName = "恢复群聊",
                     teamDescription = "独立并行分工",
                     task = "完成项目研究",
                     members = members,
@@ -139,7 +139,7 @@ class ExpertTeamExecutionCoordinatorTest {
         val resumedCalls = mutableListOf<String>()
         val result = service.execute(
             teamId = "team-resume",
-            teamName = "恢复团队",
+            teamName = "恢复群聊",
             teamDescription = "独立并行分工",
             task = "完成项目研究",
             members = members,
@@ -180,7 +180,7 @@ class ExpertTeamExecutionCoordinatorTest {
             runCatching {
                 service.executeProjectPlan(
                     teamId = "project-plan-resume",
-                    teamName = "项目团队",
+                    teamName = "项目群聊",
                     teamDescription = "分工执行",
                     plan = plan,
                     members = members,
@@ -207,7 +207,7 @@ class ExpertTeamExecutionCoordinatorTest {
         val resumedCalls = mutableListOf<String>()
         val resumed = service.executeProjectPlan(
             teamId = "project-plan-resume",
-            teamName = "项目团队",
+            teamName = "项目群聊",
             teamDescription = "分工执行",
             plan = plan,
             members = members,
@@ -238,7 +238,7 @@ class ExpertTeamExecutionCoordinatorTest {
             runCatching {
                 service.execute(
                     teamId = "lead-handoff-resume",
-                    teamName = "主导交接团队",
+                    teamName = "主导交接群聊",
                     teamDescription = "先产出，再由研究员核验",
                     task = "写一篇公众号文章",
                     members = members,
@@ -268,7 +268,7 @@ class ExpertTeamExecutionCoordinatorTest {
         val resumedCalls = mutableListOf<String>()
         val result = service.execute(
             teamId = "lead-handoff-resume",
-            teamName = "主导交接团队",
+            teamName = "主导交接群聊",
             teamDescription = "先产出，再由研究员核验",
             task = "写一篇公众号文章",
             members = members,
@@ -312,7 +312,7 @@ class ExpertTeamExecutionCoordinatorTest {
             val running = launch {
                 result = service.executeProjectPlan(
                     teamId = "team-safe-pause",
-                    teamName = "安全暂停团队",
+                    teamName = "安全暂停群聊",
                     teamDescription = "按依赖顺序执行",
                     plan = plan,
                     members = members,

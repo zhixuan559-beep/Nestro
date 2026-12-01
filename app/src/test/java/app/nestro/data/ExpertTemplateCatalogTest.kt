@@ -5,11 +5,9 @@ import org.json.JSONObject
 import org.junit.Test
 
 class ExpertTemplateCatalogTest {
-    @Test fun builtInTemplatesHaveUniqueNamesAndValidContent() {
-        val templates = ExpertTemplateCatalog.builtIns()
-        assertTrue(templates.size >= 8)
-        assertEquals(templates.size, templates.map { it.name }.distinct().size)
-        assertTrue(templates.all { it.builtIn && it.prompt.isNotBlank() && it.category.isNotBlank() })
+    // 第四轮第 3 项（2026-12-02）：不预置任何 Agent，内置模板已清，模板库默认是空的。
+    @Test fun builtInTemplateLibraryStartsEmpty() {
+        assertTrue(ExpertTemplateCatalog.builtIns().isEmpty())
     }
 
     @Test fun templateBundleRoundTripsCategoryAndProfile() {

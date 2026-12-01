@@ -333,7 +333,7 @@ class ProjectPackageCodecTest {
 
         val duplicateTeam = JSONObject(packageRaw)
         val teams = duplicateTeam.getJSONObject("resources").getJSONArray("expert_teams_v1")
-        teams.put(JSONObject(teams.getJSONObject(0).toString()).put("name", "另一个团队"))
+        teams.put(JSONObject(teams.getJSONObject(0).toString()).put("name", "另一个群聊"))
         duplicateTeam.remove("checksum_sha256")
         seal(duplicateTeam)
         assertThrows(IllegalArgumentException::class.java) {
@@ -445,8 +445,8 @@ class ProjectPackageCodecTest {
                     .put("content", "# 项目产物")
             )
             val teamId = "source-team"
-            teams.put(JSONObject().put("id", teamId).put("name", "项目团队")
-                .put("description", "团队说明").put("members", JSONArray().put("writer").put("analyst")))
+            teams.put(JSONObject().put("id", teamId).put("name", "项目群聊")
+                .put("description", "群聊说明").put("members", JSONArray().put("writer").put("analyst")))
             workflows.put(JSONObject().put("id", "source-workflow").put("name", "项目工作流")
                 .put("description", "工作流说明").put("steps", JSONArray().put(
                     JSONObject().put("kind", "SKILL").put("targetId", "research")
@@ -479,7 +479,7 @@ class ProjectPackageCodecTest {
             .put("project_memory_settings_v1", JSONObject().put(projectId, true).toString())
             .put("project_resource_scopes_v1", ProjectResourceScopeStore.encode(scopes))
             .put("experts", JSONArray().put("writer").put("analyst").toString())
-            .put("expert_prompts", JSONObject().put("writer", "专家指令").put("analyst", "分析专家指令").toString())
+            .put("expert_prompts", JSONObject().put("writer", "Agent 指令").put("analyst", "分析 Agent 指令").toString())
             .put("expert_profiles_v1", JSONObject().toString())
             .put("expert_versions_v1", JSONObject().toString())
             .put("expert_teams_v1", teams.toString())

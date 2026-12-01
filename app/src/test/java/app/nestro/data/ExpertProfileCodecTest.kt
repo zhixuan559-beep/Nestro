@@ -5,7 +5,7 @@ import org.junit.Test
 
 class ExpertProfileCodecTest {
     @Test fun roundTripsExpertConfiguration() {
-        val profile = ExpertProfile(group="研究", avatar="🦊", enabled=false, skillNames=listOf("检索","写作"), temperature=0.7, maxTokens=2048, description="研究型专家", version="2.1.0", source="本地")
+        val profile = ExpertProfile(group="研究", avatar="🦊", enabled=false, skillNames=listOf("检索","写作"), temperature=0.7, maxTokens=2048, description="研究型 Agent", version="2.1.0", source="本地")
         val decoded = ExpertProfileCodec.decode(ExpertProfileCodec.encode(mapOf("研究员" to profile))).getValue("研究员")
         assertEquals(profile, decoded)
     }
@@ -38,11 +38,11 @@ class ExpertProfileCodecTest {
     }
 
     @Test fun roundTripsMascotSelectionAndRejectsUnknownMascot() {
-        // 改版第 b 步：吉祥物形象随专家配置一起存取；旧数据缺省为卡皮巴拉。
+        // 改版第 b 步：吉祥物形象随 Agent 配置一起存取；旧数据缺省为卡皮巴拉。
         val profile = ExpertProfile(mascot = "")
         val decoded = ExpertProfileCodec.decode(ExpertProfileCodec.encode(mapOf("助手" to profile))).getValue("助手")
         assertEquals(profile, decoded)
-        assertEquals("capybara", ExpertProfileCodec.decode("{\"旧专家\":{}}").getValue("旧专家").mascot)
+        assertEquals("capybara", ExpertProfileCodec.decode("{\"旧 Agent\":{}}").getValue("旧 Agent").mascot)
         assertNotNull(ExpertProfileCodec.validate(ExpertProfile(mascot = "团子"), emptySet()))
         assertNull(ExpertProfileCodec.validate(ExpertProfile(mascot = "capybara"), emptySet()))
         assertNull(ExpertProfileCodec.validate(ExpertProfile(mascot = ""), emptySet()))

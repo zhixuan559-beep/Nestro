@@ -12,7 +12,7 @@ class ExpertProjectReworkPolicyTest {
         packages = listOf(
             ExpertWorkPackage(
                 id = "package-a",
-                memberName = "研究专家",
+                memberName = "研究 Agent",
                 instruction = "完成研究",
                 acceptanceCriteria = "给出来源"
             )
@@ -31,7 +31,7 @@ class ExpertProjectReworkPolicyTest {
         assertEquals(1, result.reworkRound)
         assertEquals(1, result.packages.size)
         assertTrue(result.packages.single().instruction.contains("补充可核验的一手来源"))
-        ExpertProjectPlanExecutor.validate(result, setOf("研究专家"))
+        ExpertProjectPlanExecutor.validate(result, setOf("研究 Agent"))
     }
 
     @Test
@@ -62,21 +62,21 @@ class ExpertProjectReworkPolicyTest {
     @Test
     fun taskIdentityIsStableButChangesForReworkOrChangedInstruction() {
         val members = mapOf(
-            "研究专家" to ExpertTeamMemberTask("研究专家", "研究角色", "研究任务"),
-            "编辑专家" to ExpertTeamMemberTask("编辑专家", "编辑角色", "编辑任务")
+            "研究 Agent" to ExpertTeamMemberTask("研究 Agent", "研究角色", "研究任务"),
+            "编辑 Agent" to ExpertTeamMemberTask("编辑 Agent", "编辑角色", "编辑任务")
         )
         val original = ExpertProjectTaskIdentity.create(
-            "assistant", "team", "project", "团队", "说明", plan(), members
+            "assistant", "team", "project", "群聊", "说明", plan(), members
         )
         val same = ExpertProjectTaskIdentity.create(
-            "assistant", "team", "project", "团队", "说明", plan(), members
+            "assistant", "team", "project", "群聊", "说明", plan(), members
         )
         val rework = ExpertProjectTaskIdentity.create(
-            "assistant", "team", "project", "团队", "说明",
+            "assistant", "team", "project", "群聊", "说明",
             plan().copy(reworkRound = 1), members
         )
         val changed = ExpertProjectTaskIdentity.create(
-            "assistant", "team", "project", "团队", "说明",
+            "assistant", "team", "project", "群聊", "说明",
             plan().copy(packages = plan().packages.map { it.copy(instruction = "按验收意见重做") }), members
         )
         assertEquals(original, same)
