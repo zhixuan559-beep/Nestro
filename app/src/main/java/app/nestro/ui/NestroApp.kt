@@ -2785,6 +2785,7 @@ fun NestroApp(initialPage: String = "home") {
                                 // 无处可放会丢功能，暂以第三行留在菜单里，等 Adrian 定夺再移。
                                 val inputPlaceholder = when (voiceStatus) {
                                     "正在聆听，松开结束" -> "正在聆听，松开结束"
+                                    "正在聆听，点一下结束" -> "正在聆听，点一下结束"
                                     "正在识别语音…" -> "正在识别语音…"
                                     else -> "长按说话，轻触输入"
                                 }
@@ -2877,6 +2878,8 @@ fun NestroApp(initialPage: String = "home") {
                                                     enabled = !busy,
                                                     compact = true,
                                                     onRecordingStarted = { voiceRecordStartedAtMs = SystemClock.elapsedRealtime() },
+                                                    // 第四轮：轻触麦克风聚焦输入框（占位文案「轻触输入」）。
+                                                    onTapToFocusInput = { inputFocusRequester.requestFocus() },
                                                     onPartialResult = { spoken ->
                                                         draft = spoken
                                                         if (activeConversationId.isNotBlank()) prefs.edit().putString("draft_$activeConversationId", spoken).apply()
@@ -2889,13 +2892,17 @@ fun NestroApp(initialPage: String = "home") {
                                                         sendPrompt(spoken)
                                                     },
                                                     onStatus = { message ->
-                                                        voiceStatus = when {
-                                                            message == "已取消语音输入" -> ""
-                                                            message.startsWith("需要麦克风权限") -> {
+                                                        // 第四轮：只有两个聆听态字符串留在占位文案里；
+                                                        // 其余 ASR 消息（无服务/网络异常/没听清/权限被拒等）
+                                                        // 一律走 Snackbar 可见通道——以前全被占位文案的 else 吞掉，
+                                                        // 用户眼里就是「点了麦克风没反应」。
+                                                        when (voiceStatusDisplayFor(message)) {
+                                                            VoiceStatusDisplay.PLACEHOLDER -> voiceStatus = message
+                                                            VoiceStatusDisplay.CLEAR -> voiceStatus = ""
+                                                            VoiceStatusDisplay.SNACKBAR -> {
                                                                 status = message
-                                                                ""
+                                                                voiceStatus = ""
                                                             }
-                                                            else -> message
                                                         }
                                                     }
                                                 )
