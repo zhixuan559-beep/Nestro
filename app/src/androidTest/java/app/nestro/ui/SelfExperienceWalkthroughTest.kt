@@ -76,8 +76,20 @@ class SelfExperienceWalkthroughTest {
      * 那边不许用，见 NestroAppSmokeTest.remainsNavigableAfterLandscapeWindowChange）。
      */
     private fun waitForTextInView(text: String, timeoutMillis: Long = 30_000) {
-        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
-            composeRule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
+        try {
+            composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+                composeRule.onAllNodesWithText(text, substring = false).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+            // 诊断（#1925 attempt #2）：点「语音服务」后等「API Key」进树 30 秒超时，
+            // 静态查码三遍没毛病（整行 Surface onClick → keyPage="voice" → 语音 Key 页确有
+            // Text("API Key")），键盘假说也已被 hideKeyboard 排除——再猜就是编。
+            // CI 日志只印异常不印 logcat，所以把当前语义树拼进异常信息里重抛，
+            // 下轮日志直接看到底停在哪一页（列表没跳页 / 语音页已开但缺标签 / 别的页）。
+            // 诊断只加信息，不吞异常、不放宽断言。
+            val tree = runCatching { composeRule.onRoot().printToString() }
+                .getOrElse { "<读树失败>" }.take(4000)
+            throw AssertionError("等「$text」进树 30 秒超时；当前语义树=\n$tree", e)
         }
         composeRule.onNodeWithText(text, substring = false).performScrollTo().assertIsDisplayed()
     }
