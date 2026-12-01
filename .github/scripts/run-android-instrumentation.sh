@@ -145,18 +145,25 @@ adb logcat -d -b all -v threadtime > "$DIAG/emulator-logcat-final.txt" 2>&1 || t
 # 第三轮第 7 项：把自体验走查截图从设备上拉下来，放进已上传的 instrumentation 报告目录
 # （app/build/reports/androidTests/connected/** 已由 android.yml 的报告上传步骤覆盖，
 # 截图落在这里即进 Nestro-android-instrumentation-reports 产物，无需改 workflow）。
-# 设备路径是被测应用的外部文件目录（SelfExperienceWalkthroughTest 写 walkthrough/*.png）；
-# 设备上没有截图时也不让这一步拖垮整轮。
+# 测试把截图写进被测应用内部 files/walkthrough（见 SelfExperienceWalkthroughTest；
+# #1932 实测写外部目录时 adb pull 报 Permission denied、run-as 列目录静默为空）。
+# 先试直接拉外部路径（老路径兜底），拉不到再走 run-as；设备上没有截图时也不让这一步拖垮整轮。
 adb pull /sdcard/Android/data/app.nestro/files/walkthrough "$DIAG/walkthrough-screenshots" > "$DIAG/walkthrough-pull.txt" 2>&1 || true
 
-# 外部存储不可用时测试把截图写进被测应用内部 files/walkthrough（见 #1915）；
-# 上一步拉不到文件时，用 run-as（debug APK 可调试，模拟器上可用）逐个取出来。
-# #1931 实测：adb pull 外部路径报 Permission denied（Android 11+ 作用域存储，
-# adb shell 读不了别家应用的外部数据目录），而 run-as 的内部 ls 又是空的——
-# 测试优先写外部目录（本轮模拟器 getExternalFilesDir 非空），截图全在外部那份。
-# 修法：run-as 兜底时内部与外部两个位置都枚举（run-as 以应用身份可读自己的外部目录）。
+# run-as（debug APK 可调试，模拟器上可用）从被测应用内部 files/walkthrough 逐个取出来。
+# #1931 实测：run-as 的内部 ls 是空的——当时测试写的是外部目录，内部本就没文件。
+# #1932 实测：run-as 列外部目录也静默为空（stderr 被 2>/dev/null 吞掉，分不清是目录空还是 run-as 失效）。
+# 修法：① 测试改写内部 filesDir（run-as 读自家内部目录是其本职）；② 兜底先打 run-as 诊断
+# （id、内部 files 一览、两个 walkthrough 位置一览，stderr 不吞），再逐个位置拉。
 if [[ -z "$(ls -A "$DIAG/walkthrough-screenshots" 2>/dev/null)" ]]; then
   mkdir -p "$DIAG/walkthrough-screenshots"
+  {
+    echo "--- run-as diagnostics ---"
+    adb shell run-as app.nestro id 2>&1 || true
+    adb shell run-as app.nestro ls -la files 2>&1 || true
+    adb shell run-as app.nestro ls -la files/walkthrough 2>&1 || true
+    adb shell run-as app.nestro ls -la /sdcard/Android/data/app.nestro/files/walkthrough 2>&1 || true
+  } >> "$DIAG/walkthrough-pull.txt" 2>&1
   for remote_dir in "files/walkthrough" "/sdcard/Android/data/app.nestro/files/walkthrough"; do
     while IFS= read -r name; do
       [[ -z "$name" ]] && continue
