@@ -89,7 +89,7 @@ class SelfExperienceWalkthroughTest {
             // 下轮日志直接看到底停在哪一页（列表没跳页 / 语音页已开但缺标签 / 别的页）。
             // 诊断只加信息，不吞异常、不放宽断言。
             val tree = runCatching { composeRule.onRoot().printToString() }
-                .getOrElse { "<读树失败>" }.take(4000)
+                .getOrElse { "<读树失败>" }.take(16000)
             throw AssertionError("等「$text」进树 30 秒超时；当前语义树=\n$tree", e)
         }
         composeRule.onNodeWithText(text, substring = false).performScrollTo().assertIsDisplayed()
@@ -205,12 +205,14 @@ class SelfExperienceWalkthroughTest {
         waitForText("语言模型")
 
         // e. 语音/视频模型 Key 入口都在模型列表里，且点得进各自的 Key 页。
-        // #1920 教训：点「语音服务」后直接等「保存 Key」30 秒超时，但日志没写卡在哪。
-        // 两步等、分开定责——先等 Key 页独有的「API Key」标签（跳页成功），再等底栏「保存 Key」
-        // （底栏显示）：卡第一步 = 点击没跳页，卡第二步 = 页开了但底栏没显示。两页同款式。
+        // #1927 教训：点「语音服务」前又做了一次 performScrollTo，把行重新停到折叠线底边
+        // （失败时语义树显示列表滚到 802/1193、行中心距屏底仅约 45px），点按被静默丢弃、
+        // 30 秒等不到「API Key」。修法：滚到目标行之下的那一行（目标行被顶到屏幕中部），
+        // 先断言目标行仍在屏内（滚过头就大声失败，不静默丢点），再直接点目标行，不再重滚。
         composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("语音服务", substring = false).performClick()
         // #1923 教训：直接等「API Key」显示 30 秒超时——分不清没跳页还是标签在折叠线下。
         // 两步等：先等节点进树（跳页成功），再滚到可见（语音/视频 Key 页标签在可滚列里）。
         waitForTextInView("API Key")
@@ -218,7 +220,10 @@ class SelfExperienceWalkthroughTest {
         composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
         waitForText("语言模型")
-        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("自定义服务商", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("视频服务", substring = false).performClick()
         waitForTextInView("API Key")
         waitForText("保存 Key")
         composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
