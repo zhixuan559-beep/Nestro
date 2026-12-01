@@ -13,6 +13,12 @@ import app.nestro.data.runCatchingCancellable
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
+/** 派活结果：任务留档 + 当时前置检查的结论，调用方按 gate 给用户人话交代。 */
+data class PhoneAgentDispatchResult(
+    val task: PhoneAgentTaskEntity,
+    val gate: PhoneAgentDispatchGate,
+)
+
 /**
  * Application boundary for Phone Agent task persistence and background scheduling.
  * Compose screens render task state; this service owns side effects and lifecycle transitions.
@@ -46,11 +52,18 @@ class PhoneAgentTaskService(
         }
     }
 
+    /** 派活前置检查（第 4 轮第 2 项①）：无障碍 → 环境 → 授权，缺任一项就不入队。 */
+    fun dispatchGate(): PhoneAgentDispatchGate = resolvePhoneAgentDispatchGate(
+        accessibilityEnabled = isPhoneAgentAccessibilityEnabled(appContext),
+        environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null,
+        hasValidGrant = PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
+    )
+
     suspend fun createAndScheduleIfAuthorized(
         projectId: String,
         conversationId: String,
         plan: PhoneAgentPlanner.Plan
-    ): PhoneAgentTaskEntity {
+    ): PhoneAgentDispatchResult {
         val task = PhoneAgentTaskStore.create(database.dao(), projectId, conversationId, plan)
         coordinator.registerExternallyScheduled(
             AgentTaskState(
@@ -67,8 +80,19 @@ class PhoneAgentTaskService(
                 input = task.goal.take(48_000)
             )
         )
-        if (PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true) enqueue(task.id)
-        return task
+        val gate = dispatchGate()
+        if (gate == PhoneAgentDispatchGate.READY) {
+            enqueue(task.id)
+        } else {
+            // 前置条件缺失：任务留档、标暂停、记一笔原因，绝不入队后悄悄暂停。
+            PhoneAgentTaskStore.updateProgress(
+                database.dao(), task.id, PhoneAgentTaskStore.STATUS_PAUSED, task.currentStep
+            )
+            PhoneAgentTaskStore.recordActionResult(
+                database.dao(), task.id, task.currentStep, "派活前置检查", false, gate.guidance()
+            )
+        }
+        return PhoneAgentDispatchResult(task, gate)
     }
 
     suspend fun enqueue(
