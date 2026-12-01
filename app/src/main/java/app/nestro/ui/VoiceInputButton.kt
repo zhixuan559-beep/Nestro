@@ -1,8 +1,18 @@
 package app.nestro.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.Settings
+import android.speech.SpeechRecognizer
 import app.nestro.speech.AndroidSpeechRecognitionController
+import app.nestro.speech.OpenAiCompatibleSpeechInputProvider
+import app.nestro.speech.SpeechProviderConfigStore
+import app.nestro.speech.SpeechRecordingController
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -22,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,9 +48,31 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class VoicePhase { IDLE, LISTENING, PROCESSING }
+
+/** 轻触与长按的分界：短于此时长的按下视为「轻触输入」，不启动识别。 */
+private const val TAP_THRESHOLD_MS = 300L
+
+/**
+ * 语音状态文案的可见去向（第四轮：ASR 的错误/提示以前全进了 voiceStatus，
+ * 而占位文案只认两个精确字符串，其余一律被吞掉——用户眼里就是「点了没反应」）。
+ * 只有两个聆听态字符串留在占位文案里，其余一律走 Snackbar 可见通道。
+ */
+internal enum class VoiceStatusDisplay { PLACEHOLDER, SNACKBAR, CLEAR }
+
+internal fun voiceStatusDisplayFor(message: String): VoiceStatusDisplay = when (message) {
+    "正在聆听，松开结束", "正在聆听，点一下结束", "正在识别语音…" -> VoiceStatusDisplay.PLACEHOLDER
+    "已取消语音输入" -> VoiceStatusDisplay.CLEAR
+    else -> VoiceStatusDisplay.SNACKBAR
+}
 
 @Composable
 fun VoiceInputButton(
@@ -50,21 +83,157 @@ fun VoiceInputButton(
     // 改版新 a 步：compact = 胶囊内嵌形态——无彩色圆底，只一个素麦克风图标（设计图 01 右端）；
     // onRecordingStarted 供调用方计时长，语音消息气泡要显示 00:08 这类时长。
     compact: Boolean = false,
-    onRecordingStarted: () -> Unit = {}
+    onRecordingStarted: () -> Unit = {},
+    // 第四轮：轻触麦克风 = 聚焦输入框（占位文案「轻触输入」），不启动识别。
+    onTapToFocusInput: () -> Unit = {},
+    // 第四轮：可注入控制器，供 instrumented 测试用假控制器锁定链路行为。
+    controllerFactory: (Context) -> AndroidSpeechRecognitionController =
+        { AndroidSpeechRecognitionController(it) }
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
+    val lifecycleOwner = context as? LifecycleOwner
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val latestResult = rememberUpdatedState(onResult)
     val latestPartial = rememberUpdatedState(onPartialResult)
     val latestStatus = rememberUpdatedState(onStatus)
     val latestRecordingStarted = rememberUpdatedState(onRecordingStarted)
+    val latestTapToFocus = rememberUpdatedState(onTapToFocusInput)
     var phase by remember { mutableStateOf(VoicePhase.IDLE) }
-    val controller = remember(context) { AndroidSpeechRecognitionController(context) }
+    // 第四轮：远程兜底（系统识别服务不可用时）用的录音器与状态。
+    var remoteRecorder by remember { mutableStateOf<SpeechRecordingController?>(null) }
+    var remoteActive by remember { mutableStateOf(false) }
+    val controller = remember(context) { controllerFactory(context) }
+    val providerStore = remember(context) { SpeechProviderConfigStore(context) }
+    val micPrefs = remember(context) {
+        context.getSharedPreferences("voice_input", Context.MODE_PRIVATE)
+    }
 
-    fun startRecognition() {
+    // 第四轮：hasPermission 是状态，随生命周期刷新——从系统设置页开完权限回来，
+    // 按钮不再认旧值（以前是组合时读一次的普通 val）。
+    var hasPermission by remember {
+        mutableStateOf(
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
+
+    /** 永久拒绝（用户勾过「不再询问」又拒绝）：应直接领去系统设置页，不再弹申请。 */
+    fun isPermanentlyDenied(): Boolean {
+        if (hasPermission) return false
+        if (activity?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) == true) {
+            return false
+        }
+        return micPrefs.getBoolean("denied_before", false)
+    }
+
+    fun appSettingsIntent(): Intent =
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", context.packageName, null)
+        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+
+    /** 远程兜底：系统识别服务不可用时，用已配置的远程语音服务转写。未配置则明说。 */
+    fun startRemoteRecognition(listeningMessage: String): Boolean {
+        return try {
+            val recorder = SpeechRecordingController(context)
+            recorder.start()
+            remoteRecorder = recorder
+            remoteActive = true
+            phase = VoicePhase.LISTENING
+            latestRecordingStarted.value()
+            latestStatus.value(listeningMessage)
+            true
+        } catch (error: Throwable) {
+            latestStatus.value(error.message ?: "无法启动录音")
+            false
+        }
+    }
+
+    fun finishRemoteRecording() {
+        val recorder = remoteRecorder ?: return
+        remoteRecorder = null
+        remoteActive = false
+        phase = VoicePhase.PROCESSING
+        latestStatus.value("正在识别语音…")
+        scope.launch {
+            try {
+                val wav = withContext(Dispatchers.IO) { recorder.stopAndGetWav() }
+                val config = providerStore.read() ?: error("请先保存远程语音服务配置")
+                val transcript = OpenAiCompatibleSpeechInputProvider()
+                    .transcribe(wav, "audio/wav", config)
+                val text = transcript.text.trim()
+                if (text.isBlank()) {
+                    latestStatus.value("没有识别到语音内容")
+                    phase = VoicePhase.IDLE
+                } else {
+                    latestPartial.value(text)
+                    latestResult.value(text)
+                    latestStatus.value("语音已转写并发送")
+                    phase = VoicePhase.IDLE
+                }
+            } catch (error: Throwable) {
+                latestStatus.value(error.message ?: "远程语音识别失败")
+                phase = VoicePhase.IDLE
+            } finally {
+                recorder.close()
+            }
+        }
+    }
+
+    fun cancelRemoteRecording() {
+        remoteRecorder?.close()
+        remoteRecorder = null
+        remoteActive = false
+        phase = VoicePhase.IDLE
+    }
+
+    fun stopCurrentRecognition() {
+        if (remoteActive) {
+            finishRemoteRecording()
+        } else {
+            phase = VoicePhase.PROCESSING
+            latestStatus.value("正在识别语音…")
+            controller.stopListening()
+        }
+    }
+
+    fun cancelCurrentRecognition() {
+        if (remoteActive) {
+            cancelRemoteRecording()
+        } else {
+            controller.cancel()
+        }
+        phase = VoicePhase.IDLE
+    }
+
+    /**
+     * 开始一次识别。返回是否真的启动了引擎：
+     * 系统服务可用走系统 ASR；不可用时走已配置的远程服务；两者都没有则发可见提示并返回 false，
+     * 调用方不得再等松开/再调 stop——不许出现「亮着聆听但没在听」的窗口。
+     */
+    fun startRecognition(listeningMessage: String = "正在聆听，松开结束"): Boolean {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (providerStore.read() == null) {
+                latestStatus.value("当前设备没有可用的语音识别服务，请在设置 › 语音模型里配置远程语音识别")
+                return false
+            }
+            return startRemoteRecognition(listeningMessage)
+        }
         phase = VoicePhase.LISTENING
         latestRecordingStarted.value()
-        latestStatus.value("正在聆听，松开结束")
+        latestStatus.value(listeningMessage)
         controller.start(Locale.getDefault().toLanguageTag(), object : AndroidSpeechRecognitionController.Listener {
             override fun onListening() { phase = VoicePhase.LISTENING }
             override fun onProcessing() { phase = VoicePhase.PROCESSING }
@@ -73,16 +242,23 @@ fun VoiceInputButton(
             override fun onResult(text: String) { latestResult.value(text) }
             override fun onStatus(message: String) { latestStatus.value(message) }
         })
+        return true
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        latestStatus.value(if (granted) "麦克风权限已开启，再按住说话" else "需要麦克风权限才能使用语音输入")
+        if (granted) {
+            hasPermission = true
+            // 第四轮：授权后直接开始识别，不用用户无提示地再按一次；
+            // 自动开始的聆听按「点一下结束」，不再是「松开结束」。
+            startRecognition("正在聆听，点一下结束")
+        } else {
+            micPrefs.edit().putBoolean("denied_before", true).apply()
+            latestStatus.value("需要麦克风权限才能使用语音输入")
+        }
     }
 
-    val hasPermission = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-        PackageManager.PERMISSION_GRANTED
     val scale by animateFloatAsState(if (phase == VoicePhase.LISTENING) 1.12f else 1f, label = "voice-button-scale")
     val buttonColor by animateColorAsState(
         when (phase) {
@@ -94,7 +270,10 @@ fun VoiceInputButton(
     )
 
     DisposableEffect(Unit) {
-        onDispose { controller.close() }
+        onDispose {
+            controller.close()
+            remoteRecorder?.close()
+        }
     }
 
     Box(
@@ -112,21 +291,36 @@ fun VoiceInputButton(
             .pointerInput(enabled, hasPermission) {
                 detectTapGestures(onPress = {
                     if (!enabled) return@detectTapGestures
-                    if (!hasPermission) {
-                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    if (phase == VoicePhase.LISTENING) {
+                        // 授权后自动开始的聆听：本次按下即结束识别。
+                        stopCurrentRecognition()
                         return@detectTapGestures
                     }
+                    if (!hasPermission) {
+                        if (isPermanentlyDenied()) {
+                            latestStatus.value("麦克风权限已被拒绝，去系统设置里开启后可使用语音输入")
+                            context.startActivity(appSettingsIntent())
+                        } else {
+                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                        return@detectTapGestures
+                    }
+                    val downAt = SystemClock.uptimeMillis()
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    startRecognition()
+                    if (!startRecognition()) return@detectTapGestures
                     val released = tryAwaitRelease()
-                    if (released) {
-                        phase = VoicePhase.PROCESSING
-                        latestStatus.value("正在识别语音…")
-                        controller.stopListening()
-                    } else {
+                    val heldMs = SystemClock.uptimeMillis() - downAt
+                    if (!released) {
                         latestStatus.value("已取消语音输入")
-                        controller.cancel()
-                        phase = VoicePhase.IDLE
+                        cancelCurrentRecognition()
+                    } else if (heldMs < TAP_THRESHOLD_MS) {
+                        // 轻触（<300ms）：不识别，聚焦输入框——与占位文案「轻触输入」一致。
+                        // 以前是按下即识别、松开即停，一次普通点按 100ms 就自杀，还无反馈。
+                        cancelCurrentRecognition()
+                        latestStatus.value("")
+                        latestTapToFocus.value()
+                    } else {
+                        stopCurrentRecognition()
                     }
                 })
             },
