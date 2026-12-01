@@ -1,6 +1,8 @@
 package app.nestro.ui
 
 import android.Manifest
+import android.content.pm.PackageManager
+import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performTouchInput
@@ -192,6 +194,7 @@ class VoiceInputPermissionFlowTest {
             advanceEventTime(100)
             up()
         }
+        composeRule.waitForIdle()
 
         clickAllowOnPermissionDialog(device)
         composeRule.waitForIdle()
@@ -210,13 +213,32 @@ class VoiceInputPermissionFlowTest {
             "仅在使用时",
             "允许"
         )
-        for (text in candidates) {
-            val node = device.findObject(UiSelector().textContains(text))
-            if (node.waitForExists(5_000)) {
-                node.click()
-                return
+        // #1947 attempt 2 教训：旧写法是每候选顺序等 5 秒——弹窗若在 "Allow" 的
+        // 5 秒窗口之后才出现（负重模拟器上 system_server 卡顿，attempt 1 已见 livelock），
+        // 即使弹窗明明在屏幕上也不会再回头查 "Allow"，直接报错。改成全部候选轮询
+        // 30 秒，弹窗晚到也能逮住；超时才报错，并带诊断信息区分三种情况。
+        val deadline = SystemClock.uptimeMillis() + 30_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            for (text in candidates) {
+                val node = device.findObject(UiSelector().textContains(text))
+                if (node.exists()) {
+                    node.click()
+                    return
+                }
             }
+            Thread.sleep(500)
         }
-        error("系统权限弹窗未出现允许按钮")
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val controllerWindow = device.findObject(
+            UiSelector().packageName("com.android.permissioncontroller")
+        ).exists()
+        val denyVisible = device.findObject(UiSelector().textContains("Deny")).exists() ||
+            device.findObject(UiSelector().textContains("拒绝")).exists()
+        error(
+            "系统权限弹窗未出现允许按钮（30s 轮询）：已授权=$granted，" +
+                "权限弹窗窗口=$controllerWindow，拒绝按钮可见=$denyVisible"
+        )
     }
 }
