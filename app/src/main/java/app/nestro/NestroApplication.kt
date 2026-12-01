@@ -263,11 +263,11 @@ class NestroApplication : Application() {
             register(
                 app.nestro.agent.AgentToolSpec(
                     id = "expert_team.run",
-                    description = "调用专家团队完成多专业协作。若用户已选定团队，优先使用该团队；否则主模型可根据项目目标从当前项目已启用专家目录中自主选择 2–4 位专家，拆分工作包、并行执行并汇总。仅在当前任务模式启用且至少有 2 位可用专家时可用。",
+                    description = "调用群聊完成多专业协作。若用户已选定群聊，优先使用该群聊；否则主模型可根据项目目标从当前项目已启用 Agent 目录中自主选择 2–4 位 Agent，拆分工作包、并行执行并汇总。仅在当前任务模式启用且至少有 2 位可用 Agent 时可用。",
                     permission = app.nestro.agent.AgentToolPermission.READ_ONLY
                 )
             ) {
-                app.nestro.agent.AgentToolResult(false, error = "专家团队必须经由聊天统一调度器调用")
+                app.nestro.agent.AgentToolResult(false, error = "群聊必须经由聊天统一调度器调用")
             }
             register(
                 app.nestro.agent.AgentToolSpec(
@@ -1008,7 +1008,7 @@ class NestroApplication : Application() {
                         startedAt = System.currentTimeMillis(),
                         history = emptyList(),
                         modelConfigs = configs,
-                        baseSystemContext = "这是用户在日历中明确设置的定时自动任务。请按目标完成工作；普通回答直接回答，需要外部能力时由主模型按权限和审批规则调用已接入工具。当前项目为：${state.projectId}。事件 ID：$eventId。当前项目可用专家：${availableExpertNames.joinToString("、")}。如需保存工作流，先调用 workflow.list 查询当前项目可见项。",
+                        baseSystemContext = "这是用户在日历中明确设置的定时自动任务。请按目标完成工作；普通回答直接回答，需要外部能力时由主模型按权限和审批规则调用已接入工具。当前项目为：${state.projectId}。事件 ID：$eventId。当前项目可用 Agent：${availableExpertNames.joinToString("、")}。如需保存工作流，先调用 workflow.list 查询当前项目可见项。",
                         taskModeEnabled = true,
                         expertTeamEnabled = availableExpertNames.size >= 2,
                         workflowEnabled = true,
