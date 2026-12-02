@@ -4,6 +4,7 @@ import app.nestro.R
 import app.nestro.data.ChatMessage
 import app.nestro.data.ExpertProfile
 import app.nestro.data.VoiceMessageMarker
+import app.nestro.ui.theme.NestroTypeScale
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -33,7 +34,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -50,7 +50,7 @@ internal fun AnimatedStatusText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    style: TextStyle = MaterialTheme.typography.bodySmall,
+    style: TextStyle = NestroTypeScale.secondary,
     maxLines: Int = Int.MAX_VALUE
 ) {
     Crossfade(
@@ -117,7 +117,7 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                         Text(
                             formatVoiceDuration(durationMs),
                             color = Color.White,
-                            style = MaterialTheme.typography.labelMedium
+                            style = NestroTypeScale.value
                         )
                     }
                 }
@@ -131,7 +131,7 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                     ),
                     modifier = Modifier.widthIn(max = 320.dp)
                 ) {
-                    Text(visibleContent, color = if (user) Bg else Ink, modifier = Modifier.padding(13.dp), style = MaterialTheme.typography.bodyMedium)
+                    Text(visibleContent, color = if (user) Bg else Ink, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
                 }
             }
             if (!user && setupMarker in message.content && onOpenMediaSetup != null) {
@@ -141,7 +141,7 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                 ) {
                     Icon(Icons.Outlined.Settings, contentDescription = null, tint = Mint, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("配置视频模型 API", color = Mint, style = MaterialTheme.typography.labelMedium)
+                    Text("配置视频模型 API", color = Mint, style = NestroTypeScale.value)
                 }
             }
             if (!user && videoAssetId != null && onOpenVideo != null) {
@@ -151,35 +151,35 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                 ) {
                     Icon(Icons.Outlined.PlayCircle, contentDescription = null, tint = Mint, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("查看生成视频", color = Mint, style = MaterialTheme.typography.labelMedium)
+                    Text("查看生成视频", color = Mint, style = NestroTypeScale.value)
                 }
             }
             if (!user && message.content.isNotBlank() && onSaveArtifact != null) {
                 TextButton(onClick = { onSaveArtifact.invoke(visibleContent) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                     Icon(Icons.Outlined.Bookmark, contentDescription = null, tint = Mint, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("存入产物库", color = Mint, style = MaterialTheme.typography.labelMedium)
+                    Text("存入产物库", color = Mint, style = NestroTypeScale.value)
                 }
             }
             if (!user && message.content.startsWith("请求失败：") && onRetry != null) {
                 TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Mint, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("重试这条消息", color = Mint, style = MaterialTheme.typography.labelMedium)
+                    Text("重试这条消息", color = Mint, style = NestroTypeScale.value)
                 }
             }
             if (user && onEdit != null) {
                 TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                     Icon(Icons.Outlined.Edit, contentDescription = null, tint = Muted, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("编辑", color = Muted, style = MaterialTheme.typography.labelMedium)
+                    Text("编辑", color = Muted, style = NestroTypeScale.value)
                 }
             }
             if (!user && message.versions.isNotEmpty() && onVersionChange != null) {
                 val versionCount = message.allVersions().size
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = message.activeVersion > 0, onClick = { onVersionChange(message.activeVersion - 1) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("‹", color = Mint) }
-                    Text("版本 ${message.activeVersion + 1}/$versionCount", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Text("版本 ${message.activeVersion + 1}/$versionCount", color = Muted, style = NestroTypeScale.value)
                     TextButton(enabled = message.activeVersion < versionCount - 1, onClick = { onVersionChange(message.activeVersion + 1) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("›", color = Mint) }
                 }
             }
@@ -187,7 +187,7 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                 TextButton(onClick = onRegenerate, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
                     Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("重新生成", color = Muted, style = MaterialTheme.typography.labelMedium)
+                    Text("重新生成", color = Muted, style = NestroTypeScale.value)
                 }
             }
         }
@@ -225,8 +225,8 @@ internal fun InputTagChip(label: String, onClear: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(label, color = Bg, style = MaterialTheme.typography.labelMedium)
-            Text("×", color = Bg, style = MaterialTheme.typography.labelMedium)
+            Text(label, color = Bg, style = NestroTypeScale.value)
+            Text("×", color = Bg, style = NestroTypeScale.value)
         }
     }
 }
@@ -246,12 +246,12 @@ internal fun PickerOptionRow(title: String, subtitle: String, selected: Boolean,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, color = Ink, style = MaterialTheme.typography.bodyMedium)
+                Text(title, color = Ink, style = NestroTypeScale.rowTitle)
                 if (subtitle.isNotBlank()) {
-                    Text(subtitle, color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(subtitle, color = Muted, style = NestroTypeScale.secondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
-            if (selected) Text("已选", color = Mint, style = MaterialTheme.typography.labelSmall)
+            if (selected) Text("已选", color = Mint, style = NestroTypeScale.value)
         }
     }
 }
@@ -342,7 +342,7 @@ internal fun MascotAvatar(
                 )
             }
         } else {
-            Text(mark, color = Ink, style = MaterialTheme.typography.titleMedium)
+            Text(mark, color = Ink, style = NestroTypeScale.rowTitle)
         }
     }
 }
@@ -377,7 +377,7 @@ internal fun TeamMascotIcon(members: List<String>, profiles: Map<String, ExpertP
                                     contentScale = ContentScale.Crop
                                 )
                             } else {
-                                Text(mark, color = Ink, style = MaterialTheme.typography.labelSmall)
+                                Text(mark, color = Ink, style = NestroTypeScale.value)
                             }
                         }
                     }
@@ -396,7 +396,7 @@ private fun DrawerChatRow(avatar: @Composable () -> Unit, label: String, onClick
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         avatar()
-        Text(label, color = Ink, style = MaterialTheme.typography.bodyLarge)
+        Text(label, color = Ink, style = NestroTypeScale.rowTitle)
     }
 }
 
@@ -405,7 +405,7 @@ private fun DrawerSectionTitle(text: String) {
     Text(
         text,
         color = Muted,
-        style = MaterialTheme.typography.labelSmall,
+        style = NestroTypeScale.groupLabel,
         modifier = Modifier.padding(start = 4.dp, top = 22.dp, bottom = 9.dp)
     )
 }
@@ -499,7 +499,7 @@ internal fun NavigationDrawerContent(
                     Text(
                         assistantName,
                         color = Ink,
-                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+                        style = NestroTypeScale.rowTitle
                     )
                 }
             }
@@ -520,7 +520,7 @@ internal fun NavigationDrawerContent(
                 )
             }
             if (query.isNotBlank() && shownExperts.isEmpty() && shownTeams.isEmpty()) {
-                Text("没有匹配的 Agent 或群聊", color = Muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+                Text("没有匹配的 Agent 或群聊", color = Muted, style = NestroTypeScale.secondary, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
             }
         }
         // 底部区钉在抽屉底部（设计图 02 底部绝对定位）：连接＋设置不随列表滚动，
@@ -568,7 +568,7 @@ internal fun NavigationDrawerContent(
 @Composable
 internal fun SimplePage(title: String, description: String) {
     Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, color = Ink, style = MaterialTheme.typography.headlineSmall)
-        Text(description, color = Muted, style = MaterialTheme.typography.bodyLarge)
+        Text(title, color = Ink, style = NestroTypeScale.pageTitle)
+        Text(description, color = Muted, style = NestroTypeScale.body)
     }
 }
