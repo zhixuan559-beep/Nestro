@@ -3911,7 +3911,9 @@ fun NestroApp(initialPage: String = "home") {
                                     null -> {
                                         // 第三轮第 5 项（效果图 14-settings）：首层只留 7 行，分 4 组卡片；
                                         // 首层 API Key 直填区已删——Key 只在「模型 › 服务商 Key 页」填。
-                                        SettingsGroupLabel("模型与服务")
+                                        // 第五轮 P2：分组小标题按效果图 04 短名（模型/手机/外观/关于），
+                                        // 原较长分组名（模型与服务/手机与数据/外观与形象/其他）与效果图不符。
+                                        SettingsGroupLabel("模型")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Psychology,
@@ -3929,7 +3931,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 "MCP 工具服务"
                                             ) { page = "tools" }
                                         }
-                                        SettingsGroupLabel("手机与数据")
+                                        SettingsGroupLabel("手机")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Computer,
@@ -3943,7 +3945,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 "本地数据备份"
                                             ) { settingsDetail = "backup" }
                                         }
-                                        SettingsGroupLabel("外观与形象")
+                                        SettingsGroupLabel("外观")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Palette,
@@ -3958,7 +3960,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 "卡皮巴拉 · ${mascotDisplaySize.title}" + if (customMascotPath != null) " · 已上传造型" else ""
                                             ) { settingsDetail = "mascot" }
                                         }
-                                        SettingsGroupLabel("其他")
+                                        SettingsGroupLabel("关于")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Info,
