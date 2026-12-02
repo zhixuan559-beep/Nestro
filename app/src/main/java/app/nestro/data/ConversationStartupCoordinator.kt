@@ -53,7 +53,6 @@ internal class ConversationStartupCoordinator(
             val data = restored.getOrThrow()
             conversations = data.conversations
             projects = data.projects
-            preferences.edit().putBoolean("room_storage_initialized", true).apply()
             statusMessage = null
         } else {
             conversations = ConversationPreferencesStore.loadConversations(preferences)
@@ -95,6 +94,13 @@ internal class ConversationStartupCoordinator(
             .putString("active_project_id", activeProjectId)
             .putString("active_conversation_id", activeConversationId)
             .apply()
+        // 续诊（#2006）：标志位此前在 restore() 成功分支一开头就置 true，但其后
+        // 选会话、读 Room 消息、写 active id 还要走慢速 Room IO——等这个标志的
+        // 调用方（测试与启动 effect）会在恢复还没落定时就动手建会话、发消息，
+        // 随后到的恢复快照会把新建会话顶掉。标志只在恢复彻底落定后才置位。
+        if (databaseReady) {
+            preferences.edit().putBoolean("room_storage_initialized", true).apply()
+        }
 
         return StartupState(
             conversations = conversations,
