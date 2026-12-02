@@ -75,7 +75,7 @@ class NestroAppSmokeTest {
     @Test
     fun systemBackClosesNavigationDrawerWithoutLeavingChat() {
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 第三轮第 3 项：预置专家已删，专家为空时「我的专家」标题不再出现；
+        // 第三轮第 3 项：预置 Agent 已删，Agent 为空时「我的 Agent」标题不再出现；
         // 改用抽屉里常驻的主助手行（contentDescription「主助手对话」）判定抽屉开合。
         composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
 
@@ -263,7 +263,7 @@ class NestroAppSmokeTest {
         // 改版第 c 步：抽屉「更多」组已撤，最近对话改走资料页——先点主助手行收起抽屉回对话页，
         // 再点顶栏名字胶囊进资料页（窄屏下抽屉开着时主内容已卸载，胶囊不在树里）。
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 第三轮第 3 项：预置专家已删，专家为空时「我的专家」标题不再出现，改等主助手行。
+        // 第三轮第 3 项：预置 Agent 已删，Agent 为空时「我的 Agent」标题不再出现，改等主助手行。
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
                 composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
@@ -519,33 +519,22 @@ class NestroAppSmokeTest {
 
 
     @Test
-    fun expertTemplateLibraryShowsBuiltInsAndFiltersBySearch() {
-        // 改版第 c 步：专家页改走顶栏名字胶囊 → 资料页 →「专家」行。
+    fun expertTemplateLibraryStartsEmptyWithoutBuiltIns() {
+        // 第四轮第 3 项（2026-12-02）：不预置任何 Agent，内置模板已清；模板库默认是空的，
+        // 计数 0 个、空态文案可见，搜不到任何内置项。
+        // 改版第 c 步：Agent 页改走顶栏名字胶囊 → 资料页 →「Agent」行。
         composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        composeRule.onNodeWithText("专家", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("Agent", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("模板库").performClick()
 
         // 计数行在弹窗可滚动列内，可能位于折叠线以下；先滚到可见再断言。
-        composeRule.onNodeWithText("内置模板 10 个 · 自定义模板 0 个").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("深度研究员", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("内置模板 0 个 · 自定义模板 0 个").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("没有匹配的模板。").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("搜索模板名称、说明或指令").performScrollTo().performTextInput("风险审查员")
         // 搜索过滤是异步的，过滤结果在断言瞬间可能尚未完成显示；等它真正显示出来再断言，避免时序抖动。
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
-                composeRule.onNodeWithText("✦  风险审查员", substring = false).performScrollTo().assertIsDisplayed()
-            }.isSuccess
-        }
-        // 过滤项刚出现又瞬时不可见会被误判；等它稳定显示再断言。
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithText("✦  风险审查员", substring = false).performScrollTo().assertIsDisplayed()
-            }.isSuccess
-        }
-        // #1948：前两个 waitUntil 都过了，最后的裸断言仍撞上瞬时不可见而失败——
-        // 最终断言本身也要等稳定显示，不能裸断言。
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithText("✦  风险审查员", substring = false).performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithText("没有匹配的模板。").performScrollTo().assertIsDisplayed()
             }.isSuccess
         }
         composeRule.onNodeWithText("深度研究员", substring = true).assertIsNotDisplayed()

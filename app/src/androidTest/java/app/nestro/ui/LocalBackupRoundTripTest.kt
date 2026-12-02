@@ -361,7 +361,7 @@ class LocalBackupRoundTripTest {
                     LocalBackupCompatibility.canonicalJson(this)
                 ))
             }.toString()
-            assertTrue("恢复不得静默清空无效的已选专家团队",
+            assertTrue("恢复不得静默清空无效的已选群聊",
                 runCatching { repository.restoreBackup(prefs, invalidSelectedTeamBackup) }.isFailure)
             assertEquals("引用校验失败不得破坏原会话", "active-c1", dao.loadConversations().single().conversation.id)
         } finally {
@@ -596,19 +596,19 @@ class LocalBackupRoundTripTest {
 
             val unknownTeamMember = signedBackup { root ->
                 root.put("expert_teams_v1", JSONArray().put(
-                    JSONObject().put("id", "team-invalid-member").put("name", "无效团队")
-                        .put("description", "").put("members", JSONArray().put("文案官").put("不存在的专家"))
+                    JSONObject().put("id", "team-invalid-member").put("name", "无效群聊")
+                        .put("description", "").put("members", JSONArray().put("文案官").put("不存在的 Agent"))
                 ).toString())
             }
-            assertTrue("恢复不得静默过滤无效专家团队成员", runCatching { repository.restoreBackup(prefs, unknownTeamMember) }.isFailure)
+            assertTrue("恢复不得静默过滤无效群聊成员", runCatching { repository.restoreBackup(prefs, unknownTeamMember) }.isFailure)
 
             val longTeamName = signedBackup { root ->
                 root.put("expert_teams_v1", JSONArray().put(
-                    JSONObject().put("id", "team-long-name").put("name", "团队".repeat(21))
+                    JSONObject().put("id", "team-long-name").put("name", "群聊".repeat(21))
                         .put("description", "").put("members", JSONArray().put("文案官").put("选题狐"))
                 ).toString())
             }
-            assertTrue("恢复不得静默截断专家团队名称", runCatching { repository.restoreBackup(prefs, longTeamName) }.isFailure)
+            assertTrue("恢复不得静默截断群聊名称", runCatching { repository.restoreBackup(prefs, longTeamName) }.isFailure)
 
             val nonStringMessageVersion = signedBackup { root ->
                 val rows = root.getJSONArray("conversations_v1")

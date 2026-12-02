@@ -33,7 +33,7 @@ import org.junit.Test
  *
  * 走查链：首开直达主界面 → 点顶栏名字胶囊进主助手资料页（不是设置）→ 抽屉底部进设置
  * → 设置进模型列表 → 给 DeepSeek 填一把假 Key 并保存 → 确认语音/视频模型 Key 入口都在
- * → 回主界面开抽屉，确认无预置专家、主助手名字无后缀。
+ * → 回主界面开抽屉，确认无预置 Agent、主助手名字无后缀。
  *
  * 吉祥物动效不由本测试重复验证：MascotAnimationFrameDiffTest 已有两帧差覆盖。
  * 截图用 Compose captureToImage（仓库已有先例，不引新依赖；拍的是应用内容，不含系统状态栏），
@@ -245,7 +245,7 @@ class SelfExperienceWalkthroughTest {
         composeRule.onNodeWithText("‹ 返回", substring = false).performScrollTo().performClick()
         waitForText("长按说话，轻触输入")
 
-        // f. 抽屉：无预置专家，主助手行名字无「（主助手）」后缀。
+        // f. 抽屉：无预置 Agent，主助手行名字无「（主助手）」后缀。
         // #1929 同款：抽屉测试里点「菜单」的 performClick 同轮静默失效，改走 performSemanticsAction。
         composeRule.onNodeWithContentDescription("菜单").performSemanticsAction(SemanticsActions.OnClick)
         waitForContentDescription("主助手对话")
@@ -253,7 +253,7 @@ class SelfExperienceWalkthroughTest {
         composeRule.onAllNodesWithText("文案官", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("选题狐", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("代码佬", substring = false).assertCountEquals(0)
-        composeRule.onAllNodesWithText("我的专家", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("我的 Agent", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("（主助手）", substring = false).assertCountEquals(0)
         assertTrue(
             "抽屉主助手行应显示默认名「小轩」",

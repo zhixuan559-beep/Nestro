@@ -20,7 +20,7 @@ import org.junit.Test
 
 /**
  * 改版第 c 步：资料页（设计图 03）——顶栏名字胶囊进，各组齐全、行点得进。
- * 真机回归第 2 轮：资料页只放助手相关的行（名字、模型与用量、专家、技能、应用、电话、
+ * 真机回归第 2 轮：资料页只放助手相关的行（名字、模型与用量、Agent、技能、应用、电话、
  * 电脑、自动化、文件、最近对话、项目空间）；记忆、自动备份、设置是软件级的，全部归设置页，
  * 资料页里不许再出现；改名入口在资料页「名字」行。
  */
@@ -31,10 +31,10 @@ class ProfilePageTest {
     @Test
     fun profilePageListsAssistantSectionsAndNavigatesToExperts() {
         composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        // 资料页各组都在：名字、模型与用量、专家、技能、应用、电话、电脑、自动化、文件。
+        // 资料页各组都在：名字、模型与用量、Agent、技能、应用、电话、电脑、自动化、文件。
         composeRule.onNodeWithText("名字", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("模型与用量", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("专家", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Agent", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("技能", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("应用", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("电话", substring = false).performScrollTo().assertIsDisplayed()
@@ -47,14 +47,14 @@ class ProfilePageTest {
         composeRule.onAllNodesWithText("记忆", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("自动备份", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(0)
-        // 点「专家」行进专家页。
-        composeRule.onNodeWithText("专家", substring = false).performScrollTo().performClick()
+        // 点「Agent」行进 Agent 页。
+        composeRule.onNodeWithText("Agent", substring = false).performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
-                composeRule.onNodeWithText("专家与专家团", substring = false).assertIsDisplayed()
+                composeRule.onNodeWithText("Agent 与群聊", substring = false).assertIsDisplayed()
             }.isSuccess
         }
-        composeRule.onNodeWithText("专家与专家团", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("Agent 与群聊", substring = false).assertIsDisplayed()
     }
 
     @Test

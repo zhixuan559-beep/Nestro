@@ -100,18 +100,18 @@ class NestroWindowSizeTest {
                 }
                 composeRule.onNodeWithText(pageTitle, substring = false).assertIsDisplayed()
             }
-            // 专家页改走顶栏名字胶囊 → 资料页 →「专家」行（第 c 步）。
+            // Agent 页改走顶栏名字胶囊 → 资料页 →「Agent」行（第 c 步）。
             // 名字胶囊也在主内容里，同样要等抽屉关后的重新挂载。
             waitForNodeWithContentDescription("打开资料页")
             composeRule.onNodeWithContentDescription("打开资料页").performClick()
-            composeRule.onNodeWithText("专家", substring = false).performScrollTo().performClick()
+            composeRule.onNodeWithText("Agent", substring = false).performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 runCatching {
-                    composeRule.onNodeWithText("专家与专家团", substring = false).assertIsDisplayed()
+                    composeRule.onNodeWithText("Agent 与群聊", substring = false).assertIsDisplayed()
                 }.isSuccess
             }
-            composeRule.onNodeWithText("专家与专家团", substring = false).assertIsDisplayed()
+            composeRule.onNodeWithText("Agent 与群聊", substring = false).assertIsDisplayed()
         }
     }
 
@@ -187,7 +187,7 @@ class NestroWindowSizeTest {
     // 搜索钮 top = 状态栏高 + 12dp；真机全面屏时 statusBarsPadding 同样把它顶到
     // 状态栏高之下，同一断言在两种窗口模式下都成立。
     // 钉底断言：设置行 bottom 应落在窗口底部 80dp 以内（手势条＋16dp 垫底，允差放足）；
-    // 旧布局里设置行跟在专家列表后面，短列表时只到半屏高，必然失败。
+    // 旧布局里设置行跟在 Agent 列表后面，短列表时只到半屏高，必然失败。
     @Test(timeout = 300_000)
     fun drawerTopStaysBelowStatusBarAndBottomActionsStayPinned() {
         var contentView: View? = null
@@ -201,7 +201,7 @@ class NestroWindowSizeTest {
         // 的成例改走 performSemanticsAction 直调合并节点的 OnClick，绕开命中测试。
         composeRule.onNodeWithContentDescription("菜单").performSemanticsAction(SemanticsActions.OnClick)
         // 抽屉开合是 if/else 二选一：等主助手行出现再断言，避免动画时序抖动。
-        // （第三轮第 3 项：预置专家已删，专家为空时「我的专家」标题不再出现，改等主助手行。）
+        // （第三轮第 3 项：预置 Agent 已删，Agent 为空时「我的 Agent」标题不再出现，改等主助手行。）
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
                 composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
