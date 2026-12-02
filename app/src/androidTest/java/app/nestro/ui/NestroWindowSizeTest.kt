@@ -137,6 +137,9 @@ class NestroWindowSizeTest {
                 }.isSuccess
             }
             composeRule.onNodeWithText("Agent 与群聊", substring = false).assertIsDisplayed()
+            // #1987 同款：Agent 页看完也要回主界面——下一尺寸第一站「小轩」等「菜单」，
+            // 子页无顶栏（P1-B），不回就 30 秒超时；每站回主界面的规矩同样适用这一站。
+            backToChat()
         }
     }
 
