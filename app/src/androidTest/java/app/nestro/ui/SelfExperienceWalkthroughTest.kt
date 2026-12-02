@@ -33,7 +33,8 @@ import org.junit.Test
  *
  * 走查链：首开直达主界面 → 点顶栏名字胶囊进主助手资料页（不是设置）→ 抽屉底部进设置
  * → 设置进模型列表 → 给 DeepSeek 填一把假 Key 并保存 → 确认语音/视频模型 Key 入口都在
- * → 回主界面开抽屉，确认无预置 Agent、主助手名字无后缀。
+ * → 回主界面开抽屉，确认无预置 Agent、主助手名字无后缀 → 抽屉「＋」菜单确认创建 Agent/创建群聊。
+ * 沿途断言第四轮三处 P1 回归：设置/模型页无「尚未配置模型」悬浮条、无主界面顶栏；抽屉约 3/4 宽。
  *
  * 吉祥物动效不由本测试重复验证：MascotAnimationFrameDiffTest 已有两帧差覆盖。
  * 截图用 Compose captureToImage（仓库已有先例，不引新依赖；拍的是应用内容，不含系统状态栏），
@@ -171,6 +172,10 @@ class SelfExperienceWalkthroughTest {
         }
         waitForText("模型")
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
+        // 第四轮 P1-A：持久状态「尚未配置模型」不许再走悬浮条盖住列表行（旧版 03 图盖住了「记忆与备份」行）。
+        composeRule.onAllNodesWithText("尚未配置模型", substring = false).assertCountEquals(0)
+        // 第四轮 P1-B：子页整页化——设置页不许再有主界面顶栏（旧版 03 图顶栏仍在、电话键也在）。
+        composeRule.onAllNodesWithContentDescription("菜单").assertCountEquals(0)
         screenshot("03-settings")
         // 设置首层只有 7 行：记忆与备份在第二组；首层不许有 Key 直填区。
         composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().assertIsDisplayed()
@@ -182,6 +187,8 @@ class SelfExperienceWalkthroughTest {
         waitForText("语言模型")
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("DeepSeek", substring = false).assertIsDisplayed()
+        // 第四轮 P1-B：模型页同样整页化，不许再有主界面顶栏。
+        composeRule.onAllNodesWithContentDescription("菜单").assertCountEquals(0)
         screenshot("04-models")
 
         composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
@@ -259,6 +266,29 @@ class SelfExperienceWalkthroughTest {
             "抽屉主助手行应显示默认名「小轩」",
             composeRule.onAllNodesWithText("小轩", substring = false).fetchSemanticsNodes().isNotEmpty()
         )
+        // 第四轮 P1-C：手机抽屉约 3/4 宽、右侧留主界面——小轩卡片右缘不超过屏宽 75%
+        //（旧版全宽抽屉卡片右缘约 96%）。顶栏名字胶囊里也有「小轩」，取最靠左的那个节点才是抽屉行。
+        val drawerNameNode = composeRule.onAllNodesWithText("小轩", substring = false)
+            .fetchSemanticsNodes().minByOrNull { it.boundsInWindow.left }
+        assertTrue("抽屉里应有「小轩」行", drawerNameNode != null)
+        val rootWidthPx = composeRule.onRoot().fetchSemanticsNode().boundsInWindow.width
+        val drawerNameRightPx = drawerNameNode!!.boundsInWindow.right
+        assertTrue(
+            "抽屉小轩卡片右缘=${drawerNameRightPx}px 应小于屏宽 75%（${rootWidthPx * 0.75f}px），否则抽屉仍是全宽铺满",
+            drawerNameRightPx < rootWidthPx * 0.75f
+        )
         screenshot("07-drawer")
+
+        // g. 抽屉「＋」菜单：创建 Agent / 创建群聊文案在位（此前走查没点开过，补拍）。
+        // #1929 同款：圆钮的 performClick 偶发静默失效，改走 performSemanticsAction。
+        composeRule.onNodeWithContentDescription("新建").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("创建 Agent", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("创建群聊", substring = false).assertIsDisplayed()
+        screenshot("08-drawer-plus-menu")
+        // 收尾：返回键关抽屉，留干净状态。
+        composeRule.activityRule.scenario.onActivity { activity ->
+            activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
     }
 }
