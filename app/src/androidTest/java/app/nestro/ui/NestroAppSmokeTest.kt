@@ -433,19 +433,64 @@ class NestroAppSmokeTest {
         }
 
         // 无模型提示是 send 处理里同步追加的 ChatMessage；新会话只有两条消息，无需滚动即可见。
-        // 续诊（#1997）：发送已落地、提示却是同步追加的，30 秒等不到提示只剩两种可能——
-        // 慢模拟器上重组/滚动拖过 30 秒，或发送走了模型调用分支（配置非空）根本没追加提示。
-        // 等满 60 秒仍不见就带诊断失败：状态行、提示节点数、语义树快照，下一轮直接定位分支。
+        // 续诊（#1998）：60 秒等不到提示，且语义树显示列表已滚到 500/600——那是长列表，不是两条消息的新会话。
+        // 两种可能：① 提示在旧会话长列表底部、折叠线下未合成，performScrollTo 够不着它；
+        // ② 发送走了模型调用分支（配置非空）根本没追加提示。
+        // 下面的 Room 探针直接区分两者：提示已入库 = 分支跑过、只是显示侧没翻到；提示未入库 = 分支没跑。
+        // 配置探针只记 baseUrl/model 是否为空与 Key 是否为空，不记 Key 本身。
         val tipText =
             "还没有配置模型。进入「模型管理」，填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 Key。"
-        val tipShown = runCatching {
-            composeRule.waitUntil(timeoutMillis = 60_000) {
-                runCatching {
-                    composeRule.onNodeWithText(tipText).performScrollTo().assertIsDisplayed()
-                }.isSuccess
+        var roomProbeAfterSend = "未取到"
+        runCatching {
+            val prefs = composeRule.activity.getSharedPreferences("nestro_local", 0)
+            val activeId = prefs.getString("active_conversation_id", "").orEmpty()
+            val app = composeRule.activity.application as app.nestro.NestroApplication
+            var savedMessages = kotlinx.coroutines.runBlocking {
+                app.conversationPersistenceService.loadMessages(activeId)
             }
-            true
-        }.getOrDefault(false)
+            val deadline = System.currentTimeMillis() + 5_000
+            while ((savedMessages == null || savedMessages.isEmpty()) && System.currentTimeMillis() < deadline) {
+                Thread.sleep(500)
+                savedMessages = kotlinx.coroutines.runBlocking {
+                    app.conversationPersistenceService.loadMessages(activeId)
+                }
+            }
+            val saved = savedMessages.orEmpty()
+            val savedUserCount = saved.count { it.role == "user" && it.content.contains(userPrompt) }
+            val savedTipCount = saved.count { it.content.contains("还没有配置模型") }
+            roomProbeAfterSend = "当前会话id=$activeId，Room记录在场=${savedMessages != null}，保存消息数=${saved.size}，" +
+                "用户消息已保存=$savedUserCount，提示已保存=$savedTipCount"
+        }.onFailure { roomProbeAfterSend = "探针失败：${it.message}" }
+        var configProbe = "未取到"
+        runCatching {
+            val prefs = composeRule.activity.getSharedPreferences("nestro_local", 0)
+            val repo = app.nestro.model.ModelConfigurationRepository(composeRule.activity.applicationContext)
+            val activeConfig = repo.readActiveConfig()
+            configProbe = "active配置：baseUrl非空=${activeConfig.baseUrl.isNotBlank()}，model=${activeConfig.model}，" +
+                "apiKey非空=${activeConfig.apiKey.isNotBlank()}；active_model_registry_id=" +
+                (prefs.getString("active_model_registry_id", "") ?: "") +
+                "，active_model_profile_id=" + (prefs.getString("active_model_profile_id", "") ?: "")
+        }.onFailure { configProbe = "探针失败：${it.message}" }
+        // 等提示：每轮先试 performScrollTo，找不到就把列表滑到底再试——
+        // 提示若在长列表底部未合成，滑到底才能把它合成进树；总预算仍是 60 秒。
+        var tipShown = false
+        val tipDeadline = System.currentTimeMillis() + 60_000
+        while (!tipShown && System.currentTimeMillis() < tipDeadline) {
+            tipShown = runCatching {
+                composeRule.waitUntil(timeoutMillis = 5_000) {
+                    runCatching {
+                        composeRule.onNodeWithText(tipText).performScrollTo().assertIsDisplayed()
+                    }.isSuccess
+                }
+                true
+            }.getOrDefault(false)
+            if (!tipShown && System.currentTimeMillis() < tipDeadline) {
+                runCatching {
+                    composeRule.onRoot().performTouchInput { swipeUp() }
+                    composeRule.waitForIdle()
+                }
+            }
+        }
         if (!tipShown) {
             val statusShown = composeRule.onAllNodesWithText("请先配置模型 API")
                 .fetchSemanticsNodes().isNotEmpty()
@@ -459,7 +504,8 @@ class NestroAppSmokeTest {
             }.getOrDefault("树快照失败")
             throw AssertionError(
                 "无模型提示 60 秒未出现：无模型状态行=$statusShown，提示节点数=$tipNodeCount，" +
-                    "未合并树提示节点数=$tipNodeCountUnmerged；语义树：$treeDump"
+                    "未合并树提示节点数=$tipNodeCountUnmerged；Room探针：$roomProbeAfterSend；" +
+                    "配置探针：$configProbe；语义树：$treeDump"
             )
         }
         // 续诊（#1854 attempt 2）：首个 waitUntil 已见过提示显示，但紧跟的单次 assertIsDisplayed 仍撞上
