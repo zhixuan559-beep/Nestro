@@ -46,9 +46,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.nestro.data.ArtifactStore
+import app.nestro.ui.theme.NestroTypeScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -136,9 +136,9 @@ internal fun ProfilePage(
                     Text(
                         assistantName,
                         color = Ink,
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        style = NestroTypeScale.pageTitle
                     )
-                    Text("你的主助手 · 本机运行", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("你的主助手 · 本机运行", color = Muted, style = NestroTypeScale.secondary)
                 }
                 Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
             }
@@ -265,11 +265,11 @@ private fun ProfileRow(icon: ImageVector, title: String, value: String?, onClick
             Text(
                 title,
                 color = Ink,
-                style = MaterialTheme.typography.bodyLarge,
+                style = NestroTypeScale.rowTitle,
                 modifier = Modifier.weight(1f)
             )
             if (value != null) {
-                Text(value, color = Muted, style = MaterialTheme.typography.bodyMedium)
+                Text(value, color = Muted, style = NestroTypeScale.value)
             }
             Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
         }
