@@ -196,7 +196,13 @@ class VoiceInputPermissionFlowTest {
         }
         composeRule.waitForIdle()
 
-        clickAllowOnPermissionDialog(device)
+        clickAllowOnPermissionDialog(device) {
+            composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
+                down(center)
+                up()
+            }
+            composeRule.waitForIdle()
+        }
 
         // 授权后自动开始识别，无需第二按；CI 模拟器无识别服务，应出现可见提示。
         // #1963 attempt 2 教训：授权结果是系统侧异步投递的，clickAllow 返回后
@@ -225,14 +231,46 @@ class VoiceInputPermissionFlowTest {
         )
     }
 
-    private fun clickAllowOnPermissionDialog(device: UiDevice) {
+    private fun clickAllowOnPermissionDialog(device: UiDevice, onPressMic: () -> Unit) {
         val candidates = listOf(
             "While using the app",
             "Allow",
             "仅在使用该应用时",
             "仅在使用时",
-            "允许"
+            "允许",
+            // 兜底：API 30 弹窗另有「仅限这一次」选项，排最后——主候选在时绝不点它。
+            "Only this time",
+            "仅限这一次"
         )
+        // #1988 教训（勿改回纯文本轮询）：弹窗本身准时出现并显示（logcat：
+        // GrantPermissionsActivity 06:58:47 Displayed，到 06:59:13 才被重建的
+        // EmptyActivity 挤下前台），但 UiAutomator 的无障碍树整 30 秒都看不见它——
+        // 5 个候选＋包名检查全是 false，253 次 UiObject 查询全是 "Waiting 0ms"，
+        // system_server 全程 monitor contention。也就是说「弹窗没出现」和
+        // 「树没刷出来」在旧写法里无法区分。改成两段式：
+        // 第一段不依赖无障碍树——等前台包名变成 permissioncontroller（ActivityManager
+        // 侧信号），10 秒不到且仍在自家应用里就再按一次麦克风（补一次可能丢了的发起），
+        // 再等 10 秒；第二段再用 waitForExists 逐候选轮询 30 秒（它内部反复取树，
+        // 比单次 exists() 更能扛住瞬时取树失败）。失败时把窗口树快照写进报错，
+        // 下次一眼分清是「弹窗真没来」还是「树又瞎了」。
+        val foregroundDeadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < foregroundDeadline &&
+            device.currentPackageName != "com.android.permissioncontroller"
+        ) {
+            Thread.sleep(500)
+        }
+        if (device.currentPackageName != "com.android.permissioncontroller") {
+            val pkg = device.currentPackageName
+            if (pkg == null || pkg.startsWith("app.nestro")) {
+                onPressMic()
+                val secondDeadline = SystemClock.uptimeMillis() + 10_000
+                while (SystemClock.uptimeMillis() < secondDeadline &&
+                    device.currentPackageName != "com.android.permissioncontroller"
+                ) {
+                    Thread.sleep(500)
+                }
+            }
+        }
         // #1947 attempt 2 教训：旧写法是每候选顺序等 5 秒——弹窗若在 "Allow" 的
         // 5 秒窗口之后才出现（负重模拟器上 system_server 卡顿，attempt 1 已见 livelock），
         // 即使弹窗明明在屏幕上也不会再回头查 "Allow"，直接报错。改成全部候选轮询
@@ -241,12 +279,11 @@ class VoiceInputPermissionFlowTest {
         while (SystemClock.uptimeMillis() < deadline) {
             for (text in candidates) {
                 val node = device.findObject(UiSelector().textContains(text))
-                if (node.exists()) {
+                if (node.waitForExists(500)) {
                     node.click()
                     return
                 }
             }
-            Thread.sleep(500)
         }
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
@@ -256,9 +293,15 @@ class VoiceInputPermissionFlowTest {
         ).exists()
         val denyVisible = device.findObject(UiSelector().textContains("Deny")).exists() ||
             device.findObject(UiSelector().textContains("拒绝")).exists()
+        val dumpSnippet = runCatching {
+            val dumpFile = java.io.File(context.cacheDir, "permission-dialog-dump.xml")
+            device.dumpWindowHierarchy(dumpFile)
+            dumpFile.readText().take(1500)
+        }.getOrDefault("<窗口树快照失败>")
         error(
             "系统权限弹窗未出现允许按钮（30s 轮询）：已授权=$granted，" +
-                "权限弹窗窗口=$controllerWindow，拒绝按钮可见=$denyVisible"
+                "权限弹窗窗口=$controllerWindow，拒绝按钮可见=$denyVisible，" +
+                "当前前台包=${device.currentPackageName}，窗口树=$dumpSnippet"
         )
     }
 }
