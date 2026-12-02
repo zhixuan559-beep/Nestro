@@ -35,10 +35,10 @@ internal class ChatRequestContextAssembler(
         requestHistory: List<ChatMessage>,
         baseSystemContext: String
     ): ChatRequestContextAssembly {
-        // These stores are independent. Run only the retrievals selected by policy,
-        // concurrently, and keep the final context order deterministic.
+        // 历史对话召回仍按词组门控；用户记忆召回常开（第五轮）——本地 BM25 已有界
+        // （每项目上限 200 条、取前 6 条 ≤2600 字），不增加模型调用；偏好必须在
+        // 普通提问里也能被想起来，不再按「我的偏好」等词组门控。
         val recallEnabled = ChatContextRetrievalPolicy.shouldRetrieveConversation(prompt)
-        val userMemoryEnabled = ChatContextRetrievalPolicy.shouldRetrieveUserMemory(prompt)
         val recallQuery = requestHistory.takeLast(8)
             .joinToString("\n") { it.content.take(500) }
             .take(2_400)
@@ -54,7 +54,7 @@ internal class ChatRequestContextAssembler(
         } else ""
         val cacheKey = UserMemoryStore.fingerprint(buildString {
             append(projectId).append('|').append(conversationId).append('|')
-            append(prompt).append('|').append(recallEnabled).append('|').append(userMemoryEnabled).append('|')
+            append(prompt).append('|').append(recallEnabled).append('|')
             append(baseSystemContext).append('|').append(recallQuery).append('|').append(userMemoryQuery).append('|')
             append(memoryVersion(projectId)).append('|').append(recallCorpusVersion)
         })
@@ -68,12 +68,13 @@ internal class ChatRequestContextAssembler(
             val recallTask = if (recallEnabled) async {
                 retrieveMemory(projectId, conversationId, recallQuery)
             } else null
-            val userMemoryTask = if (userMemoryEnabled) async {
+            // 用户记忆每次都召回（第五轮常开）：本地有界查询，无模型调用。
+            val userMemoryTask = async {
                 retrieveUserMemory(projectId, userMemoryQuery)
-            } else null
+            }
 
             val recall = recallTask?.await() ?: ConversationRecallResult("", emptyList())
-            val memoryContext = userMemoryTask?.await().orEmpty()
+            val memoryContext = userMemoryTask.await()
             val systemContext = listOf(
                 baseSystemContext,
                 recall.context,
