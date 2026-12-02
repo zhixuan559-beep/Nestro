@@ -2,6 +2,7 @@ package app.nestro.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -196,7 +197,12 @@ class VoiceInputPermissionFlowTest {
         }
         composeRule.waitForIdle()
 
-        clickAllowOnPermissionDialog(device) {
+        clickAllowOnPermissionDialog(
+            device,
+            isAutoStarted = {
+                lastStatus.get()?.contains("没有可用的语音识别服务") == true
+            }
+        ) {
             composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
                 down(center)
                 up()
@@ -231,7 +237,11 @@ class VoiceInputPermissionFlowTest {
         )
     }
 
-    private fun clickAllowOnPermissionDialog(device: UiDevice, onPressMic: () -> Unit) {
+    private fun clickAllowOnPermissionDialog(
+        device: UiDevice,
+        isAutoStarted: () -> Boolean,
+        onPressMic: () -> Unit,
+    ) {
         val candidates = listOf(
             "While using the app",
             "Allow",
@@ -285,6 +295,11 @@ class VoiceInputPermissionFlowTest {
                 }
             }
         }
+        // 第三段（#1990，第 3 次同签名失败，成模式）：前两段都走同一条无障碍树信号，
+        // 树瞎了就全瞎——本轮弹窗明明在屏上（logcat：GrantPermissionsActivity 08:03:11
+        // Displayed，直到测试放弃的 08:04:03 才被挤下前台），但 UiAutomator 52 秒都看不见它。
+        // 兜底改走系统侧 ground truth（dumpsys），见 trySystemGrantFallback。
+        if (trySystemGrantFallback(device, onPressMic, isAutoStarted)) return
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -303,5 +318,63 @@ class VoiceInputPermissionFlowTest {
                 "权限弹窗窗口=$controllerWindow，拒绝按钮可见=$denyVisible，" +
                 "当前前台包=${device.currentPackageName}，窗口树=$dumpSnippet"
         )
+    }
+
+    /**
+     * #1990 兜底：弹窗在屏上、无障碍树却瞎了时的第三段。先用 dumpsys 确认授权弹窗
+     * 真的是正前台 Activity（系统侧信号，不走无障碍树）；是，就用 UiAutomation
+     * 直接授权（与类内 grantRecordAudio 同一路，授权不杀进程），等弹窗自行消失，
+     * 仍在就按一次返回键；随后若授权回调已自动开始识别就直接返回，否则补按一次
+     * 麦克风（此时已授权，点按直通 startRecognition；生产侧 ON_RESUME 会刷新
+     * hasPermission）。dumpsys 也看不到弹窗时返回 false，调用方按原报错抛错——
+     * 「弹窗真没弹」仍会红，不会把产品 bug 掩过去。返回 true 表示已处理完。
+     */
+    private fun trySystemGrantFallback(
+        device: UiDevice,
+        onPressMic: () -> Unit,
+        isAutoStarted: () -> Boolean,
+    ): Boolean {
+        if (!isPermissionDialogResumed()) return false
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.grantRuntimePermission("app.nestro", Manifest.permission.RECORD_AUDIO)
+        // 等弹窗自行消失；仍在就按一次返回键再等。
+        val goneDeadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < goneDeadline && isPermissionDialogResumed()) {
+            Thread.sleep(500)
+        }
+        if (isPermissionDialogResumed()) {
+            device.pressBack()
+            val backDeadline = SystemClock.uptimeMillis() + 5_000
+            while (SystemClock.uptimeMillis() < backDeadline && isPermissionDialogResumed()) {
+                Thread.sleep(500)
+            }
+        }
+        // 授权回调若已投递，识别已自动开始，不用再按（真机上有识别服务时，再按会把聆听按停）。
+        val startedDeadline = SystemClock.uptimeMillis() + 5_000
+        while (SystemClock.uptimeMillis() < startedDeadline && !isAutoStarted()) {
+            Thread.sleep(250)
+        }
+        if (!isAutoStarted()) {
+            onPressMic()
+        }
+        return true
+    }
+
+    /** dumpsys 看授权弹窗是不是正前台 Activity（系统侧信号，不走无障碍树）。 */
+    private fun isPermissionDialogResumed(): Boolean {
+        val output = runDumpsys("dumpsys activity activities")
+        if (output.isEmpty()) return false
+        val resumedLine = output.lines().firstOrNull { it.contains("mResumedActivity") }
+        if (resumedLine != null) return resumedLine.contains("GrantPermissionsActivity")
+        // 兜底：dumpsys 格式有变、找不到正前台行时，退化为栈内是否存在该 Activity。
+        return output.contains("GrantPermissionsActivity")
+    }
+
+    private fun runDumpsys(command: String): String {
+        return runCatching {
+            val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+            val pfd = automation.executeShellCommand(command)
+            ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
+        }.getOrDefault("")
     }
 }
