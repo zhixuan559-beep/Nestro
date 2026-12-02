@@ -59,7 +59,7 @@ import app.nestro.data.ModelUsageStatsCodec
 import app.nestro.data.ChatRequestPolicy
 import app.nestro.data.VoiceMessageMarker
 import app.nestro.speech.AndroidTextToSpeechController
-import app.nestro.data.ChatContextRetrievalPolicy
+import app.nestro.data.ResidentAssistantCore
 import app.nestro.data.ChatExecutionAuthorization
 import app.nestro.data.CapabilityRegistryStore
 import app.nestro.data.SkillDependencyResolver
@@ -1806,7 +1806,9 @@ fun NestroApp(initialPage: String = "home") {
             ChatRequestStateStore.save(prefs, assistantId, requestConversationId, requestProjectId, prompt, "", requestStartedAt)
             val requestExpertProfile = requestExpertProfiles[requestSelectedExpert]?.takeIf { requestExecutionAuthorization.taskModeEnabled && it.enabled && requestExecutionAuthorization.selectedTeamId.isBlank() }
             val baseSystemContext = listOf(
-                if (ChatContextRetrievalPolicy.shouldRetrieveUserMemory(prompt)) "全局记忆（按需召回，仅作为用户背景参考）：\n" + globalMemory.take(1600) else "",
+                // 第五轮：出厂常驻核固定前置——小轩出厂就带人格、说话方式与记忆骨架。
+                ResidentAssistantCore.build(assistantDisplayName),
+                if (globalMemory.isNotBlank()) "全局记忆（用户自己记下的背景资料，回答时优先参考）：\n" + globalMemory.take(1600) else "",
                 if (requestExecutionAuthorization.taskModeEnabled && requestExecutionAuthorization.selectedTeamId.isBlank() && requestExpertProfiles[requestSelectedExpert]?.enabled != false) requestExpertPrompts[requestSelectedExpert].orEmpty().ifBlank { ExpertTeamDefaults.rolePrompt(selectedExpert) } else "",
                 if (requestExecutionAuthorization.taskModeEnabled && requestExecutionAuthorization.selectedTeamId.isBlank()) ExpertProfileCodec.skillContext(requestExpertProfiles[requestSelectedExpert], requestSkills, requestDisabledSkills, skillMetadata) else "",
                 requestProjectInstructions,
@@ -1880,6 +1882,7 @@ fun NestroApp(initialPage: String = "home") {
                 val singleExpertProfile = singleExpertName?.let { requestExpertProfiles[it] }
                 val singleExpertOutput = if (singleExpertName != null && singleExpertProfile != null) {
                     val expertSystemContext = singleExpertSystemContext(
+                        singleExpertName,
                         requestExpertPrompts[singleExpertName].orEmpty().ifBlank { ExpertTeamDefaults.rolePrompt(singleExpertName) },
                         ExpertProfileCodec.skillContext(singleExpertProfile, requestSkills, requestDisabledSkills, skillMetadata),
                         requestProjectInstructions
@@ -6702,9 +6705,12 @@ internal fun shouldRunSingleExpertIndependently(
     expertEnabled: Boolean
 ): Boolean = expertName != "通用助手" && taskModeEnabled && selectedTeamId.isBlank() && expertEnabled
 
-/** P0 #4：单 Agent 独立调用用的系统上下文——角色提示词＋专属技能＋项目指令。 */
-internal fun singleExpertSystemContext(rolePrompt: String, skillContext: String, projectInstructions: String): String =
-    listOf(rolePrompt, skillContext, projectInstructions).filter { it.isNotBlank() }.joinToString("\n\n")
+/** P0 #4：单 Agent 独立调用用的系统上下文——出厂常驻核＋角色提示词＋专属技能＋项目指令。 */
+/** 第五轮：Agent 与主助手共用同一副骨架，人格由角色提示词（创建时那一句话）定，骨架与人格分开；名字为空时不前置骨架，不错认身份。 */
+internal fun singleExpertSystemContext(assistantName: String, rolePrompt: String, skillContext: String, projectInstructions: String): String {
+    val residentCore = if (assistantName.isBlank()) "" else ResidentAssistantCore.build(assistantName)
+    return listOf(residentCore, rolePrompt, skillContext, projectInstructions).filter { it.isNotBlank() }.joinToString("\n\n")
+}
 
 /** P0 #4：主模型收到的 Agent 独立成果段——供整合、核验并交付，不是角色扮演台词。 */
 internal fun singleExpertResultSection(expertName: String, output: String): String =
