@@ -204,11 +204,23 @@ class VoiceInputPermissionFlowTest {
         // binder 结果，裸断言会撞上这个窗口（本轮从测试开始到断言失败共 16 秒，
         // 弹窗本身在负重模拟器上就晚到）。改成轮询等状态，10 秒内到都算过；
         // 超时再断言，断言带实际状态，方便下次定位。
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            lastStatus.get()?.contains("没有可用的语音识别服务") == true
+        // #1975 教训：10 秒还是不够——本轮 waitUntil(10_000) 在 207 行超时，
+        // 授权回调在负重模拟器上的投递就是能超过 10 秒（同轮套件 25 分钟跑满，
+        // 199/200 通过，生产语音链未动、#1965 同款已绿）。改成手动轮询 30 秒
+        // （与弹窗轮询窗口对齐），且不用 waitUntil——它超时只抛裸超时异常，
+        // 到不了带实际状态的断言；手动轮询超时时断言带「实际状态＋是否真已授权」，
+        // 下次一眼分清是「授权丢了」还是「回调来得慢」。
+        val statusDeadline = SystemClock.uptimeMillis() + 30_000
+        while (SystemClock.uptimeMillis() < statusDeadline &&
+            lastStatus.get()?.contains("没有可用的语音识别服务") != true
+        ) {
+            Thread.sleep(250)
         }
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
         assertTrue(
-            "授权后自动开始识别应提示无识别服务，实际状态=${lastStatus.get()}",
+            "授权后自动开始识别应提示无识别服务，实际状态=${lastStatus.get()}，已授权=$granted",
             lastStatus.get()?.contains("没有可用的语音识别服务") == true
         )
     }
