@@ -7,7 +7,8 @@ import androidx.compose.ui.unit.sp
 
 /**
  * 第四轮第 3 项③（字体美化，round4-rev 修正版效果图定版）：
- * 全软件唯一的字阶来源。设置页带头用，后续抽屉/主界面/资料页逐屏接过来。
+ * 全软件唯一的字阶来源。设置页、抽屉、主界面、资料页已接上；
+ * 其余页（工作流、Agent 页、日历、共建工作台等）仍走 Material 默认字阶，后续逐屏再接。
  *
  * 字体：不打包字体文件。Android 系统默认无衬线字体渲染中文时走 Noto Sans CJK SC，
  * 与效果图 pin 的 "Noto Sans CJK SC" 同源；FontFamily.SansSerif 即系统默认无衬线。
