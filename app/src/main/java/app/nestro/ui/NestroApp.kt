@@ -100,6 +100,7 @@ import app.nestro.data.UserMemoryEntity
 import app.nestro.data.UserMemoryExportCodec
 import app.nestro.data.KnowledgeEmbeddingModelManager
 import app.nestro.ui.VoiceInputButton
+import app.nestro.ui.theme.NestroTypeScale
 
 import android.content.Context
 import android.net.Uri
@@ -215,8 +216,8 @@ private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = Ink, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(title, color = Ink, style = NestroTypeScale.rowTitle)
+            Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
         }
         Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
     }
@@ -231,7 +232,7 @@ private fun SettingsGroupLabel(text: String) {
     Text(
         text,
         color = Muted,
-        style = MaterialTheme.typography.labelMedium,
+        style = NestroTypeScale.groupLabel,
         modifier = Modifier.padding(start = 4.dp)
     )
 }
@@ -277,14 +278,14 @@ private fun SettingsGroupRow(icon: ImageVector, title: String, value: String?, o
             Text(
                 title,
                 color = Ink,
-                style = MaterialTheme.typography.bodyLarge,
+                style = NestroTypeScale.rowTitle,
                 modifier = Modifier.weight(1f)
             )
             if (value != null) {
                 Text(
                     value,
                     color = Muted,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = NestroTypeScale.value,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3910,8 +3911,8 @@ fun NestroApp(initialPage: String = "home") {
                         "settings" -> {
                             // 第三轮第 5 项（效果图 14）：设置页走卡片语言——浅灰底＋白色大圆角卡片。
                             Column(Modifier.weight(1f).fillMaxWidth().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                                Text("设置", color = Ink, style = MaterialTheme.typography.headlineSmall)
-                                Text("免注册、本地优先。模型 API 由你自行配置；不需要 Nestro 账号。", color = Muted)
+                                Text("设置", color = Ink, style = NestroTypeScale.pageTitle)
+                                Text("免注册、本地优先。模型 API 由你自行配置；不需要 Nestro 账号。", color = Muted, style = NestroTypeScale.secondary)
                                 // 改版第 c 步（设计意见底稿第 5 条）：设置只分两层，第一层是卡片式 4 组 7 行日常项；
                                 // 模型与已连接的服务走已有页面，手机控制/记忆与备份/外观与语言/虚拟形象/关于在本页展开第二层。
                                 if (settingsDetail != null) {
@@ -3980,7 +3981,7 @@ fun NestroApp(initialPage: String = "home") {
                                     "phone" -> {
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text("系统默认助手", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                                Text("系统默认助手", color = Ink, style = NestroTypeScale.rowTitle)
                                                 val assistantAvailable = app.nestro.phone.AndroidAssistantRoleSupport.isAvailable(context)
                                                 val assistantHeld = app.nestro.phone.AndroidAssistantRoleSupport.isHeld(context)
                                                 Text(
@@ -3989,7 +3990,7 @@ fun NestroApp(initialPage: String = "home") {
                                                         assistantAvailable -> "可向 Android 请求系统助手角色；是否可用由系统角色管理器和设备厂商决定。"
                                                         else -> "当前系统未开放系统助手角色，仍可通过 Nestro 应用内聊天入口使用。"
                                                     },
-                                                    color = Muted, style = MaterialTheme.typography.bodySmall
+                                                    color = Muted, style = NestroTypeScale.secondary
                                                 )
                                                 Button(
                                                     enabled = assistantAvailable && !assistantHeld,
@@ -4008,11 +4009,11 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                     }
                                     "backup" -> {
-                                        Text("本地备份可迁移会话与 Agent 配置。API Key 由当前设备的 Android Keystore 保护，不会写入备份。", color = Muted)
+                                        Text("本地备份可迁移会话与 Agent 配置。API Key 由当前设备的 Android Keystore 保护，不会写入备份。", color = Muted, style = NestroTypeScale.secondary)
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                Text("本地数据备份", color = Ink, style = MaterialTheme.typography.titleMedium)
-                                                Text("包含本机完整会话与消息、项目空间、知识库文档索引与文本片段、全局及项目记忆、模型配置元数据、Agent/群聊、技能、工作流和 Phone Agent 记录。API Key 不进入备份，迁移设备后需重新配置。备份带完整性校验，请保存到安全位置。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                Text("本地数据备份", color = Ink, style = NestroTypeScale.rowTitle)
+                                                Text("包含本机完整会话与消息、项目空间、知识库文档索引与文本片段、全局及项目记忆、模型配置元数据、Agent/群聊、技能、工作流和 Phone Agent 记录。API Key 不进入备份，迁移设备后需重新配置。备份带完整性校验，请保存到安全位置。", color = Muted, style = NestroTypeScale.body)
                                                 Button(onClick = {
                                                     val name = "Nestro-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
                                                     exportBackupLauncher.launch(name)
@@ -4022,7 +4023,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.fillMaxWidth()) {
                                                     Text("从备份恢复")
                                                 }
-                                                Text(backupStatus, color = if (backupStatus.startsWith("恢复失败") || backupStatus.startsWith("导出失败")) MaterialTheme.colorScheme.error else Muted, style = MaterialTheme.typography.bodySmall)
+                                                Text(backupStatus, color = if (backupStatus.startsWith("恢复失败") || backupStatus.startsWith("导出失败")) MaterialTheme.colorScheme.error else Muted, style = NestroTypeScale.secondary)
                                             }
                                         }
                                         // 真机回归第 2 轮：自动备份是软件级的，开关从资料页搬到这里（全自动，默认开）。
@@ -4033,8 +4034,8 @@ fun NestroApp(initialPage: String = "home") {
                                                 horizontalArrangement = Arrangement.spacedBy(13.dp)
                                             ) {
                                                 Column(Modifier.weight(1f)) {
-                                                    Text("自动备份", color = Ink, style = MaterialTheme.typography.bodyLarge)
-                                                    Text("每天一次写进本机私有目录", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                    Text("自动备份", color = Ink, style = NestroTypeScale.rowTitle)
+                                                    Text("每天一次写进本机私有目录", color = Muted, style = NestroTypeScale.secondary)
                                                 }
                                                 Switch(
                                                     checked = autoBackupEnabled,
@@ -4051,7 +4052,7 @@ fun NestroApp(initialPage: String = "home") {
                                     }
                                     "appearance" -> {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text("外观", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                            Text("外观", color = Ink, style = NestroTypeScale.rowTitle)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 FilterChip(
                                                     selected = appearanceMode == "system",
@@ -4090,9 +4091,9 @@ fun NestroApp(initialPage: String = "home") {
                                     "mascot" -> {
                                         // 改版第 f 步（设计图 13）：虚拟形象 › 显示大小——只列文字选项，不放图或名字预览；
                                         // 形象默认卡皮巴拉，可上传自己的造型图（只存本机，不上传云端）。
-                                        Text("虚拟形象", color = Ink, style = MaterialTheme.typography.titleMedium)
-                                        Text("卡皮巴拉住在顶栏中间的圆框里，这里只选大小。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                        Text("显示大小", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                        Text("虚拟形象", color = Ink, style = NestroTypeScale.rowTitle)
+                                        Text("卡皮巴拉住在顶栏中间的圆框里，这里只选大小。", color = Muted, style = NestroTypeScale.secondary)
+                                        Text("显示大小", color = Ink, style = NestroTypeScale.rowTitle)
                                         MascotDisplaySize.values().forEach { option ->
                                             SettingsRow(
                                                 option.title,
@@ -4102,8 +4103,8 @@ fun NestroApp(initialPage: String = "home") {
                                                 mascotDisplaySize = option
                                             }
                                         }
-                                        Text("选「最大」后回主聊天页看：卡皮巴拉住在顶栏下方的大窗里。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                        Text("形象", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                        Text("选「最大」后回主聊天页看：卡皮巴拉住在顶栏下方的大窗里。", color = Muted, style = NestroTypeScale.secondary)
+                                        Text("形象", color = Ink, style = NestroTypeScale.rowTitle)
                                         SettingsRow("卡皮巴拉", "毛绒拟真 3D，默认形象" + if (customMascotPath == null) "（已选）" else "") {
                                             saveCustomMascotPath(prefs, null)
                                             customMascotPath = null
@@ -4116,7 +4117,7 @@ fun NestroApp(initialPage: String = "home") {
                                         SettingsRow("全屏看看", "把虚拟形象放大到全屏，点按任意处关闭") { showMascotFullscreen = true }
                                         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text("框是圆的，边框淡淡的、带一点暖色阴影，它在框里眨眼、聆听、敲键盘，像养在窗台上的一只小宠物。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                Text("框是圆的，边框淡淡的、带一点暖色阴影，它在框里眨眼、聆听、敲键盘，像养在窗台上的一只小宠物。", color = Muted, style = NestroTypeScale.secondary)
                                             }
                                         }
                                     }
