@@ -28,6 +28,26 @@ class NestroAppSmokeTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
+    /**
+     * 第四轮 P1-B：子页已整页化、无主界面顶栏，子页回主界面走系统返回，不再点「菜单」。
+     * 返回可能是多级（工具页 → 目录页 → 对话页），按输入框占位文案判定已回到对话页，最多按 5 次；
+     * 5 次后仍未回对话页就由末尾 waitUntil 大声失败，不静默。
+     */
+    private fun backToChat() {
+        repeat(5) {
+            if (composeRule.onAllNodesWithText("长按说话，轻触输入").fetchSemanticsNodes().isNotEmpty()) return
+            composeRule.activityRule.scenario.onActivity { activity ->
+                activity.onBackPressedDispatcher.onBackPressed()
+            }
+            composeRule.waitForIdle()
+        }
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            runCatching {
+                composeRule.onNodeWithText("长按说话，轻触输入").assertIsDisplayed()
+            }.isSuccess
+        }
+    }
+
     @Test
     fun mainScreenRendersApplicationHeader() {
         // 改版新 a 步：顶栏标题「Nestro」已撤，顶栏只剩抽屉圆钮、助手胶囊、电话圆钮。
@@ -157,6 +177,8 @@ class NestroAppSmokeTest {
 
         composeRule.onNodeWithText("本地知识库").performScrollTo().assertIsDisplayed()
         composeRule.waitForIdle()
+        // 第四轮 P1-B：知识库是子页、无主界面顶栏，回主界面走系统返回，不再点「菜单」。
+        backToChat()
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 改版第 b 步：抽屉里不再有「新建对话」行，点主助手行回主对话。
         // 第三轮第 3 项：行文案就是「小轩」，与顶栏名字胶囊撞车，改按行的 contentDescription 定位。
@@ -178,6 +200,8 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithText("返回工作流").performClick()
         composeRule.onNodeWithText("工作流").assertIsDisplayed()
 
+        // 第四轮 P1-B：工作流是子页、无主界面顶栏，回主界面走系统返回，不再点「菜单」。
+        backToChat()
         composeRule.onNodeWithContentDescription("菜单").performClick()
         // 真机回归第 2 轮：设置只走抽屉底部，不再从资料页进。
         composeRule.onNodeWithText("设置", substring = false).performClick()
