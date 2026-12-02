@@ -157,7 +157,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
@@ -337,7 +336,7 @@ private fun ProjectPlanChecklistCard(
                     Text(
                         item.title,
                         color = if (item.status == "waiting") Muted else Ink,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = NestroTypeScale.secondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -2474,7 +2473,7 @@ fun NestroApp(initialPage: String = "home") {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(capsuleName, color = Ink, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+                                    Text(capsuleName, color = Ink, style = NestroTypeScale.nameCapsule)
                                     Text("›", color = Muted, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
@@ -2520,7 +2519,7 @@ fun NestroApp(initialPage: String = "home") {
                                     state = mascotState,
                                     customImage = customMascotBitmap,
                                 )
-                                Text(mascotState.label, color = Muted, style = MaterialTheme.typography.labelMedium)
+                                Text(mascotState.label, color = Muted, style = NestroTypeScale.secondary)
                             }
                         }
                     }
@@ -2547,9 +2546,9 @@ fun NestroApp(initialPage: String = "home") {
                                         elevated = true,
                                     )
                                     Spacer(Modifier.height(20.dp))
-                                    Text(mascotState.label, color = Ink, style = MaterialTheme.typography.titleMedium)
+                                    Text(mascotState.label, color = Ink, style = NestroTypeScale.rowTitle)
                                     Spacer(Modifier.height(8.dp))
-                                    Text("点按任意处关闭", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                    Text("点按任意处关闭", color = Muted, style = NestroTypeScale.secondary)
                                 }
                             }
                         }
@@ -2576,11 +2575,11 @@ fun NestroApp(initialPage: String = "home") {
                                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(
                                         if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "首次使用请先授权「无障碍桥接」" else "虚拟屏未建立，点此前往 Phone Agent 页",
-                                        color = Ink, style = MaterialTheme.typography.labelMedium
+                                        color = Ink, style = NestroTypeScale.rowTitle
                                     )
                                     Text(
                                         if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "用于 Phone Agent 隔离虚拟屏及跨应用操作" else "前往手机控制页建立虚拟屏环境",
-                                        color = Muted, style = MaterialTheme.typography.labelSmall
+                                        color = Muted, style = NestroTypeScale.secondary
                                     )
                                 }
                                 TextButton(onClick = {
@@ -2592,7 +2591,7 @@ fun NestroApp(initialPage: String = "home") {
                                 }) {
                                     Text(
                                         if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "立即授权" else "前往手机控制",
-                                        color = Mint, style = MaterialTheme.typography.labelMedium
+                                        color = Mint, style = NestroTypeScale.value
                                     )
                                 }
                             }
@@ -2617,7 +2616,7 @@ fun NestroApp(initialPage: String = "home") {
                                     verticalArrangement = Arrangement.Center
                                 ) {
                                     Spacer(Modifier.height(20.dp))
-                                    Text("有什么可以帮忙？", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                    Text("有什么可以帮忙？", color = Ink, style = NestroTypeScale.pageTitle)
                                     Spacer(Modifier.height(8.dp))
                                     Text("直接描述目标，Nestro 会判断并调度所需能力。", color = Muted)
                                 }
@@ -2632,7 +2631,7 @@ fun NestroApp(initialPage: String = "home") {
                                         Text(
                                             SimpleDateFormat("今天 M月d日", Locale.CHINA).format(Date()),
                                             color = Muted,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = NestroTypeScale.groupLabel,
                                             modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp),
                                             textAlign = TextAlign.Center
                                         )
@@ -2737,21 +2736,21 @@ fun NestroApp(initialPage: String = "home") {
                                                     Text(
                                                         text = planStatusLineText(busy, planForConversation, teamMemberStatuses, teamRunStatus) ?: "正在思考…",
                                                         color = Muted,
-                                                        style = MaterialTheme.typography.bodySmall,
+                                                        style = NestroTypeScale.secondary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         modifier = Modifier.weight(1f)
                                                     )
                                                     if (busy && teamRunStatus.isNotBlank()) {
                                                         TextButton(onClick = { toggleExpertTeamPause() }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                                            Text(if (teamExecutionPaused) "继续群聊" else "暂停群聊", color = Mint, style = MaterialTheme.typography.labelSmall)
+                                                            Text(if (teamExecutionPaused) "继续群聊" else "暂停群聊", color = Mint, style = NestroTypeScale.value)
                                                         }
                                                     }
                                                     if (planForConversation != null) {
                                                         Text(
                                                             if (planChecklistExpanded) "收起 ▴" else "展开 ▾",
                                                             color = Muted,
-                                                            style = MaterialTheme.typography.labelSmall
+                                                            style = NestroTypeScale.value
                                                         )
                                                     }
                                                 }
@@ -2770,7 +2769,7 @@ fun NestroApp(initialPage: String = "home") {
                                         item {
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                                                 TextButton(onClick = { showRecallDialog = true }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(24.dp)) {
-                                                    Text("查看历史引用 · ${recallSources.size}", color = Mint, style = MaterialTheme.typography.labelSmall)
+                                                    Text("查看历史引用 · ${recallSources.size}", color = Mint, style = NestroTypeScale.value)
                                                 }
                                             }
                                         }
@@ -2836,7 +2835,7 @@ fun NestroApp(initialPage: String = "home") {
                                                         if (activeConversationId.isNotBlank()) prefs.edit().putString("draft_$activeConversationId", value).apply()
                                                     },
                                                     modifier = Modifier.weight(1f).focusRequester(inputFocusRequester),
-                                                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink),
+                                                    textStyle = NestroTypeScale.body.copy(color = Ink),
                                                     cursorBrush = SolidColor(Ink),
                                                     maxLines = 5,
                                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
@@ -2844,7 +2843,7 @@ fun NestroApp(initialPage: String = "home") {
                                                     decorationBox = { innerTextField ->
                                                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                                                             if (draft.isEmpty()) {
-                                                                Text(inputPlaceholder, color = Muted, style = MaterialTheme.typography.bodyLarge)
+                                                                Text(inputPlaceholder, color = Muted, style = NestroTypeScale.body)
                                                             }
                                                             innerTextField()
                                                         }
