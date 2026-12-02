@@ -54,14 +54,15 @@ import kotlinx.coroutines.withContext
 
 /**
  * 改版第 c 步：资料页照设计图 03——浅灰底＋白色大圆角卡片，收纳助手相关的非对话功能：
- * 名字、模型与用量、Agent、技能、应用、电话、电脑（虚拟屏）、自动化、文件，
+ * 模型与用量、Agent、技能、应用、电话、电脑（虚拟屏）、自动化、文件，
  * 外加过渡期的最近对话/项目空间（抽屉「更多」组已撤到这里），一项不丢。
  * 真机回归第 2 轮：资料页只借 Muse 资料页截图的排版样式（顶部卡片＋配置分组＋文件分组），
  * 不照抄它的行；记忆、备份、设置是软件级的，全部归设置页，资料页里不放。
+ * 第五轮 P2：分组小标题按效果图补回（模型/内容/数据，灰色小字）；单独的「名字」卡片已删——
+ * 头卡就是名字入口，点它改名；改名入口在头卡，改完顶栏胶囊与抽屉同步变。
  * 计数全部取真数据（Agent/技能/自动化取内存态；文件数读产物库；应用数取已启用的 MCP 服务）；
  * 没有额度概念，不编「剩余百分比」——模型行只写当前模型名与已请求次数。
  * 资料卡头像显示当前形象（默认卡皮巴拉，用户在设置 › 虚拟形象里可换）。
- * 改名入口在这里：点「名字」行改主助手的名字，改完顶栏胶囊与抽屉同步变。
  */
 @Composable
 internal fun ProfilePage(
@@ -85,7 +86,8 @@ internal fun ProfilePage(
             runCatching { ArtifactStore.list(context, projectId).size }.getOrNull()
         }
     }
-    // 真机回归第 2 轮：改名入口放在资料页——点「名字」行弹改名框，改完即生效。
+    // 真机回归第 2 轮：改名入口放在资料页——点资料卡（头卡）弹改名框，改完即生效。
+    // 第五轮 P2：单独的「名字」卡片已删（效果图 03 里没有，头卡已有点名入口），改名只走头卡。
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameDraft by remember { mutableStateOf("") }
     if (showRenameDialog) {
@@ -118,9 +120,13 @@ internal fun ProfilePage(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // 资料卡：头像是当前形象（默认卡皮巴拉），点进 Agent 页看主助手详情。
+        // 资料卡：头像是当前形象（默认卡皮巴拉），点它改主助手的名字。
+        // 第五轮 P2：头卡就是名字入口（原「名字」卡片已删）；Agent 页改走下面「内容」组的「Agent」行。
         Surface(
-            onClick = { onNavigate("experts") },
+            onClick = {
+                renameDraft = assistantName
+                showRenameDialog = true
+            },
             color = Card,
             shape = RoundedCornerShape(22.dp),
             shadowElevation = 1.dp,
@@ -143,17 +149,7 @@ internal fun ProfilePage(
                 Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
             }
         }
-        ProfileCard {
-            ProfileRow(
-                icon = Icons.Outlined.Person,
-                title = "名字",
-                value = assistantName,
-                onClick = {
-                    renameDraft = assistantName
-                    showRenameDialog = true
-                }
-            )
-        }
+        ProfileGroupLabel("模型")
         ProfileCard {
             ProfileRow(
                 icon = Icons.Outlined.Psychology,
@@ -162,6 +158,7 @@ internal fun ProfilePage(
                 onClick = { onNavigate("models") }
             )
         }
+        ProfileGroupLabel("内容")
         ProfileCard {
             ProfileRow(
                 icon = Icons.Outlined.Person,
@@ -198,6 +195,7 @@ internal fun ProfilePage(
                 onClick = { onNavigate("phone-agent") }
             )
         }
+        ProfileGroupLabel("数据")
         ProfileCard {
             ProfileRow(
                 icon = Icons.Outlined.Schedule,
@@ -230,6 +228,17 @@ internal fun ProfilePage(
         }
         Spacer(Modifier.height(4.dp))
     }
+}
+
+/** 资料页的灰色分组小标题（设计图 03：模型/内容/数据），与设置页 SettingsGroupLabel 同款式。 */
+@Composable
+private fun ProfileGroupLabel(text: String) {
+    Text(
+        text,
+        color = Muted,
+        style = NestroTypeScale.groupLabel,
+        modifier = Modifier.padding(start = 4.dp)
+    )
 }
 
 /** 资料页的白色大圆角卡片（设计图 03：圆角 22dp、轻阴影）。 */
