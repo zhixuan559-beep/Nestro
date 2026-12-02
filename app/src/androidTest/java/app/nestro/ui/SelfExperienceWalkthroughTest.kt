@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.printToString
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import java.io.File
 import java.io.FileOutputStream
 import org.junit.Assert.assertTrue
@@ -112,10 +113,9 @@ class SelfExperienceWalkthroughTest {
         composeRule.waitForIdle()
     }
 
-    /** 拍当前 Compose 根节点，存走查截图；存不下来就直接失败，不静默跳过。 */
+    /** 拍当前画面，存走查截图；存不下来就直接失败，不静默跳过。 */
     private fun screenshot(name: String) {
         composeRule.waitForIdle()
-        val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
         // #1932 实测：截图写外部目录时，adb pull 报 Permission denied（Android 11+ 作用域存储），
         // run-as 列外部目录也静默为空——7 张截图一张都拉不回来。改写被测应用内部 filesDir：
         // run-as 以应用身份读自家内部目录是其本职，脚本的 run-as 兜底能稳定取回。
@@ -124,8 +124,18 @@ class SelfExperienceWalkthroughTest {
         val dir = File(targetContext.filesDir, "walkthrough")
         check(dir.mkdirs() || dir.isDirectory) { "走查截图目录建不出来：${dir.absolutePath}" }
         val file = File(dir, "$name.png")
-        FileOutputStream(file).use { out ->
-            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) { "走查截图编码失败：$name" }
+        // 弹窗（如抽屉「＋」菜单）会另起一个语义根，onRoot() 因「恰好一个」抛错；
+        // 此时改走 UiDevice 拍真屏，弹窗也在画面里；其余情况仍走 Compose 截图。
+        val composed = runCatching {
+            composeRule.onRoot().captureToImage().asAndroidBitmap()
+        }.getOrNull()
+        if (composed != null) {
+            FileOutputStream(file).use { out ->
+                check(composed.compress(Bitmap.CompressFormat.PNG, 100, out)) { "走查截图编码失败：$name" }
+            }
+        } else {
+            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+            check(device.takeScreenshot(file)) { "UiDevice 真屏截图失败：$name" }
         }
         assertTrue("走查截图没写到磁盘：${file.absolutePath}", file.exists() && file.length() > 0)
     }
