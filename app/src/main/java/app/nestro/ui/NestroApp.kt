@@ -522,9 +522,11 @@ fun NestroApp(initialPage: String = "home") {
     var pendingAssistantRevision by chatExecutionUiState.pendingAssistantRevision
     var status by chatExecutionUiState.status
     // 改版新 a 步：顶栏不再常驻状态文案，状态反馈改走底部 Snackbar（短暂浮现，不占常驻位）。
+    // 第四轮 P1-A：「尚未配置模型」是持久状态、不是一次性事件，不走悬浮条——主界面对话里
+    // 已有同一提示的气泡，走 Snackbar 会在每页都盖住一行（走查 01–04 图为证）。
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(status) {
-        if (status.isNotBlank()) {
+        if (status.isNotBlank() && status != "尚未配置模型") {
             snackbarHostState.showSnackbar(status)
         }
     }
@@ -2352,29 +2354,9 @@ fun NestroApp(initialPage: String = "home") {
     ) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Box(Modifier.fillMaxSize()) {
-                if (drawerMounted && screenWidthDp < 600) {
-                    AnimatedVisibility(
-                        visible = showDrawer,
-                        enter = slideInHorizontally(animationSpec = tween(NestroMotion.DRAWER_IN)) { -it } + fadeIn(tween(NestroMotion.FADE_IN)),
-                        exit = slideOutHorizontally(animationSpec = tween(NestroMotion.DRAWER_OUT)) { -it } + fadeOut(tween(NestroMotion.STANDARD_OUT))
-                    ) {
-                        NavigationDrawerContent(
-                            modifier = Modifier.fillMaxSize(),
-                            assistantName = assistantDisplayName,
-                            customImage = customMascotBitmap,
-                            experts = experts,
-                            expertProfiles = expertProfiles,
-                            expertTeams = expertTeams,
-                            onOpenMainChat = { page = "home"; showDrawer = false },
-                            onOpenExpertChat = { name -> openExpertChat(name); showDrawer = false },
-                            onOpenTeamChat = { teamId, teamName -> openExpertTeamChat(teamId, teamName); showDrawer = false },
-                            onCreateExpert = { showDrawer = false; openCreateExpertDialog() },
-                            onCreateTeam = { showDrawer = false; openCreateTeamDialog() },
-                            onNavigate = { destination -> if (destination == "settings") settingsDetail = null; page = destination; showDrawer = false },
-                            onClose = { showDrawer = false }
-                        )
-                    }
-                } else {
+                // 第四轮 P1-C：手机抽屉不再独占整屏——主界面常驻，抽屉改走自适应宽悬浮层＋遮罩
+                //（效果图 02：约 3/4 宽抽屉＋右侧可见主界面；悬浮层见本 Box 末尾 Snackbar 之前）。
+                // 平板分支（≥600dp）保持原样：抽屉占 Row 左侧一列。
                 Row(Modifier.fillMaxSize()) {
                     if (drawerMounted && screenWidthDp >= 600) {
                         AnimatedVisibility(
@@ -2418,7 +2400,9 @@ fun NestroApp(initialPage: String = "home") {
                         idleSeconds = mascotIdleSeconds,
                         celebrating = mascotHappy,
                     )
-                    if (page != "call") Row(
+                    // 第四轮 P1-B：顶栏只在主聊天页（home/chat）出现，子页整页化（效果图 03/04 子页无顶栏）；
+                    // 资料页头像不再出现两次，设置页不再出现聊天专用的电话键。
+                    if (page == "home" || page == "chat") Row(
                         Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -2492,6 +2476,12 @@ fun NestroApp(initialPage: String = "home") {
                                 Icon(Icons.Outlined.Call, contentDescription = "电话", tint = Ink, modifier = Modifier.size(21.dp))
                             }
                         }
+                    }
+
+                    // 第四轮 P1-B（接上条）：子页没了顶栏，自己吃系统 insets，否则内容顶到状态栏/挖孔下面
+                    //（真机回归第 6 项同款问题）；通话页自己管 insets，不加。
+                    if (page != "home" && page != "chat" && page != "call") {
+                        Spacer(Modifier.fillMaxWidth().statusBarsPadding())
                     }
 
                     // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
@@ -5081,6 +5071,41 @@ fun NestroApp(initialPage: String = "home") {
                     // 工作台（工具目录及下属页）改走左侧抽屉「工具与扩展」，对话框即首页。
                 }
                 }
+                // 第四轮 P1-C（接开头的 Row）：手机抽屉悬浮层——遮罩点按关抽屉，抽屉自适应宽，
+                // 主界面留在右侧可见（效果图 02）；画在主界面之后、Snackbar 之前，层级在最上层。
+                if (drawerMounted && screenWidthDp < 600) {
+                    AnimatedVisibility(
+                        visible = showDrawer,
+                        enter = fadeIn(animationSpec = tween(NestroMotion.FADE_IN)),
+                        exit = fadeOut(animationSpec = tween(NestroMotion.STANDARD_OUT))
+                    ) {
+                        Box(
+                            Modifier.fillMaxSize()
+                                .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f))
+                                .clickable { showDrawer = false }
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = showDrawer,
+                        enter = slideInHorizontally(animationSpec = tween(NestroMotion.DRAWER_IN)) { -it } + fadeIn(tween(NestroMotion.FADE_IN)),
+                        exit = slideOutHorizontally(animationSpec = tween(NestroMotion.DRAWER_OUT)) { -it } + fadeOut(tween(NestroMotion.STANDARD_OUT))
+                    ) {
+                        NavigationDrawerContent(
+                            modifier = Modifier.width(adaptiveDrawerWidth).fillMaxHeight(),
+                            assistantName = assistantDisplayName,
+                            customImage = customMascotBitmap,
+                            experts = experts,
+                            expertProfiles = expertProfiles,
+                            expertTeams = expertTeams,
+                            onOpenMainChat = { page = "home"; showDrawer = false },
+                            onOpenExpertChat = { name -> openExpertChat(name); showDrawer = false },
+                            onOpenTeamChat = { teamId, teamName -> openExpertTeamChat(teamId, teamName); showDrawer = false },
+                            onCreateExpert = { showDrawer = false; openCreateExpertDialog() },
+                            onCreateTeam = { showDrawer = false; openCreateTeamDialog() },
+                            onNavigate = { destination -> if (destination == "settings") settingsDetail = null; page = destination; showDrawer = false },
+                            onClose = { showDrawer = false }
+                        )
+                    }
                 }
                 // 状态反馈 Snackbar（改版新 a 步）：浮在输入胶囊上方，不占常驻位。
                 SnackbarHost(
