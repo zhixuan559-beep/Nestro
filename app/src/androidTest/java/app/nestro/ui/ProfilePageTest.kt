@@ -66,8 +66,9 @@ class ProfilePageTest {
         composeRule.onNodeWithTag("rename-field").performTextInput("阿轩")
         composeRule.onNodeWithText("保存", substring = false).performClick()
         composeRule.waitForIdle()
-        // 改完名，顶栏胶囊、资料页顶卡与「名字」行的值都应是新名字，旧名字不再出现。
-        composeRule.onAllNodesWithText("阿轩", substring = false).assertCountEquals(3)
+        // 改完名，资料页顶卡与「名字」行的值都应是新名字，旧名字不再出现。
+        // 第四轮 P1-B：子页已整页化、无主界面顶栏，顶栏胶囊那一处不再计入（旧版 3 处）。
+        composeRule.onAllNodesWithText("阿轩", substring = false).assertCountEquals(2)
         composeRule.onAllNodesWithText("小轩", substring = false).assertCountEquals(0)
     }
 
