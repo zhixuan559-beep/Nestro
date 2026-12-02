@@ -2,6 +2,7 @@ package app.nestro.ui
 
 import android.view.View
 import android.view.WindowInsets
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
@@ -20,7 +21,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.UiDevice
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertTrue
@@ -51,13 +53,39 @@ class NestroWindowSizeTest {
      * 5 次后仍未回对话页就由末尾 waitUntil 大声失败，不静默。
      * 注意：本文件用 createComposeRule()，没有 activity/activityRule 属性（本文件
      * topBarStaysBelowStatusBarAndCutout 的注释已记），故不用
-     * composeRule.activity.onBackPressedDispatcher；改走 UiDevice.pressBack()
-     * 按真机系统返回（生产侧 BackHandler 接住，uiautomator 已在 androidTest 依赖里）。
+     * composeRule.activity.onBackPressedDispatcher。
+     * #1988 教训（勿改回 UiDevice）：返回键必须直接走当前 Activity 的
+     * OnBackPressedDispatcher，不要走 UiDevice.pressBack() 的全局注入——
+     * #1988 里 5 次全局返回全被送进了模拟器里残留的 launcher ANR 弹窗窗口
+     * （logcat 原文：InputDispatcher "Waiting to send key to Window{... Application
+     * Not Responding: com.android.launcher3}"，每次 "Timed out waiting 1000ms
+     * for command and events"），App 一次没收到，30 秒超时；生产侧 BackHandler
+     * 本身一次返回就能回 home。直接调 dispatcher 不依赖窗口焦点，测的仍是
+     * 同一条生产返回链。ActivityLifecycleMonitorRegistry 拿当前 resumed 的
+     * Activity（createComposeRule 宿主就是 ComponentActivity）；拿不到时才
+     * 回落 UiDevice 全局注入，并打印走哪条路，方便下次定位。
      */
+    private fun pressBack() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var dispatched = false
+        instrumentation.runOnMainSync {
+            val activity = ActivityLifecycleMonitorRegistry.getInstance()
+                .getActivitiesInStage(Stage.RESUMED).firstOrNull() as? ComponentActivity
+            if (activity != null) {
+                activity.onBackPressedDispatcher.onBackPressed()
+                dispatched = true
+            }
+        }
+        if (!dispatched) {
+            println("NestroWindowSizeTest backToChat: no resumed ComponentActivity, fallback UiDevice.pressBack()")
+            androidx.test.uiautomator.UiDevice.getInstance(instrumentation).pressBack()
+        }
+    }
+
     private fun backToChat() {
         repeat(5) {
             if (composeRule.onAllNodesWithText("长按说话，轻触输入").fetchSemanticsNodes().isNotEmpty()) return
-            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            pressBack()
             composeRule.waitForIdle()
         }
         composeRule.waitUntil(timeoutMillis = 30_000) {
