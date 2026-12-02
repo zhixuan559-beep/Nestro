@@ -433,12 +433,34 @@ class NestroAppSmokeTest {
         }
 
         // 无模型提示是 send 处理里同步追加的 ChatMessage；新会话只有两条消息，无需滚动即可见。
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithText(
-                    "还没有配置模型。进入「模型管理」，填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 Key。"
-                ).performScrollTo().assertIsDisplayed()
-            }.isSuccess
+        // 续诊（#1997）：发送已落地、提示却是同步追加的，30 秒等不到提示只剩两种可能——
+        // 慢模拟器上重组/滚动拖过 30 秒，或发送走了模型调用分支（配置非空）根本没追加提示。
+        // 等满 60 秒仍不见就带诊断失败：状态行、提示节点数、语义树快照，下一轮直接定位分支。
+        val tipText =
+            "还没有配置模型。进入「模型管理」，填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 Key。"
+        val tipShown = runCatching {
+            composeRule.waitUntil(timeoutMillis = 60_000) {
+                runCatching {
+                    composeRule.onNodeWithText(tipText).performScrollTo().assertIsDisplayed()
+                }.isSuccess
+            }
+            true
+        }.getOrDefault(false)
+        if (!tipShown) {
+            val statusShown = composeRule.onAllNodesWithText("请先配置模型 API")
+                .fetchSemanticsNodes().isNotEmpty()
+            val tipNodeCount = composeRule.onAllNodesWithText(tipText, substring = true)
+                .fetchSemanticsNodes().size
+            val tipNodeCountUnmerged = composeRule.onAllNodesWithText(
+                tipText, substring = true, useUnmergedTree = true
+            ).fetchSemanticsNodes().size
+            val treeDump = runCatching {
+                composeRule.onRoot().printToString().replace("\n", " | ").take(6000)
+            }.getOrDefault("树快照失败")
+            throw AssertionError(
+                "无模型提示 60 秒未出现：无模型状态行=$statusShown，提示节点数=$tipNodeCount，" +
+                    "未合并树提示节点数=$tipNodeCountUnmerged；语义树：$treeDump"
+            )
         }
         // 续诊（#1854 attempt 2）：首个 waitUntil 已见过提示显示，但紧跟的单次 assertIsDisplayed 仍撞上
         // 一次瞬时未定态而失败（"The component is not displayed!"，:401）——waitUntil 成功只证明某一刻
