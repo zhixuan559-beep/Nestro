@@ -35,12 +35,29 @@ class NestroWindowSizeTest {
         DpSize(1200.dp, 900.dp)
     )
 
-    // 窄屏下抽屉与主内容是 if/else 二选一：抽屉关后主内容要等 LaunchedEffect 里
-    // delay(DRAWER_OUT) 跑完才重新挂载，waitForIdle 等不到这段真实延时——点「菜单」
-    // 前先等节点出现，否则偶发找不到节点（#1758 两失败同款时序问题）。
+    // 第四轮 P1-C：抽屉已改悬浮层、主内容常驻，不再 if/else 卸载；等节点出现仍是
+    // 防导航异步的便宜做法（#1758 两失败同款时序问题），点「菜单」前先等它。
     private fun waitForNodeWithContentDescription(description: String) {
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /**
+     * 第四轮 P1-B：子页已整页化、无主界面顶栏，子页回主界面走系统返回，不再点「菜单」/「打开资料页」。
+     * 返回可能是多级，按输入框占位文案判定已回到对话页，最多按 5 次；
+     * 5 次后仍未回对话页就由末尾 waitUntil 大声失败，不静默。
+     */
+    private fun backToChat() {
+        repeat(5) {
+            if (composeRule.onAllNodesWithText("长按说话，轻触输入").fetchSemanticsNodes().isNotEmpty()) return
+            composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitForIdle()
+        }
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            runCatching {
+                composeRule.onNodeWithText("长按说话，轻触输入").assertIsDisplayed()
+            }.isSuccess
         }
     }
 
@@ -99,6 +116,8 @@ class NestroWindowSizeTest {
                     }.isSuccess
                 }
                 composeRule.onNodeWithText(pageTitle, substring = false).assertIsDisplayed()
+                // 第四轮 P1-B：每站看完都回主界面，下一站才能从顶栏（菜单/名字胶囊）出发。
+                backToChat()
             }
             // Agent 页改走顶栏名字胶囊 → 资料页 →「Agent」行（第 c 步）。
             // 名字胶囊也在主内容里，同样要等抽屉关后的重新挂载。
