@@ -54,7 +54,7 @@ class ChatRequestContextAssemblerTest {
 
 class ChatRequestContextAssemblerLightweightTest {
     @Test
-    fun ordinaryChatSkipsAllOptionalRetrievalAndPhoneAgentContext() = kotlinx.coroutines.runBlocking {
+    fun ordinaryChatSkipsConversationRecallButAlwaysRecallsUserMemory() = kotlinx.coroutines.runBlocking {
         var retrievalCalls = 0
         val assembler = ChatRequestContextAssembler(
             retrieveMemory = { _, _, _ -> retrievalCalls++; ConversationRecallResult("旧对话", emptyList()) },
@@ -62,13 +62,16 @@ class ChatRequestContextAssemblerLightweightTest {
             conversationRecallVersion = { _, _ -> error("普通聊天不应读取历史语料版本") }
         )
         val result = assembler.assemble(
-            projectId = "p", conversationId = "c", prompt = "帮我搜索咖啡价格",
+            projectId = "p", conversationId = "c", prompt = "帮我点杯奶茶",
             requestHistory = emptyList(), baseSystemContext = "轻量基础上下文"
         )
-        assertEquals(0, retrievalCalls)
+        // 第五轮：用户记忆召回常开——普通提问（无「我的偏好」等词）也要把偏好想起来；
+        // 历史对话召回仍按词组门控，普通聊天不读历史语料。
+        assertEquals(1, retrievalCalls)
         assertEquals(0, result.recalledCount)
         assertTrue(result.recallSources.isEmpty())
-        assertEquals("轻量基础上下文", result.systemContext)
+        assertTrue(result.systemContext.contains("个人记忆"))
+        assertTrue(result.systemContext.contains("轻量基础上下文"))
     }
 
     @Test
