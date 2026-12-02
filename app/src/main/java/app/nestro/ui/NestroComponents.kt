@@ -460,7 +460,8 @@ internal fun NavigationDrawerContent(
                 }
                 Box {
                     WhiteRoundButton(Icons.Outlined.Add, "新建") { showPlusMenu = true }
-                    DropdownMenu(expanded = showPlusMenu, onDismissRequest = { showPlusMenu = false }) {
+                    // 第五轮 P2：菜单底色改纯白（Card）——默认 surfaceContainer 是淡紫灰 #F3EDF7，与效果图不符。
+                    DropdownMenu(expanded = showPlusMenu, onDismissRequest = { showPlusMenu = false }, containerColor = Card) {
                         DropdownMenuItem(
                             text = { Text("创建 Agent") },
                             leadingIcon = { Icon(Icons.Outlined.Person, contentDescription = null, tint = Ink) },
