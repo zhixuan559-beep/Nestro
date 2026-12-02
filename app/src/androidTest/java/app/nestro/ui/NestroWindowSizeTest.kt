@@ -19,6 +19,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertTrue
@@ -47,11 +49,15 @@ class NestroWindowSizeTest {
      * 第四轮 P1-B：子页已整页化、无主界面顶栏，子页回主界面走系统返回，不再点「菜单」/「打开资料页」。
      * 返回可能是多级，按输入框占位文案判定已回到对话页，最多按 5 次；
      * 5 次后仍未回对话页就由末尾 waitUntil 大声失败，不静默。
+     * 注意：本文件用 createComposeRule()，没有 activity/activityRule 属性（本文件
+     * topBarStaysBelowStatusBarAndCutout 的注释已记），故不用
+     * composeRule.activity.onBackPressedDispatcher；改走 UiDevice.pressBack()
+     * 按真机系统返回（生产侧 BackHandler 接住，uiautomator 已在 androidTest 依赖里）。
      */
     private fun backToChat() {
         repeat(5) {
             if (composeRule.onAllNodesWithText("长按说话，轻触输入").fetchSemanticsNodes().isNotEmpty()) return
-            composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
             composeRule.waitForIdle()
         }
         composeRule.waitUntil(timeoutMillis = 30_000) {
