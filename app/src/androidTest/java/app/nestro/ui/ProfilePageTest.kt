@@ -20,9 +20,10 @@ import org.junit.Test
 
 /**
  * 改版第 c 步：资料页（设计图 03）——顶栏名字胶囊进，各组齐全、行点得进。
- * 真机回归第 2 轮：资料页只放助手相关的行（名字、模型与用量、Agent、技能、应用、电话、
+ * 真机回归第 2 轮：资料页只放助手相关的行（模型与用量、Agent、技能、应用、电话、
  * 电脑、自动化、文件、最近对话、项目空间）；记忆、自动备份、设置是软件级的，全部归设置页，
- * 资料页里不许再出现；改名入口在资料页「名字」行。
+ * 资料页里不许再出现；改名入口在资料页头卡（点名字）。
+ * 第五轮 P2：单独的「名字」卡片已删（效果图 03 里没有），分组小标题（模型/内容/数据）已补回。
  */
 class ProfilePageTest {
     @get:Rule
@@ -31,9 +32,13 @@ class ProfilePageTest {
     @Test
     fun profilePageListsAssistantSectionsAndNavigatesToExperts() {
         composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        // 资料页各组都在：名字、模型与用量、Agent、技能、应用、电话、电脑、自动化、文件。
-        composeRule.onNodeWithText("名字", substring = false).assertIsDisplayed()
+        // 资料页各组都在：模型与用量、Agent、技能、应用、电话、电脑、自动化、文件。
+        // 第五轮 P2：单独的「名字」卡片已删（头卡就是名字入口），分组小标题模型/内容/数据在位。
+        composeRule.onAllNodesWithText("名字", substring = false).assertCountEquals(0)
+        composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("模型与用量", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("内容", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("数据", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Agent", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("技能", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("应用", substring = false).performScrollTo().assertIsDisplayed()
@@ -60,15 +65,16 @@ class ProfilePageTest {
     @Test
     fun renameAssistantFromProfilePage() {
         composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        composeRule.onNodeWithText("名字", substring = false).performScrollTo().performClick()
+        // 第五轮 P2：改名入口改到头卡——点头卡上的名字（「小轩」在资料页树里只出现一次）。
+        composeRule.onNodeWithText("小轩", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("给主助手改名", substring = false).assertIsDisplayed()
         composeRule.onNodeWithTag("rename-field").performTextClearance()
         composeRule.onNodeWithTag("rename-field").performTextInput("阿轩")
         composeRule.onNodeWithText("保存", substring = false).performClick()
         composeRule.waitForIdle()
-        // 改完名，资料页顶卡与「名字」行的值都应是新名字，旧名字不再出现。
+        // 改完名，资料页头卡应是新名字，旧名字不再出现（「名字」卡片已删，新名字只出现一次）。
         // 第四轮 P1-B：子页已整页化、无主界面顶栏，顶栏胶囊那一处不再计入（旧版 3 处）。
-        composeRule.onAllNodesWithText("阿轩", substring = false).assertCountEquals(2)
+        composeRule.onAllNodesWithText("阿轩", substring = false).assertCountEquals(1)
         composeRule.onAllNodesWithText("小轩", substring = false).assertCountEquals(0)
     }
 
