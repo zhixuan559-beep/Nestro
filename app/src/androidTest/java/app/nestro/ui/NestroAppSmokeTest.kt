@@ -440,37 +440,6 @@ class NestroAppSmokeTest {
         // 配置探针只记 baseUrl/model 是否为空与 Key 是否为空，不记 Key 本身。
         val tipText =
             "还没有配置模型。进入「模型管理」，填写兼容 OpenAI Chat Completions 的 API 地址、模型名称和 Key。"
-        var roomProbeAfterSend = "未取到"
-        runCatching {
-            val prefs = composeRule.activity.getSharedPreferences("nestro_local", 0)
-            val activeId = prefs.getString("active_conversation_id", "").orEmpty()
-            val app = composeRule.activity.application as app.nestro.NestroApplication
-            var savedMessages = kotlinx.coroutines.runBlocking {
-                app.conversationPersistenceService.loadMessages(activeId)
-            }
-            val deadline = System.currentTimeMillis() + 5_000
-            while ((savedMessages == null || savedMessages.isEmpty()) && System.currentTimeMillis() < deadline) {
-                Thread.sleep(500)
-                savedMessages = kotlinx.coroutines.runBlocking {
-                    app.conversationPersistenceService.loadMessages(activeId)
-                }
-            }
-            val saved = savedMessages.orEmpty()
-            val savedUserCount = saved.count { it.role == "user" && it.content.contains(userPrompt) }
-            val savedTipCount = saved.count { it.content.contains("还没有配置模型") }
-            roomProbeAfterSend = "当前会话id=$activeId，Room记录在场=${savedMessages != null}，保存消息数=${saved.size}，" +
-                "用户消息已保存=$savedUserCount，提示已保存=$savedTipCount"
-        }.onFailure { roomProbeAfterSend = "探针失败：${it.message}" }
-        var configProbe = "未取到"
-        runCatching {
-            val prefs = composeRule.activity.getSharedPreferences("nestro_local", 0)
-            val repo = app.nestro.model.ModelConfigurationRepository(composeRule.activity.applicationContext)
-            val activeConfig = repo.readActiveConfig()
-            configProbe = "active配置：baseUrl非空=${activeConfig.baseUrl.isNotBlank()}，model=${activeConfig.model}，" +
-                "apiKey非空=${activeConfig.apiKey.isNotBlank()}；active_model_registry_id=" +
-                (prefs.getString("active_model_registry_id", "") ?: "") +
-                "，active_model_profile_id=" + (prefs.getString("active_model_profile_id", "") ?: "")
-        }.onFailure { configProbe = "探针失败：${it.message}" }
         // 等提示：每轮先试 performScrollTo，找不到就把列表滑到底再试——
         // 提示若在长列表底部未合成，滑到底才能把它合成进树；总预算仍是 60 秒。
         var tipShown = false
@@ -492,6 +461,40 @@ class NestroAppSmokeTest {
             }
         }
         if (!tipShown) {
+            // 续诊（#2006）：探针此前在 60 秒等待前取值，快照持久化还没落库时读到的
+            // Room=0 是发送后的瞬时状态，不是失败时的状态；改到失败时现取，诊断才准。
+            // 配置探针只记 baseUrl/model 是否为空与 Key 是否为空，不记 Key 本身。
+            var roomProbeAfterSend = "未取到"
+            runCatching {
+                val prefs = composeRule.activity.getSharedPreferences("nestro_local", 0)
+                val activeId = prefs.getString("active_conversation_id", "").orEmpty()
+                val app = composeRule.activity.application as app.nestro.NestroApplication
+                var savedMessages = kotlinx.coroutines.runBlocking {
+                    app.conversationPersistenceService.loadMessages(activeId)
+                }
+                val deadline = System.currentTimeMillis() + 5_000
+                while ((savedMessages == null || savedMessages.isEmpty()) && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(500)
+                    savedMessages = kotlinx.coroutines.runBlocking {
+                        app.conversationPersistenceService.loadMessages(activeId)
+                    }
+                }
+                val saved = savedMessages.orEmpty()
+                val savedUserCount = saved.count { it.role == "user" && it.content.contains(userPrompt) }
+                val savedTipCount = saved.count { it.content.contains("还没有配置模型") }
+                roomProbeAfterSend = "当前会话id=$activeId，Room记录在场=${savedMessages != null}，保存消息数=${saved.size}，" +
+                    "用户消息已保存=$savedUserCount，提示已保存=$savedTipCount"
+            }.onFailure { roomProbeAfterSend = "探针失败：${it.message}" }
+            var configProbe = "未取到"
+            runCatching {
+                val prefs = composeRule.activity.getSharedPreferences("nestro_local", 0)
+                val repo = app.nestro.model.ModelConfigurationRepository(composeRule.activity.applicationContext)
+                val activeConfig = repo.readActiveConfig()
+                configProbe = "active配置：baseUrl非空=${activeConfig.baseUrl.isNotBlank()}，model=${activeConfig.model}，" +
+                    "apiKey非空=${activeConfig.apiKey.isNotBlank()}；active_model_registry_id=" +
+                    (prefs.getString("active_model_registry_id", "") ?: "") +
+                    "，active_model_profile_id=" + (prefs.getString("active_model_profile_id", "") ?: "")
+            }.onFailure { configProbe = "探针失败：${it.message}" }
             val statusShown = composeRule.onAllNodesWithText("请先配置模型 API")
                 .fetchSemanticsNodes().isNotEmpty()
             val tipNodeCount = composeRule.onAllNodesWithText(tipText, substring = true)
