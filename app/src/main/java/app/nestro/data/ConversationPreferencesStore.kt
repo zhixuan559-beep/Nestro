@@ -111,9 +111,14 @@ private fun parseStoredChatMessage(item: JSONObject): ChatMessage {
         if (value.isFinite() && value % 1.0 == 0.0 && value in 0.0..Int.MAX_VALUE.toDouble()) value.toInt() else null
     } ?: error("本机回答版本索引类型无效")
     val decodedVersions = decodeMessageVersions(versions.toString(), activeVersion)
+    val tokensUsed = when (val raw = item.opt("tokens_used")) {
+        null, JSONObject.NULL -> null
+        is Number -> raw.toInt().takeIf { it >= 0 } ?: error("本机消息 token 字段无效")
+        else -> error("本机消息 token 字段类型无效")
+    }
     return ChatMessage(
         item.getString("id"), item.getString("role"), item.getString("content"),
-        decodedVersions, activeVersion
+        decodedVersions, activeVersion, tokensUsed = tokensUsed
     )
 }
 
@@ -128,9 +133,11 @@ fun saveConversationList(prefs: android.content.SharedPreferences, conversations
     conversations.forEach { conversation ->
         val messages = JSONArray()
         conversation.messages.forEach { message ->
-            messages.put(JSONObject().put("id", message.id).put("role", message.role).put("content", message.content)
+            val messageJson = JSONObject().put("id", message.id).put("role", message.role).put("content", message.content)
                 .put("versions", JSONArray(message.versions))
-                .put("active_version", message.activeVersion))
+                .put("active_version", message.activeVersion)
+            if (message.tokensUsed != null) messageJson.put("tokens_used", message.tokensUsed)
+            messages.put(messageJson)
         }
         array.put(JSONObject().put("id", conversation.id).put("title", conversation.title)
             .put("updated_at", conversation.updatedAt).put("project_id", conversation.projectId).put("messages", messages))
@@ -176,9 +183,11 @@ fun saveConversationMessages(
             require(msg.id.isNotBlank() && msg.role in setOf("user", "assistant") && msg.content.length <= 200_000) {
                 "旧版消息字段无效"
             }
-            array.put(JSONObject().put("id", msg.id).put("role", msg.role).put("content", msg.content)
+            val messageJson = JSONObject().put("id", msg.id).put("role", msg.role).put("content", msg.content)
                 .put("versions", JSONArray(msg.versions).also { encodeMessageVersions(msg) })
-                .put("active_version", msg.activeVersion))
+                .put("active_version", msg.activeVersion)
+            if (msg.tokensUsed != null) messageJson.put("tokens_used", msg.tokensUsed)
+            array.put(messageJson)
         }
         prefs.edit().putString("messages", array.toString()).apply()
     }
