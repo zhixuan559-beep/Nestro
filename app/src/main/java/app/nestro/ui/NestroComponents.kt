@@ -6,6 +6,7 @@ import app.nestro.data.ExpertProfile
 import app.nestro.data.VoiceMessageMarker
 import app.nestro.ui.theme.NestroTypeScale
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -345,12 +346,20 @@ internal fun MascotAvatar(
                     )
                     .clip(CircleShape),
             ) {
-                Image(
-                    painterResource(mascotImageRes(state)),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
+                // 状态换姿态图时淡入淡出（第五轮第 8 项）：直接换图会跳变；
+                // Crossfade 300ms 让聆听/干活姿态图与常态图之间平滑过渡。
+                Crossfade(
+                    targetState = mascotImageRes(state),
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                    label = "mascot-pose-crossfade",
+                ) { res ->
+                    Image(
+                        painterResource(res),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
                 MascotFaceOverlays(
                     state = state,
                     animated = animated,
