@@ -2340,22 +2340,24 @@ fun NestroApp(initialPage: String = "home") {
 
     LaunchedEffect(messages.size, busy, activeConversationId) {
         if (page != "home" && page != "chat") return@LaunchedEffect
-        val lastIndex = messages.lastIndex + if (busy) 1 else 0
-        if (lastIndex >= 0) {
-            if (!initialChatPositionRestored) {
-                chatListState.scrollToItem(lastIndex)
-                initialChatPositionRestored = true
-            } else {
-                chatListState.animateScrollToItem(lastIndex)
-            }
+        if (messages.isEmpty()) return@LaunchedEffect
+        // 续诊（#2032）：列表第 0 项是日期头，消息 i 在懒列表里的下标是 1+i；
+        // 旧式子 messages.lastIndex（busy 才 +1）在空闲时少算一位，滚到的永远是倒数第二条——
+        // 空闲追加（如无模型提示）后最新一条留在折叠线下、迟迟不合成进树，测试 60 秒等不到它。
+        // busy 时旧式子恰好等于末条消息下标，改后 busy 行为不变。
+        val lastIndex = messages.lastIndex + 1
+        if (!initialChatPositionRestored) {
+            chatListState.scrollToItem(lastIndex)
+            initialChatPositionRestored = true
+        } else {
+            chatListState.animateScrollToItem(lastIndex)
         }
     }
 
     LaunchedEffect(page) {
         if (page == "home" || page == "chat") {
             conversationVirtualSession = virtualDisplayController.currentSession()
-            val lastIndex = messages.lastIndex + if (busy) 1 else 0
-            if (lastIndex >= 0) chatListState.scrollToItem(lastIndex)
+            if (messages.isNotEmpty()) chatListState.scrollToItem(messages.lastIndex + 1)
         }
     }
 
