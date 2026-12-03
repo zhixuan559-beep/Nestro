@@ -117,7 +117,7 @@ internal fun ProfilePage(
     }
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         // 资料卡：头像是当前形象（默认卡皮巴拉），点它改主助手的名字。
@@ -128,7 +128,7 @@ internal fun ProfilePage(
                 showRenameDialog = true
             },
             color = Card,
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(12.dp),
             shadowElevation = 1.dp,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "主助手资料" }
         ) {
@@ -241,12 +241,12 @@ private fun ProfileGroupLabel(text: String) {
     )
 }
 
-/** 资料页的白色大圆角卡片（设计图 03：圆角 22dp、轻阴影）。 */
+/** 资料页的白色大圆角卡片（第五轮第 7 项：效果图实测圆角约 12px，22dp 过圆）。 */
 @Composable
 private fun ProfileCard(content: @Composable () -> Unit) {
     Surface(
         color = Card,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(12.dp),
         shadowElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
