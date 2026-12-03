@@ -39,12 +39,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 
-internal fun ChatMessage.allVersions(): List<String> = when {
-    versions.isEmpty() -> listOf(content)
-    activeVersion >= versions.size -> (versions + content).distinct().takeLast(20)
-    else -> versions.distinct().takeLast(20)
-}
-
 @Composable
 internal fun AnimatedStatusText(
     text: String,
@@ -72,12 +66,14 @@ internal fun Suggestion(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Unit)? = null, onEdit: (() -> Unit)? = null, onRegenerate: (() -> Unit)? = null, onRetry: (() -> Unit)? = null, onVersionChange: ((Int) -> Unit)? = null, onOpenVideo: ((String) -> Unit)? = null, onOpenMediaSetup: (() -> Unit)? = null, onPlayVoice: ((String) -> Unit)? = null, modifier: Modifier = Modifier) {
+internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, onRetry: (() -> Unit)? = null, onOpenVideo: ((String) -> Unit)? = null, onOpenMediaSetup: (() -> Unit)? = null, onPlayVoice: ((String) -> Unit)? = null, translatedContent: String? = null, onTranslate: ((String) -> Unit)? = null, isTranslating: Boolean = false, modifier: Modifier = Modifier) {
     val user = message.role == "user"
     val videoMarker = Regex("""\[NESTRO_VIDEO_ASSET:([A-Fa-f0-9-]{36})\]""")
     val setupMarker = "[NESTRO_MEDIA_PROVIDER_SETUP]"
     val videoAssetId = videoMarker.find(message.content)?.groupValues?.getOrNull(1)
     val visibleContent = message.content.replace(videoMarker, "").replace(setupMarker, "").trim()
+    // 第五轮第 6 项：已翻译时气泡显示译文，再点切回原文；朗读读当前显示的文本。
+    val displayContent = translatedContent ?: visibleContent
     // 改版新 a 步：语音消息（内容带 [NESTRO_VOICE:毫秒] 前缀）画成设计图 01 的蓝色波形气泡；
     // 点气泡朗读转写文本（原始录音未保留，TTS 回放是目前唯一能播的形态）。
     val voice = VoiceMessageMarker.parse(message.content)
@@ -131,7 +127,7 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                     ),
                     modifier = Modifier.widthIn(max = 320.dp)
                 ) {
-                    Text(visibleContent, color = if (user) Bg else Ink, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
+                    Text(displayContent, color = if (user) Bg else Ink, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
                 }
             }
             if (!user && setupMarker in message.content && onOpenMediaSetup != null) {
@@ -154,11 +150,43 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                     Text("查看生成视频", color = Mint, style = NestroTypeScale.value)
                 }
             }
-            if (!user && message.content.isNotBlank() && onSaveArtifact != null) {
-                TextButton(onClick = { onSaveArtifact.invoke(visibleContent) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                    Icon(Icons.Outlined.Bookmark, contentDescription = null, tint = Mint, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("存入产物库", color = Mint, style = NestroTypeScale.value)
+            // 第五轮第 6 项：回复下方信息行只留三样——本条 token、中英转换、喇叭朗读；其余常显项一律撤掉。
+            // 仅特定状态出现的动作（配视频模型、看生成视频、失败重试）不是每条的信息 clutter，保留。
+            if (!user && message.content.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (message.tokensUsed != null) {
+                        Text(
+                            "消耗 ${message.tokensUsed} tokens",
+                            color = Muted,
+                            style = NestroTypeScale.value,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
+                    if (onTranslate != null) {
+                        TextButton(
+                            onClick = { onTranslate(visibleContent) },
+                            enabled = !isTranslating,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Outlined.Translate, contentDescription = null, tint = Mint, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                if (isTranslating) "翻译中…" else if (translatedContent != null) "显示原文" else "中英转换",
+                                color = Mint,
+                                style = NestroTypeScale.value
+                            )
+                        }
+                    }
+                    if (onPlayVoice != null) {
+                        TextButton(
+                            onClick = { onPlayVoice(displayContent) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Outlined.VolumeUp, contentDescription = null, tint = Mint, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("朗读", color = Mint, style = NestroTypeScale.value)
+                        }
+                    }
                 }
             }
             if (!user && message.content.startsWith("请求失败：") && onRetry != null) {
@@ -175,24 +203,13 @@ internal fun MessageBubble(message: ChatMessage, onSaveArtifact: ((String) -> Un
                     Text("编辑", color = Muted, style = NestroTypeScale.value)
                 }
             }
-            if (!user && message.versions.isNotEmpty() && onVersionChange != null) {
-                val versionCount = message.allVersions().size
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(enabled = message.activeVersion > 0, onClick = { onVersionChange(message.activeVersion - 1) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("‹", color = Mint) }
-                    Text("版本 ${message.activeVersion + 1}/$versionCount", color = Muted, style = NestroTypeScale.value)
-                    TextButton(enabled = message.activeVersion < versionCount - 1, onClick = { onVersionChange(message.activeVersion + 1) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) { Text("›", color = Mint) }
-                }
-            }
-            if (!user && onRegenerate != null) {
-                TextButton(onClick = onRegenerate, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("重新生成", color = Muted, style = NestroTypeScale.value)
-                }
-            }
         }
     }
 }
+
+/** 第五轮第 6 项：中英转换的目标语言——含中文译成英文，否则译成中文。 */
+internal fun translationTargetLanguage(text: String): String =
+    if (text.any { it in '\u4E00'..'\u9FFF' }) "英文" else "中文"
 
 /** 设计图 01 的语音气泡蓝。单色纪律下仅语音气泡用此蓝（定版设计钦点）。 */
 private val VoiceBubbleBlue = Color(0xFF2F7DF6)
