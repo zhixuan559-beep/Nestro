@@ -11,7 +11,7 @@ import app.nestro.model.ModelRequestConfigurationSelector
 import app.nestro.data.runCatchingCancellable
 import app.nestro.data.ModelConfig
 import app.nestro.data.ChatMessage
-import app.nestro.data.allVersions
+import app.nestro.data.attachTurnTokensToLastAssistant
 import app.nestro.data.ChatRequestExecutionRequest
 import app.nestro.data.ChatResponseStatus
 import app.nestro.data.isCreationIntent
@@ -367,6 +367,9 @@ fun NestroApp(initialPage: String = "home") {
     var showModelDialog by remember { mutableStateOf(false) }
     var showDrawer by remember { mutableStateOf(false) }
     var drawerMounted by remember { mutableStateOf(false) }
+    // 第五轮第 6 项：每条回复的中英译文缓存（消息 id → 译文）与正在翻译中的消息 id。
+    var translatedMessages by remember { mutableStateOf(mapOf<String, String>()) }
+    var translatingMessageIds by remember { mutableStateOf(setOf<String>()) }
     BackHandler(enabled = showDrawer || page !in setOf("home", "chat")) {
         if (showDrawer) {
             showDrawer = false
@@ -1656,6 +1659,14 @@ fun NestroApp(initialPage: String = "home") {
             val requestHistory = messages.toList()
             val existingNames = if (creationKind == "expert") experts.joinToString("、") else skills.keys.joinToString("、")
             scope.launch {
+                // 第五轮第 6 项：能力草案生成调用的 token 累计，回复落定后附到助手消息上。
+                val turnTokensUsed = java.util.concurrent.atomic.AtomicInteger(0)
+                val turnTokensSeen = java.util.concurrent.atomic.AtomicBoolean(false)
+                val recordTurnUsage: (ModelConfig, Int, Int) -> Unit = { usedConfig, inputTokens, outputTokens ->
+                    turnTokensUsed.addAndGet(inputTokens + outputTokens)
+                    turnTokensSeen.set(true)
+                    recordModelUsage(usedConfig, inputTokens, outputTokens)
+                }
                 try {
                 // P0 #3：技能先走可执行插件线——模型把需求编成声明式插件 JSON，校验通过后打开预览，
                 // 安装并启用即注册为 plugin.* 工具，下次派活可直接调用；走不通（需求无法编成现有
@@ -1673,7 +1684,7 @@ fun NestroApp(initialPage: String = "home") {
                             existingPluginIds = GeneratedPluginStore(appRuntime).list().map { it.id }.toSet(),
                             discovery = appRuntime.agentToolCatalog,
                             configs = requestModelConfigs,
-                            onUsage = recordModelUsage
+                            onUsage = recordTurnUsage
                         )
                     }
                 } else null
@@ -1684,7 +1695,7 @@ fun NestroApp(initialPage: String = "home") {
                             prompt = prompt,
                             existingNames = existingNames,
                             modelConfigs = requestModelConfigs,
-                            onUsage = recordModelUsage
+                            onUsage = recordTurnUsage
                         )
                     }
                 }
@@ -1694,7 +1705,10 @@ fun NestroApp(initialPage: String = "home") {
                     generated != null && generated.isSuccess -> "草案已生成，已打开预览。你可以修改指令，确认后才会保存。"
                     else -> "生成失败：${generated?.exceptionOrNull()?.message ?: pluginGenerated?.exceptionOrNull()?.message ?: "请检查模型是否支持正常文本回复"}"
                 }
-                val completedHistory = requestHistory + ChatMessage(UUID.randomUUID().toString(), "assistant", assistantText)
+                val completedHistory = attachTurnTokensToLastAssistant(
+                    requestHistory + ChatMessage(UUID.randomUUID().toString(), "assistant", assistantText),
+                    turnTokensUsed.get().takeIf { turnTokensSeen.get() }
+                )
                 conversations = ConversationPreferencesStore.saveConversationMessages(prefs, requestConversationId, completedHistory, requestProjectId, conversations)
                 if (activeConversationId == requestConversationId) messages = completedHistory
                 if (!stopRequested && pluginGenerated != null && pluginGenerated.isSuccess) {
@@ -1856,6 +1870,15 @@ fun NestroApp(initialPage: String = "home") {
                 }
             }
             scope.launch {
+                // 第五轮第 6 项：本轮模型调用的 token 累计（单 Agent、主执行、群聊成员调用都算在同一条回复头上），
+                // 回复落定后附到最后一条助手消息上；并发调用用原子计数防丢。
+                val turnTokensUsed = java.util.concurrent.atomic.AtomicInteger(0)
+                val turnTokensSeen = java.util.concurrent.atomic.AtomicBoolean(false)
+                val recordTurnUsage: (ModelConfig, Int, Int) -> Unit = { usedConfig, inputTokens, outputTokens ->
+                    turnTokensUsed.addAndGet(inputTokens + outputTokens)
+                    turnTokensSeen.set(true)
+                    recordModelUsage(usedConfig, inputTokens, outputTokens)
+                }
                 try {
                 if (stopRequested) {
                     val stoppedHistory = requestHistory + ChatMessage(assistantId, "assistant", "已停止生成。")
@@ -1910,7 +1933,7 @@ fun NestroApp(initialPage: String = "home") {
                                     previousAssistant = null,
                                     shouldStop = { stopRequested }
                                 ),
-                                onUsage = recordModelUsage,
+                                onUsage = recordTurnUsage,
                                 onProviderUsage = recordProviderModelUsage,
                                 planPhoneAgent = requestPlanPhoneAgent,
                                 runExpertTeam = { _, _ -> "单 Agent 独立执行内不再拉起群聊。" },
@@ -1947,7 +1970,7 @@ fun NestroApp(initialPage: String = "home") {
                         previousAssistant = previousAssistant,
                         shouldStop = { stopRequested }
                     ),
-                    onUsage = recordModelUsage,
+                    onUsage = recordTurnUsage,
                     onProviderUsage = recordProviderModelUsage,
                     planPhoneAgent = requestPlanPhoneAgent,
                     onTaskPlanningFailure = { status = "任务计划保存失败：${it.message ?: "未知错误"}" },
@@ -2097,7 +2120,7 @@ fun NestroApp(initialPage: String = "home") {
                                     readTimeoutMillis = 25_000,
                                     temperature = requestExpertProfiles[member.name]?.temperature,
                                     maxTokens = requestExpertProfiles[member.name]?.maxTokens,
-                                    onUsage = recordModelUsage,
+                                    onUsage = recordTurnUsage,
                                     onProviderUsage = recordProviderModelUsage
                                 ).take(12_000)
                             }
@@ -2130,7 +2153,7 @@ fun NestroApp(initialPage: String = "home") {
                                         allowedToolIds = discovery?.list()?.map { it.id }?.toSet().orEmpty(),
                                                                              taskToolAccess = discovery
                                     ),
-                                    onUsage = recordModelUsage,
+                                    onUsage = recordTurnUsage,
                                     onProviderUsage = recordProviderModelUsage,
                                     planPhoneAgent = { toolArguments ->
                                         if (!requestExecutionAuthorization.shouldExecutePhoneAgent()) {
@@ -2219,7 +2242,11 @@ fun NestroApp(initialPage: String = "home") {
                 if (activeConversationId == requestConversationId) recallSources = execution.recallSources
                 val finalized = execution.finalization
                 val finalText = finalized.finalText
-                val completedHistory = finalized.completedHistory
+                // 第五轮第 6 项：本轮累计 token 附到最后一条助手消息上，随会话一起保存。
+                val completedHistory = attachTurnTokensToLastAssistant(
+                    finalized.completedHistory,
+                    turnTokensUsed.get().takeIf { turnTokensSeen.get() }
+                )
                 conversations = ConversationPreferencesStore.saveConversationMessages(prefs, requestConversationId, completedHistory, requestProjectId, conversations)
                 prefs.edit().remove("chat_request_state_v1").apply()
                 if (activeConversationId == requestConversationId) messages = completedHistory
@@ -2632,42 +2659,12 @@ fun NestroApp(initialPage: String = "home") {
                                     items(messages, key = { it.id }) { msg ->
                                         MessageBubble(
                     msg,
-                    onSaveArtifact = { text ->
-                        scope.launch {
-                            val title = text.lineSequence().firstOrNull()?.trim()?.take(60).orEmpty().ifBlank { "对话产物" }
-                            val result = withContext(Dispatchers.IO) {
-                                runCatching { app.nestro.data.ArtifactStore.save(context, activeProjectId, title, text) }
-                            }
-                            status = result.fold({ "已保存到产物库：${it.title} v${it.version}" }, { "产物保存失败：${it.message ?: "未知错误"}" })
-                        }
-                    },
                     onEdit = if (msg.role == "user") ({
                         editMessageId = msg.id
                         // 语音消息编辑的是转写文本，标记不进编辑框。
                         editMessageDraft = VoiceMessageMarker.strip(msg.content)
                         showEditMessageDialog = true
                     }) else null,
-                    onRegenerate = if (msg.role == "assistant" && !msg.content.startsWith("请求失败：")) ({
-                        val targetIndex = messages.indexOfFirst { it.id == msg.id }
-                        val userIndex = if (targetIndex >= 0) messages.subList(0, targetIndex + 1).indexOfLast { it.role == "user" } else -1
-                        if (targetIndex >= 0 && userIndex >= 0) {
-                            val retryPrompt = messages[userIndex].content
-                            pendingAssistantRevision = msg
-                            reuseLastUserOnSend = true
-                            messages = messages.take(userIndex + 1)
-                            conversations = ConversationPreferencesStore.saveConversationMessages(prefs, activeConversationId, messages, activeProjectId, conversations)
-                            sendPrompt(retryPrompt)
-                        }
-                    }) else null,
-                    onVersionChange = { version ->
-                        val index = messages.indexOfFirst { it.id == msg.id }
-                        if (index >= 0) {
-                            val allVersions = msg.allVersions()
-                            val chosen = version.coerceIn(0, allVersions.lastIndex)
-                            messages = messages.toMutableList().also { it[index] = msg.copy(content = allVersions[chosen], versions = allVersions, activeVersion = chosen) }
-                            conversations = ConversationPreferencesStore.saveConversationMessages(prefs, activeConversationId, messages, activeProjectId, conversations)
-                        }
-                    },
                     onOpenVideo = { assetId ->
                         pendingOpenMediaAssetId = assetId
                         page = "media-editor"
@@ -2685,6 +2682,42 @@ fun NestroApp(initialPage: String = "home") {
                             override fun onError(utteranceId: String, message: String) { status = message }
                         }).also { voicePlaybackTts = it }
                         tts.speak(transcript)
+                    },
+                    // 第五轮第 6 项：中英转换——已译过再点切回原文；没配模型只提示、不发请求。
+                    translatedContent = translatedMessages[msg.id],
+                    isTranslating = translatingMessageIds.contains(msg.id),
+                    onTranslate = { text ->
+                        if (translatedMessages.containsKey(msg.id)) {
+                            translatedMessages = translatedMessages - msg.id
+                        } else if (!translatingMessageIds.contains(msg.id)) {
+                            if (config.apiKey.isBlank() || config.model.isBlank()) {
+                                status = "先在设置里配置模型，才能翻译这条回复"
+                            } else {
+                                translatingMessageIds = translatingMessageIds + msg.id
+                                scope.launch(Dispatchers.IO) {
+                                    val target = translationTargetLanguage(text)
+                                    val translated = runCatching {
+                                        appRuntime.chatExecutionService.completeWithFallback(
+                                            configs = listOf(config),
+                                            history = listOf(ChatMessage(UUID.randomUUID().toString(), "user", text)),
+                                            systemPrompt = "把以下内容翻译成${target}，只输出译文，不要解释、不要加任何额外文字。",
+                                            onUsage = recordModelUsage
+                                        )
+                                    }
+                                    withContext(Dispatchers.Main) {
+                                        translatingMessageIds = translatingMessageIds - msg.id
+                                        translated.fold(
+                                            onSuccess = { result ->
+                                                val clean = result.trim()
+                                                if (clean.isNotBlank()) translatedMessages = translatedMessages + (msg.id to clean)
+                                                else status = "翻译失败：模型返回了空译文"
+                                            },
+                                            onFailure = { error -> status = "翻译失败：${error.message ?: "未知错误"}" }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     },
                     onRetry = {
                                             if (messages.lastOrNull()?.id == msg.id) {
