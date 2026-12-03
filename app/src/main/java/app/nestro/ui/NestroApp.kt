@@ -390,7 +390,8 @@ fun NestroApp(initialPage: String = "home") {
             drawerMounted = false
         }
     }
-    var appearanceMode by remember(prefs) { mutableStateOf(prefs.getString("appearance_mode_v1", "system") ?: "system") }
+    // 第五轮补充五：外观默认纯白，与效果图一致（此前默认跟随系统）。
+    var appearanceMode by remember(prefs) { mutableStateOf(prefs.getString("appearance_mode_v1", "light") ?: "light") }
     // 改版第 c 步：自动备份开关（设置 › 记忆与备份里的开关，全自动；默认开）。
     var autoBackupEnabled by remember(prefs) { mutableStateOf(AutoBackupScheduler.isEnabled(context)) }
     var customBgHex by remember(prefs) { mutableStateOf(prefs.getString("appearance_custom_bg_v1", "#FFFFFF") ?: "#FFFFFF") }
@@ -2976,7 +2977,14 @@ fun NestroApp(initialPage: String = "home") {
                                 connectedAppCount = connectedAppCount,
                                 workflowCount = workflows.size,
                                 projectId = activeProjectId,
-                                onNavigate = { destination -> if (destination == "settings") settingsDetail = null; page = destination },
+                                // 第五轮补充五：资料页「自动备份」行进设置 › 记忆与备份第二层。
+                                onNavigate = { destination ->
+                                    when (destination) {
+                                        "settings-backup" -> { page = "settings"; settingsDetail = "backup" }
+                                        "settings" -> { settingsDetail = null; page = "settings" }
+                                        else -> page = destination
+                                    }
+                                },
                                 // 真机回归第 2 轮：改名入口在资料页——名字写进 assistant_display_name_v1，顶栏胶囊同步变。
                                 onRename = { newName ->
                                     val clean = newName.trim()
@@ -4296,9 +4304,166 @@ fun NestroApp(initialPage: String = "home") {
                             }
                         }
                         "memory" -> {
+                            // 第五轮补充六：记忆卡片抽成局部组合函数，两层（手动指令/自动总结）共用同一张卡，可改可删。
+                            @Composable
+                            fun MemoryItemCard(memory: UserMemoryEntity) {
+                                Surface(color = Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        val sourceConversation = conversations.firstOrNull { it.id == memory.sourceConversationId }
+                                        val canOpenSource = sourceConversation != null &&
+                                            (sourceConversation.projectId == activeProjectId || sourceConversation.projectId in readableProjectIds)
+                                        var categoryMenuExpanded by remember(memory.id) { mutableStateOf(false) }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text((if (memory.sourceConversationId.isBlank()) "手动添加" else "自动提取") + " · 分类：${memory.category} · 置信度 ${"%.0f".format(memory.confidence * 100)}%", color = Mint, style = MaterialTheme.typography.labelSmall)
+                                            Spacer(Modifier.weight(1f))
+                                            TextButton(onClick = { categoryMenuExpanded = true }) { Text("修改分类") }
+                                            DropdownMenu(expanded = categoryMenuExpanded, onDismissRequest = { categoryMenuExpanded = false }) {
+                                                listOf("preference", "workflow", "project", "constraint").forEach { categoryOption ->
+                                                    DropdownMenuItem(
+                                                        text = { Text(categoryOption) },
+                                                        onClick = {
+                                                            categoryMenuExpanded = false
+                                                            scope.launch {
+                                                                val result = withContext(Dispatchers.IO) {
+                                                                    runCatching {
+                                                                        appRuntime.userMemoryRepository.edit(
+                                                                            memory.id, activeProjectId,
+                                                                            memoryEdits[memory.id] ?: memory.content, categoryOption
+                                                                        )
+                                                                    }
+                                                                }
+                                                                if (result.isSuccess) {
+                                                                    automaticMemories = withContext(Dispatchers.IO) { appRuntime.userMemoryRepository.list(activeProjectId) }
+                                                                    memoryEdits = memoryEdits - memory.id
+                                                                    memoryStatus = "记忆分类已更新"
+                                                                } else {
+                                                                    memoryStatus = "分类更新失败：${result.exceptionOrNull()?.message ?: "分类无效"}"
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        OutlinedTextField(
+                                            value = memoryEdits[memory.id] ?: memory.content,
+                                            onValueChange = { memoryEdits = memoryEdits + (memory.id to it) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            minLines = 2
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("跨项目共享", color = Ink, style = MaterialTheme.typography.labelMedium)
+                                                Text(
+                                                    "开启后，已获得本项目读取授权的其他项目可以召回这条记忆；关闭会撤销共享。",
+                                                    color = Muted,
+                                                    style = MaterialTheme.typography.bodySmall
+                                                )
+                                            }
+                                            Switch(
+                                                checked = memory.shareAcrossProjects,
+                                                onCheckedChange = { enabled ->
+                                                    scope.launch {
+                                                        val result = withContext(Dispatchers.IO) {
+                                                            runCatching {
+                                                                appRuntime.userMemoryRepository.setShareAcrossProjects(
+                                                                    memory.id, memory.projectId, enabled
+                                                                )
+                                                            }
+                                                        }
+                                                        if (result.getOrDefault(false)) {
+                                                            automaticMemories = withContext(Dispatchers.IO) {
+                                                                appRuntime.userMemoryRepository.list(activeProjectId)
+                                                            }
+                                                            memoryStatus = if (enabled) "已允许其他项目召回这条记忆" else "已撤销跨项目共享"
+                                                        } else {
+                                                            memoryStatus = "共享设置失败：${result.exceptionOrNull()?.message ?: "记忆不存在"}"
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                        Text("来源会话：${memory.sourceConversationId.take(8)} · 消息：${memory.sourceMessageId.take(8)}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("创建：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.createdAt))} · 更新：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.updatedAt))}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        TextButton(
+                                            onClick = {
+                                                val source = conversations.firstOrNull { it.id == memory.sourceConversationId }
+                                                    ?.takeIf { it.projectId == activeProjectId || it.projectId in readableProjectIds }
+                                                if (source != null) {
+                                                    scope.launch {
+                                                        val sourceMessages = if (databaseReady) {
+                                                            withContext(Dispatchers.IO) {
+                                                                appRuntime.conversationPersistenceService.loadMessages(source.id).orEmpty()
+                                                            }
+                                                        } else source.messages
+                                                        activeConversationId = source.id
+                                                        messages = sourceMessages
+                                                        conversations = conversations.map { record ->
+                                                            if (record.id == source.id) record.copy(messages = sourceMessages, messagesLoaded = true) else record
+                                                        }
+                                                        conversations.firstOrNull { it.id == source.id }?.let { persistedConversationVersions[source.id] = it.hashCode() }
+                                                        page = "home"
+                                                    }
+                                                }
+                                            },
+                                            enabled = canOpenSource
+                                        ) { Text("打开来源会话", color = Mint) }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Button(onClick = {
+                                                scope.launch {
+                                                    val result = withContext(Dispatchers.IO) {
+                                                        runCatching {
+                                                            appRuntime.userMemoryRepository.edit(
+                                                                memory.id, activeProjectId,
+                                                                memoryEdits[memory.id] ?: memory.content, memory.category
+                                                            )
+                                                        }
+                                                    }
+                                                    memoryStatus = result.fold({ "记忆已更新" }, { "更新失败：${it.message ?: "内容无效"}" })
+                                                    if (result.isSuccess) {
+                                                        automaticMemories = withContext(Dispatchers.IO) { appRuntime.userMemoryRepository.list(activeProjectId) }
+                                                        memoryEdits = memoryEdits - memory.id
+                                                    }
+                                                }
+                                            }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("保存修改") }
+                                            TextButton(onClick = {
+                                                runCatching {
+                                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "application/json"
+                                                        putExtra(Intent.EXTRA_TEXT, UserMemoryExportCodec.encode(memory))
+                                                    }
+                                                    context.startActivity(Intent.createChooser(send, "导出单条记忆"))
+                                                }.onFailure { memoryStatus = "导出失败：${it.message ?: "数据无效"}" }
+                                            }) { Text("导出", color = Mint) }
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    val result = runCatchingCancellable {
+                                                        withContext(Dispatchers.IO) {
+                                                            appRuntime.userMemoryRepository.delete(memory.id, activeProjectId)
+                                                        }
+                                                    }
+                                                    if (result.isSuccess) {
+                                                        automaticMemories = automaticMemories.filterNot { it.id == memory.id }
+                                                        memoryEdits = memoryEdits - memory.id
+                                                        memoryStatus = "记忆已删除"
+                                                    } else {
+                                                        memoryStatus = "删除失败：${result.exceptionOrNull()?.message ?: "记忆可能已被删除"}"
+                                                    }
+                                                }
+                                            }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                        }
+                                    }
+                                }
+                            }
+                            // 第五轮补充六：记忆分两层——手动指令（无来源会话）与自动总结（有来源会话）；存储本就以 sourceConversationId 区分。
+                            val manualMemories = automaticMemories.filter { it.sourceConversationId.isBlank() }
+                            val autoMemories = automaticMemories.filter { it.sourceConversationId.isNotBlank() }
                             Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("全局记忆", color = Ink, style = MaterialTheme.typography.headlineSmall)
-                                Text("手动全局记忆会跨项目共享；自动记忆按项目隔离，只提取明确表达的稳定偏好、工作方式和项目约束。敏感信息不会自动保存。", color = Muted)
+                                Text("指令设定", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                Text("你亲手定的规矩、人设类指令：所有会话都会参考；随时改、随时清。自动总结的记忆在下面一层。", color = Muted)
                                 OutlinedTextField(
                                     value = memoryDraft, onValueChange = { memoryDraft = it },
                                     modifier = Modifier.fillMaxWidth(),
@@ -4308,20 +4473,20 @@ fun NestroApp(initialPage: String = "home") {
                                 Button(onClick = {
                                     globalMemory = memoryDraft.trim().take(12000)
                                     prefs.edit().putString("global_memory_v1", globalMemory).apply()
-                                    memoryStatus = "全局记忆已保存"
+                                    memoryStatus = "指令设定已保存"
                                 }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
-                                    Text("保存全局记忆")
+                                    Text("保存指令设定")
                                 }
                                 TextButton(
                                     onClick = {
                                         globalMemory = ""
                                         memoryDraft = ""
                                         check(prefs.edit().remove("global_memory_v1").commit())
-                                        memoryStatus = "全局记忆已清空"
+                                        memoryStatus = "指令设定已清空"
                                     },
                                     enabled = globalMemory.isNotBlank() || memoryDraft.isNotBlank()
-                                ) { Text("清空全局记忆", color = ColorStop) }
-                                Text("项目记忆 · 手动添加", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                ) { Text("清空指令设定", color = ColorStop) }
+                                Text("本项目指令 · 手动添加", color = Ink, style = MaterialTheme.typography.titleMedium)
                                 OutlinedTextField(
                                     value = manualMemoryDraft,
                                     onValueChange = { manualMemoryDraft = it },
@@ -4370,7 +4535,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 }
                                             }
                                             memoryStatus = result.fold(
-                                                { saved -> if (saved) "项目记忆已添加" else "这条记忆已存在，无需重复添加" },
+                                                { saved -> if (saved) "本项目指令已添加" else "这条记忆已存在，无需重复添加" },
                                                 { "添加失败：" + (it.message ?: "内容无效") }
                                             )
                                             if (result.getOrNull() == true) {
@@ -4385,7 +4550,13 @@ fun NestroApp(initialPage: String = "home") {
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("添加到当前项目") }
-                                Text("项目记忆 · 当前项目", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                // 第五轮补充六：手动指令列在指令设定这一层，与自动总结分开。
+                                if (manualMemories.isNotEmpty()) {
+                                    Text("已添加的手动指令", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                    manualMemories.forEach { memory -> MemoryItemCard(memory) }
+                                }
+                                Text("聊天总结记忆", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                Text("从日常聊天里自动总结沉淀的记忆；每条都能查看、修改、删除。", color = Muted)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(
                                         onClick = { importMemoryLauncher.launch(arrayOf("application/json", "text/plain")) },
@@ -4460,161 +4631,11 @@ fun NestroApp(initialPage: String = "home") {
                                     }
                                 }
                                 Text(embeddingModelStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                if (automaticMemories.isEmpty()) {
-                                    Text("当前项目还没有记忆。你可以手动添加，也可以明确表达长期偏好或项目约束后让系统尝试提取。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                // 第五轮补充六：本层只列自动总结的记忆；手动指令列在上一层。
+                                if (autoMemories.isEmpty()) {
+                                    Text("当前项目还没有自动总结的记忆。明确表达长期偏好或项目约束后，系统会尝试从聊天里总结。", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 } else {
-                                    automaticMemories.forEach { memory ->
-                                        Surface(color = Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                val sourceConversation = conversations.firstOrNull { it.id == memory.sourceConversationId }
-                                                val canOpenSource = sourceConversation != null &&
-                                                    (sourceConversation.projectId == activeProjectId || sourceConversation.projectId in readableProjectIds)
-                                                var categoryMenuExpanded by remember(memory.id) { mutableStateOf(false) }
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text((if (memory.sourceConversationId.isBlank()) "手动添加" else "自动提取") + " · 分类：${memory.category} · 置信度 ${"%.0f".format(memory.confidence * 100)}%", color = Mint, style = MaterialTheme.typography.labelSmall)
-                                                    Spacer(Modifier.weight(1f))
-                                                    TextButton(onClick = { categoryMenuExpanded = true }) { Text("修改分类") }
-                                                    DropdownMenu(expanded = categoryMenuExpanded, onDismissRequest = { categoryMenuExpanded = false }) {
-                                                        listOf("preference", "workflow", "project", "constraint").forEach { categoryOption ->
-                                                            DropdownMenuItem(
-                                                                text = { Text(categoryOption) },
-                                                                onClick = {
-                                                                    categoryMenuExpanded = false
-                                                                    scope.launch {
-                                                                        val result = withContext(Dispatchers.IO) {
-                                                                            runCatching {
-                                                                                appRuntime.userMemoryRepository.edit(
-                                                                                    memory.id, activeProjectId,
-                                                                                    memoryEdits[memory.id] ?: memory.content, categoryOption
-                                                                                )
-                                                                            }
-                                                                        }
-                                                                        if (result.isSuccess) {
-                                                                            automaticMemories = withContext(Dispatchers.IO) { appRuntime.userMemoryRepository.list(activeProjectId) }
-                                                                            memoryEdits = memoryEdits - memory.id
-                                                                            memoryStatus = "记忆分类已更新"
-                                                                        } else {
-                                                                            memoryStatus = "分类更新失败：${result.exceptionOrNull()?.message ?: "分类无效"}"
-                                                                        }
-                                                                    }
-                                                                }
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                OutlinedTextField(
-                                                    value = memoryEdits[memory.id] ?: memory.content,
-                                                    onValueChange = { memoryEdits = memoryEdits + (memory.id to it) },
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    minLines = 2
-                                                )
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(Modifier.weight(1f)) {
-                                                        Text("跨项目共享", color = Ink, style = MaterialTheme.typography.labelMedium)
-                                                        Text(
-                                                            "开启后，已获得本项目读取授权的其他项目可以召回这条记忆；关闭会撤销共享。",
-                                                            color = Muted,
-                                                            style = MaterialTheme.typography.bodySmall
-                                                        )
-                                                    }
-                                                    Switch(
-                                                        checked = memory.shareAcrossProjects,
-                                                        onCheckedChange = { enabled ->
-                                                            scope.launch {
-                                                                val result = withContext(Dispatchers.IO) {
-                                                                    runCatching {
-                                                                        appRuntime.userMemoryRepository.setShareAcrossProjects(
-                                                                            memory.id, memory.projectId, enabled
-                                                                        )
-                                                                    }
-                                                                }
-                                                                if (result.getOrDefault(false)) {
-                                                                    automaticMemories = withContext(Dispatchers.IO) {
-                                                                        appRuntime.userMemoryRepository.list(activeProjectId)
-                                                                    }
-                                                                    memoryStatus = if (enabled) "已允许其他项目召回这条记忆" else "已撤销跨项目共享"
-                                                                } else {
-                                                                    memoryStatus = "共享设置失败：${result.exceptionOrNull()?.message ?: "记忆不存在"}"
-                                                                }
-                                                            }
-                                                        }
-                                                    )
-                                                }
-                                                Text("来源会话：${memory.sourceConversationId.take(8)} · 消息：${memory.sourceMessageId.take(8)}", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                                Text("创建：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.createdAt))} · 更新：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.updatedAt))}", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                                TextButton(
-                                                    onClick = {
-                                                        val source = conversations.firstOrNull { it.id == memory.sourceConversationId }
-                                                            ?.takeIf { it.projectId == activeProjectId || it.projectId in readableProjectIds }
-                                                        if (source != null) {
-                                                            scope.launch {
-                                                                val sourceMessages = if (databaseReady) {
-                                                                    withContext(Dispatchers.IO) {
-                                                                        appRuntime.conversationPersistenceService.loadMessages(source.id).orEmpty()
-                                                                    }
-                                                                } else source.messages
-                                                                activeConversationId = source.id
-                                                                messages = sourceMessages
-                                                                conversations = conversations.map { record ->
-                                                                    if (record.id == source.id) record.copy(messages = sourceMessages, messagesLoaded = true) else record
-                                                                }
-                                                                conversations.firstOrNull { it.id == source.id }?.let { persistedConversationVersions[source.id] = it.hashCode() }
-                                                                page = "home"
-                                                            }
-                                                        }
-                                                    },
-                                                    enabled = canOpenSource
-                                                ) { Text("打开来源会话", color = Mint) }
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    Button(onClick = {
-                                                        scope.launch {
-                                                            val result = withContext(Dispatchers.IO) {
-                                                                runCatching {
-                                                                    appRuntime.userMemoryRepository.edit(
-                                                                        memory.id, activeProjectId,
-                                                                        memoryEdits[memory.id] ?: memory.content, memory.category
-                                                                    )
-                                                                }
-                                                            }
-                                                            memoryStatus = result.fold({ "记忆已更新" }, { "更新失败：${it.message ?: "内容无效"}" })
-                                                            if (result.isSuccess) {
-                                                                automaticMemories = withContext(Dispatchers.IO) { appRuntime.userMemoryRepository.list(activeProjectId) }
-                                                                memoryEdits = memoryEdits - memory.id
-                                                            }
-                                                        }
-                                                    }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("保存修改") }
-                                                    TextButton(onClick = {
-                                                        runCatching {
-                                                            val send = Intent(Intent.ACTION_SEND).apply {
-                                                                type = "application/json"
-                                                                putExtra(Intent.EXTRA_TEXT, UserMemoryExportCodec.encode(memory))
-                                                            }
-                                                            context.startActivity(Intent.createChooser(send, "导出单条记忆"))
-                                                        }.onFailure { memoryStatus = "导出失败：${it.message ?: "数据无效"}" }
-                                                    }) { Text("导出", color = Mint) }
-                                                    TextButton(onClick = {
-                                                        scope.launch {
-                                                            val result = runCatchingCancellable {
-                                                                withContext(Dispatchers.IO) {
-                                                                    appRuntime.userMemoryRepository.delete(memory.id, activeProjectId)
-                                                                }
-                                                            }
-                                                            if (result.isSuccess) {
-                                                                automaticMemories = automaticMemories.filterNot { it.id == memory.id }
-                                                                memoryEdits = memoryEdits - memory.id
-                                                                memoryStatus = "记忆已删除"
-                                                            } else {
-                                                                memoryStatus = "删除失败：${result.exceptionOrNull()?.message ?: "记忆可能已被删除"}"
-                                                            }
-                                                        }
-                                                    }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    autoMemories.forEach { memory -> MemoryItemCard(memory) }
                                 }
                                 if (memoryStatus.isNotBlank()) Text(memoryStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
                                 if (showClearAutomaticMemoryConfirm) {
