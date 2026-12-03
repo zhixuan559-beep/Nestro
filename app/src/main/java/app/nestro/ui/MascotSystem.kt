@@ -2,13 +2,16 @@ package app.nestro.ui
 
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -139,18 +142,26 @@ const val BLINK_CLOSED_START_MILLIS = 3090L
 const val BLINK_OPEN_START_MILLIS = 3300L
 const val BLINK_OPEN_END_MILLIS = 3390L
 
-/** 眨眼张开度：1f 全睁、0f 全闭。 */
+/** 眨眼张开度：1f 全睁、0f 全闭。
+ * （第五轮第 8 项：闭合/睁开两段斜坡改平滑缓动 smoothstep——线性斜坡看着像机械快门；
+ * smoothstep 在中点仍为 0.5、端点仍为 0/1，现有单测断言不受影响。） */
 fun blinkOpenness(elapsedMillis: Long): Float {
     val t = ((elapsedMillis % BLINK_CYCLE_MILLIS) + BLINK_CYCLE_MILLIS) % BLINK_CYCLE_MILLIS
     return when {
         t < BLINK_CLOSE_START_MILLIS -> 1f
         t < BLINK_CLOSED_START_MILLIS ->
-            1f - (t - BLINK_CLOSE_START_MILLIS).toFloat() / (BLINK_CLOSED_START_MILLIS - BLINK_CLOSE_START_MILLIS)
+            1f - smoothstep((t - BLINK_CLOSE_START_MILLIS).toFloat() / (BLINK_CLOSED_START_MILLIS - BLINK_CLOSE_START_MILLIS))
         t < BLINK_OPEN_START_MILLIS -> 0f
         t < BLINK_OPEN_END_MILLIS ->
-            (t - BLINK_OPEN_START_MILLIS).toFloat() / (BLINK_OPEN_END_MILLIS - BLINK_OPEN_START_MILLIS)
+            smoothstep((t - BLINK_OPEN_START_MILLIS).toFloat() / (BLINK_OPEN_END_MILLIS - BLINK_OPEN_START_MILLIS))
         else -> 1f
     }
+}
+
+/** 平滑缓动：f 在 [0, 1] 内，返回 3f²−2f³；端点与中点与线性一致，两头慢中间快。 */
+internal fun smoothstep(f: Float): Float {
+    val clamped = f.coerceIn(0f, 1f)
+    return clamped * clamped * (3f - 2f * clamped)
 }
 
 /** 说话嘴动周期：约 260ms 一张一合（近似音节节奏）。 */
@@ -190,7 +201,8 @@ internal data class MascotMotion(
     val scale: Float,
     val rotation: Float,
     val alpha: Float,
-    /** 上下浮动（像素，呼吸同频）：常态看得见的起伏，animated=false 时为 0。 */
+    /** 上下浮动（像素，呼吸同频）：常态看得见的起伏，animated=false 时为 0；
+     * 干活态另叠加敲键盘的短促下压（见 rememberMascotMotion）。 */
     val translationY: Float = 0f,
     /** 常态慢摇头（度）：只在 Idle 启用，animated=false 或非 Idle 时为 0。 */
     val sway: Float = 0f,
@@ -225,7 +237,9 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         ),
         label = "mascot-breath-bob",
     )
-    // 常态慢摇头：约 5.2 秒左右一摆 ±3°，只在 Idle 启用。
+    // 常态慢摇头：约 5.2 秒左右一摆，只在 Idle 幅度最大（±3°）；
+    // （第五轮第 8 项：头部细微跟随——聆听/思考/说话/开心态也带 ±1.5° 的慢摆，
+    // 让头跟着呼吸走，不只待机态有动作；干活态由敲键盘节奏接管，打盹态不动。）
     val swayPhase by breathTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -235,33 +249,65 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         ),
         label = "mascot-idle-sway",
     )
+    // 敲键盘节奏（第五轮第 8 项）：只在干活态启用——两路不同频率的短促起伏叠加
+    // （170ms 快敲＋260ms 慢敲），避免节拍器式均匀感；下压约 1.5dp，模拟按键的顿挫。
+    val typingPx = with(density) { 1.5.dp.toPx() }
+    val typingFast by breathTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(170, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "mascot-typing-fast",
+    )
+    val typingSlow by breathTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(260, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "mascot-typing-slow",
+    )
+    // 状态切换改弹簧缓动（第五轮第 8 项）：tween 到目标值就停看着像跳变；
+    // 弹簧带一点过冲再回稳，倾斜/弹跳/变暗的切换才像活物转身，不僵硬。
+    val motionSpring = spring<Float>(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)
     val rotation by animateFloatAsState(
         targetValue = when (state) {
             MascotState.Thinking -> -8f
             MascotState.Listening -> 6f
             else -> 0f
         },
-        animationSpec = tween(NestroMotion.STANDARD),
+        animationSpec = motionSpring,
         label = "mascot-tilt",
     )
     val stateScale by animateFloatAsState(
         targetValue = if (state == MascotState.Happy) 1.08f else 1f,
-        animationSpec = tween(NestroMotion.STANDARD),
+        animationSpec = motionSpring,
         label = "mascot-bounce",
     )
     val alpha by animateFloatAsState(
         targetValue = if (state == MascotState.Dozing) 0.72f else 1f,
-        animationSpec = tween(NestroMotion.STANDARD),
+        animationSpec = motionSpring,
         label = "mascot-doze",
     )
     val scale = (if (animated) breathScale else 1f) *
         (if (animated) stateScale else 1f)
+    val swayAmplitude = when (state) {
+        MascotState.Idle -> 3f
+        MascotState.Listening, MascotState.Thinking, MascotState.Speaking, MascotState.Happy -> 1.5f
+        else -> 0f
+    }
     return MascotMotion(
         scale = scale,
         rotation = if (animated) rotation else 0f,
         alpha = if (animated) alpha else 1f,
-        translationY = if (animated) -bobPhase * bobPx else 0f,
-        sway = if (animated && state == MascotState.Idle) (swayPhase * 2f - 1f) * 3f else 0f,
+        translationY = if (animated) {
+            -bobPhase * bobPx +
+                if (state == MascotState.Working) (0.65f * typingFast + 0.35f * typingSlow) * typingPx else 0f
+        } else 0f,
+        sway = if (animated) (swayPhase * 2f - 1f) * swayAmplitude else 0f,
     )
 }
 
@@ -386,12 +432,20 @@ internal fun MascotFullscreenImage(
                 contentScale = contentScale,
             )
         } else {
-            Image(
-                painterResource(mascotImageRes(state)),
-                contentDescription = contentDescription,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = contentScale,
-            )
+            // 状态换姿态图时淡入淡出（第五轮第 8 项）：直接换图会跳变；
+            // Crossfade 300ms 让聆听/干活姿态图与常态图之间平滑过渡。
+            Crossfade(
+                targetState = mascotImageRes(state),
+                animationSpec = tween(300, easing = FastOutSlowInEasing),
+                label = "mascot-pose-crossfade",
+            ) { res ->
+                Image(
+                    painterResource(res),
+                    contentDescription = contentDescription,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = contentScale,
+                )
+            }
         }
         MascotFaceOverlays(
             state = state,
