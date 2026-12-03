@@ -1499,7 +1499,11 @@ fun NestroApp(initialPage: String = "home") {
         }
         // 启动恢复是异步的：若用户在恢复完成前已发送消息，恢复结果不得用旧消息覆盖当前会话，否则首条消息会闪没。
         // 会话已变时同样不得注入旧会话的消息——新会话视图里会凭空出现旧会话的长列表，发送追加到底部、气泡屏外不可见。
-        if (messages.isEmpty() && !switchedDuringRestore) messages = startup.messages
+        // 续诊（#2031）：内存里的 switchedDuringRestore 只认 effect 启动时记下的会话 id 一道信号；
+        // 新建/切换会话的处理是同步写 prefs 的，应用前再以 prefs 当前活动会话 id 复核一次——
+        // 两道信号任一说会话已变，就不注入恢复的旧消息。正常路径两值一致，行为不变。
+        val prefsActiveIdAtApply = prefs.getString("active_conversation_id", "").orEmpty()
+        if (messages.isEmpty() && !switchedDuringRestore && prefsActiveIdAtApply == startup.activeConversationId) messages = startup.messages
         persistedConversationVersions.clear()
         persistedConversationVersions.putAll(startup.persistedConversationVersions)
         databaseReady = startup.databaseReady
@@ -1509,12 +1513,13 @@ fun NestroApp(initialPage: String = "home") {
         experts = loadExperts(prefs)
         applyConversationContext(activeConversationId, activeProjectId)
         expertPrompts = loadExpertPrompts(prefs)
+        val recoveryConversationId = activeConversationId
         val recoveredChat = withContext(Dispatchers.IO) {
             appRuntime.chatRequestRecoveryCoordinator.recover(
                 preferences = prefs,
                 conversations = conversations,
                 databaseReady = databaseReady,
-                activeConversationId = activeConversationId
+                activeConversationId = recoveryConversationId
             )
         }
         // recover() 是挂起点：恢复期间用户仍可能新建/切换会话，前面算出的 switchedDuringRestore
@@ -1530,8 +1535,14 @@ fun NestroApp(initialPage: String = "home") {
             if (keptDuringRecovery.isNotEmpty()) conversations = keptDuringRecovery + conversations
         }
         if (!switchedDuringRecovery) {
-            recoveredChat.activeMessages?.let { messages = it }
-            recoveredChat.restoredPrompt?.let { draft = it }
+            // 续诊（#2031）：恢复的旧消息只属于 recover() 调用时那个会话；调用后挂起期间用户仍可能
+            // 新建/切换会话，应用前以当前内存会话 id 与 prefs 活动会话 id 双重核对——任一对不上
+            // 就不把旧消息与草稿盖回当前视图。正常路径三值一致，行为不变。
+            val prefsActiveIdAtRecoveryApply = prefs.getString("active_conversation_id", "").orEmpty()
+            if (prefsActiveIdAtRecoveryApply == recoveryConversationId && activeConversationId == recoveryConversationId) {
+                recoveredChat.activeMessages?.let { messages = it }
+                recoveredChat.restoredPrompt?.let { draft = it }
+            }
         }
         if (recoveredChat.interrupted) {
             status = "上次请求中断，已恢复输入和已接收内容，可重新发送"
