@@ -162,7 +162,8 @@ class SelfExperienceWalkthroughTest {
         // 第五轮 P2：「名字」卡片已删，改以「模型与用量」等资料页打开（只在资料页出现）。
         waitForText("模型与用量")
         composeRule.onNodeWithText("模型与用量", substring = false).assertIsDisplayed()
-        composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(0)
+        // 第五轮补充五：资料页数据组补回「设置」入口行，树里只剩这一处「设置」。
+        composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(1)
         screenshot("02-profile")
 
         // 系统返回回主界面（BackHandler：资料页返回即回主界面）。
