@@ -153,9 +153,15 @@ fun ArtifactLibraryPage(projectId: String) {
                                 TextButton(onClick = {
                                     scope.launch {
                                         val body = withContext(Dispatchers.IO) { runCatching { ArtifactStore.read(context, record) } }
-                                        preview = body.getOrNull()?.let { record.title to it }
-                                        previewRecord = record.takeIf { body.isSuccess }
-                                        if (body.isFailure) status = "读取失败：${body.exceptionOrNull()?.message ?: "文件不可用"}"
+                                        // 预览对话框只能在带 Looper 的线程上创建；scope 的调度器是组合所在
+                                        // Recomposer 的 applying dispatcher，createComposeRule 测试里不是主线程，
+                                        // IO 续回后若直接置态，重组可能落在后台线程建 Dialog 而崩（CI #2023）。
+                                        // 先切回主线程再置态；与 NestroApp.kt refreshApprovalQueue 同款写法。
+                                        withContext(Dispatchers.Main.immediate) {
+                                            preview = body.getOrNull()?.let { record.title to it }
+                                            previewRecord = record.takeIf { body.isSuccess }
+                                            if (body.isFailure) status = "读取失败：${body.exceptionOrNull()?.message ?: "文件不可用"}"
+                                        }
                                     }
                                 }) { Text("预览") }
                                 TextButton(onClick = {
@@ -228,13 +234,16 @@ fun ArtifactLibraryPage(projectId: String) {
                         val source = previewRecord
                         if (source != null) scope.launch {
                             val result = withContext(Dispatchers.IO) { runCatching { ArtifactStore.save(context, projectId, source.title, body) } }
-                            result.onSuccess { saved ->
-                                status = "已从历史版本另存为新版本：v${saved.version}"
-                                refresh++
-                                preview = null
-                                previewRecord = null
-                            }.onFailure { error ->
-                                status = "恢复历史版本失败：${error.message ?: "本机存储异常"}"
+                            // 同上：恢复完成要关预览对话框、置状态，须在主线程做，防重组落后台线程。
+                            withContext(Dispatchers.Main.immediate) {
+                                result.onSuccess { saved ->
+                                    status = "已从历史版本另存为新版本：v${saved.version}"
+                                    refresh++
+                                    preview = null
+                                    previewRecord = null
+                                }.onFailure { error ->
+                                    status = "恢复历史版本失败：${error.message ?: "本机存储异常"}"
+                                }
                             }
                         }
                     }) { Text("恢复为新版本") }
