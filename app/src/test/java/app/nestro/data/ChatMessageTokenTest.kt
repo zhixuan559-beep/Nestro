@@ -34,7 +34,8 @@ class ChatMessageTokenTest {
             ChatMessage("a1", "assistant", "你好呀")
         )
         assertSame(history, attachTurnTokensToLastAssistant(history, null))
-        assertSame(history, attachTurnTokensToLastAssistant(listOf(history[0]), 100))
+        val userOnly = listOf(history[0])
+        assertSame(userOnly, attachTurnTokensToLastAssistant(userOnly, 100))
         assertSame(emptyList<ChatMessage>(), attachTurnTokensToLastAssistant(emptyList(), 100))
     }
 }
