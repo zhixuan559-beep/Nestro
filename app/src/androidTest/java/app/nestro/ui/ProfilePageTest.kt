@@ -21,9 +21,10 @@ import org.junit.Test
 /**
  * 改版第 c 步：资料页（设计图 03）——顶栏名字胶囊进，各组齐全、行点得进。
  * 真机回归第 2 轮：资料页只放助手相关的行（模型与用量、Agent、技能、应用、电话、
- * 电脑、自动化、文件、最近对话、项目空间）；记忆、自动备份、设置是软件级的，全部归设置页，
- * 资料页里不许再出现；改名入口在资料页头卡（点名字）。
+ * 电脑、自动化、文件、最近对话、项目空间）；自动备份开关本体在设置 › 记忆与备份。
  * 第五轮 P2：单独的「名字」卡片已删（效果图 03 里没有），分组小标题（模型/内容/数据）已补回。
+ * 第五轮补充五：资料页数据组按效果图补回记忆/自动备份/设置三行——只做入口行，
+ * 点进设置里的对应页（记忆页、设置 › 记忆与备份、设置总页）。
  */
 class ProfilePageTest {
     @get:Rule
@@ -48,10 +49,10 @@ class ProfilePageTest {
         composeRule.onNodeWithText("它生成的文件", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("最近对话", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("项目空间", substring = false).performScrollTo().assertIsDisplayed()
-        // 软件级的行不许再出现在资料页：记忆、自动备份、设置。
-        composeRule.onAllNodesWithText("记忆", substring = false).assertCountEquals(0)
-        composeRule.onAllNodesWithText("自动备份", substring = false).assertCountEquals(0)
-        composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(0)
+        // 第五轮补充五：资料页数据组按效果图补回记忆/自动备份/设置三行（入口行；开关本体仍在设置里）。
+        composeRule.onNodeWithText("记忆", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("自动备份", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("设置", substring = false).performScrollTo().assertIsDisplayed()
         // 点「Agent」行进 Agent 页。
         composeRule.onNodeWithText("Agent", substring = false).performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
@@ -60,6 +61,46 @@ class ProfilePageTest {
             }.isSuccess
         }
         composeRule.onNodeWithText("Agent 与群聊", substring = false).assertIsDisplayed()
+    }
+
+    @Test
+    fun profileMemoryRowOpensMemoryPage() {
+        // 第五轮补充五/六：资料页「记忆」行进记忆页，两层（指令设定/聊天总结记忆）都在。
+        composeRule.onNodeWithContentDescription("打开资料页").performClick()
+        composeRule.onNodeWithText("记忆", substring = false).performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            runCatching {
+                composeRule.onNodeWithText("指令设定", substring = false).assertIsDisplayed()
+            }.isSuccess
+        }
+        composeRule.onNodeWithText("指令设定", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("聊天总结记忆", substring = false).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun profileAutoBackupRowOpensBackupSettings() {
+        // 第五轮补充五：资料页「自动备份」行进设置 › 记忆与备份第二层（开关本体仍在这里）。
+        composeRule.onNodeWithContentDescription("打开资料页").performClick()
+        composeRule.onNodeWithText("自动备份", substring = false).performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            runCatching {
+                composeRule.onNodeWithText("本地数据备份", substring = false).assertIsDisplayed()
+            }.isSuccess
+        }
+        composeRule.onNodeWithText("自动备份", substring = false).assertIsDisplayed()
+    }
+
+    @Test
+    fun profileSettingsRowOpensSettingsPage() {
+        // 第五轮补充五：资料页「设置」行进设置总页。
+        composeRule.onNodeWithContentDescription("打开资料页").performClick()
+        composeRule.onNodeWithText("设置", substring = false).performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            runCatching {
+                composeRule.onNodeWithText("已连接的服务", substring = false).assertIsDisplayed()
+            }.isSuccess
+        }
+        composeRule.onNodeWithText("已连接的服务", substring = false).assertIsDisplayed()
     }
 
     @Test
