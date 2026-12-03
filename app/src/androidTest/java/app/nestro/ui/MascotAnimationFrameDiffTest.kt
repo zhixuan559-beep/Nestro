@@ -3,6 +3,7 @@ package app.nestro.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -77,6 +78,87 @@ class MascotAnimationFrameDiffTest {
         val diff = centerDifferingPixelFraction(first, second)
         assertTrue("说话态吉祥物 140ms 内嘴部应有可见变化，中心区帧差=$diff", diff > 0.005f)
     }
+
+    /**
+     * 第五轮第 8 项：卡皮巴拉动作去僵硬——验收不看静帧，看连续帧。
+     * 干活态敲键盘是 170ms 快敲＋260ms 慢敲两路起伏叠加，60ms 一采样连采 6 帧：
+     * 全程总变化要肉眼级（动了），且没有任何一步扛下全程的大头（没跳变）——
+     * 哪一步的帧差 ≈ 全程总帧差，就是一帧硬切，弹簧/缓动/次级动作等于没起作用。
+     * 阈值全是相对量（最大步进 < 总变化的 80%），不依赖绝对像素数。
+     */
+    @Test
+    fun workingAvatarTypingMotionIsContinuousNotJumping() {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                MascotAvatar(
+                    mascot = "capybara",
+                    avatar = "✦",
+                    name = "小轩",
+                    size = 320.dp,
+                    state = MascotState.Working,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val frames = mutableListOf(captureFrame())
+        repeat(5) {
+            composeRule.mainClock.advanceTimeBy(60)
+            frames += captureFrame()
+        }
+        val total = centerDifferingPixelFraction(frames.first(), frames.last())
+        assertTrue("干活态 300ms 内画面应有可见变化，总帧差=$total", total > 0.005f)
+        val steps = consecutiveDiffs(frames)
+        assertTrue("干活态细粒度采样里至少一步画面在动，步进=$steps", steps.any { it > 0f })
+        val maxStep = steps.maxOrNull() ?: 0f
+        assertTrue("干活态动作应连续渐变、不许一帧硬切，最大步进=$maxStep，总帧差=$total", maxStep < 0.8f * total)
+    }
+
+    /**
+     * 第五轮第 8 项：状态切换 Crossfade 300ms＋弹簧倾斜——从常态切到聆听，
+     * 姿态图淡入淡出、倾斜弹簧回稳，100ms 一采样连采 5 帧：
+     * 100ms 时只换了一部分（帧差 < 终态帧差），且没有任何一步扛下全程的大头。
+     * 直接换图会是第一步帧差 ≈ 全程总帧差，本用例会红。
+     */
+    @Test
+    fun listeningPoseCrossfadeIsGradualNotASwap() {
+        composeRule.mainClock.autoAdvance = false
+        val state = mutableStateOf(MascotState.Idle)
+        composeRule.setContent {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                MascotAvatar(
+                    mascot = "capybara",
+                    avatar = "✦",
+                    name = "小轩",
+                    size = 320.dp,
+                    state = state.value,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        val before = captureFrame()
+        composeRule.runOnIdle { state.value = MascotState.Listening }
+        val frames = mutableListOf<Bitmap>()
+        repeat(4) {
+            composeRule.mainClock.advanceTimeBy(100)
+            frames += captureFrame()
+        }
+        val total = centerDifferingPixelFraction(before, frames.last())
+        assertTrue("切到聆听态后姿态应真的换了，总帧差=$total", total > 0.005f)
+        val early = centerDifferingPixelFraction(before, frames.first())
+        assertTrue("Crossfade 应渐变：100ms 时只换了一部分，早期帧差=$early，总帧差=$total", early < total)
+        val steps = consecutiveDiffs(listOf(before) + frames)
+        val maxStep = steps.maxOrNull() ?: 0f
+        assertTrue("状态切换应连续渐变、不许一帧硬切，最大步进=$maxStep，总帧差=$total", maxStep < 0.8f * total)
+    }
+
+    private fun captureFrame(): Bitmap {
+        composeRule.waitForIdle()
+        return composeRule.onRoot().captureToImage().asAndroidBitmap()
+    }
+
+    private fun consecutiveDiffs(frames: List<Bitmap>): List<Float> =
+        frames.zipWithNext { a, b -> centerDifferingPixelFraction(a, b) }
 
     /**
      * 只比中心方形区（吉祥物所在处）：整屏比会把头像外的空白底也算进分母，
