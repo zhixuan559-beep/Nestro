@@ -83,8 +83,11 @@ class MascotAnimationFrameDiffTest {
      * 第五轮第 8 项：卡皮巴拉动作去僵硬——验收不看静帧，看连续帧。
      * 干活态敲键盘是 170ms 快敲＋260ms 慢敲两路起伏叠加，60ms 一采样连采 6 帧：
      * 全程总变化要肉眼级（动了），且没有任何一步扛下全程的大头（没跳变）——
-     * 哪一步的帧差 ≈ 全程总帧差，就是一帧硬切，弹簧/缓动/次级动作等于没起作用。
-     * 阈值全是相对量（最大步进 < 总变化的 80%），不依赖绝对像素数。
+     * 哪一步的帧差 ≈ 全程走过的路程，就是一帧硬切，弹簧/缓动/次级动作等于没起作用。
+     * 分母必须是走过的路程（各步帧差之和），不是首尾净变化：敲键盘是周期动作，
+     * 300ms 约 1.8 个快敲周期，首尾净变化可能很小（#2025：最大步进 0.335 > 净变化
+     * 0.301，动作本身在动，是断言的分母错了，不是产品跳变）。阈值全是相对量
+     * （最大步进 < 路程的 80%），不依赖绝对像素数。
      */
     @Test
     fun workingAvatarTypingMotionIsContinuousNotJumping() {
@@ -110,15 +113,23 @@ class MascotAnimationFrameDiffTest {
         assertTrue("干活态 300ms 内画面应有可见变化，总帧差=$total", total > 0.005f)
         val steps = consecutiveDiffs(frames)
         assertTrue("干活态细粒度采样里至少一步画面在动，步进=$steps", steps.any { it > 0f })
+        val path = steps.sum()
+        assertTrue("干活态 300ms 内应走过可见路程，路程=$path", path > 0.005f)
         val maxStep = steps.maxOrNull() ?: 0f
-        assertTrue("干活态动作应连续渐变、不许一帧硬切，最大步进=$maxStep，总帧差=$total", maxStep < 0.8f * total)
+        assertTrue("干活态动作应连续渐变、不许一帧硬切，最大步进=$maxStep，路程=$path", maxStep < 0.8f * path)
     }
 
     /**
      * 第五轮第 8 项：状态切换 Crossfade 300ms＋弹簧倾斜——从常态切到聆听，
      * 姿态图淡入淡出、倾斜弹簧回稳，100ms 一采样连采 5 帧：
-     * 100ms 时只换了一部分（帧差 < 终态帧差），且没有任何一步扛下全程的大头。
-     * 直接换图会是第一步帧差 ≈ 全程总帧差，本用例会红。
+     * 100ms 时只换了一部分（线性平均色差 < 终态平均色差的 80%），且没有任何一步
+     * 扛下全程走过的路程的大头。直接换图会是第一步帧差 ≈ 全程路程，本用例会红。
+     * 早期比较不用像素计数分数：淡入中途的颜色已越过计数阈值，分数会饱和到
+     * 与终态几乎相等（#2025：100ms 时 0.484 > 终态 0.475，动作本身在渐变，
+     * 是度量饱和了，不是产品瞬间换图）；平均色差随混合 alpha 线性变化，
+     * 300ms 淡入在 100ms 时约走一半，才能分清渐变与瞬间换图。
+     * 最大步进的分母同样是路程（见上一用例）：呼吸＋弹簧回稳让首尾净变化
+     * 不再是路程的可靠代理。
      */
     @Test
     fun listeningPoseCrossfadeIsGradualNotASwap() {
@@ -145,11 +156,15 @@ class MascotAnimationFrameDiffTest {
         }
         val total = centerDifferingPixelFraction(before, frames.last())
         assertTrue("切到聆听态后姿态应真的换了，总帧差=$total", total > 0.005f)
-        val early = centerDifferingPixelFraction(before, frames.first())
-        assertTrue("Crossfade 应渐变：100ms 时只换了一部分，早期帧差=$early，总帧差=$total", early < total)
+        val totalMean = centerMeanAbsDiff(before, frames.last())
+        val earlyMean = centerMeanAbsDiff(before, frames.first())
+        assertTrue("切到聆听态后 100ms 时应已开始换姿态，早期平均色差=$earlyMean", earlyMean > 0f)
+        assertTrue("Crossfade 应渐变：100ms 时只换了一部分，早期平均色差=$earlyMean，终态平均色差=$totalMean", earlyMean < 0.8f * totalMean)
         val steps = consecutiveDiffs(listOf(before) + frames)
+        val path = steps.sum()
+        assertTrue("状态切换应走过可见路程，路程=$path", path > 0.005f)
         val maxStep = steps.maxOrNull() ?: 0f
-        assertTrue("状态切换应连续渐变、不许一帧硬切，最大步进=$maxStep，总帧差=$total", maxStep < 0.8f * total)
+        assertTrue("状态切换应连续渐变、不许一帧硬切，最大步进=$maxStep，路程=$path", maxStep < 0.8f * path)
     }
 
     private fun captureFrame(): Bitmap {
@@ -159,6 +174,38 @@ class MascotAnimationFrameDiffTest {
 
     private fun consecutiveDiffs(frames: List<Bitmap>): List<Float> =
         frames.zipWithNext { a, b -> centerDifferingPixelFraction(a, b) }
+
+    /**
+     * 中心区平均绝对色差（0–255）：与上面的像素计数分数不同，这个量随混合
+     * alpha 线性变化——淡入 300ms 在 100ms 时约走一半，平均色差约终态一半；
+     * 瞬间换图则 100ms 时已 ≈ 终态。用于分辨渐变与瞬间换图，像素计数分数
+     * 在淡入中途会饱和，分不清这两者。
+     */
+    private fun centerMeanAbsDiff(a: Bitmap, b: Bitmap): Float {
+        val sidePx = with(composeRule.density) { 320.dp.toPx().toInt() }
+        val w = minOf(a.width, b.width)
+        val h = minOf(a.height, b.height)
+        val side = minOf(sidePx, w, h)
+        val left = (w - side) / 2
+        val top = (h - side) / 2
+        var sum = 0L
+        var total = 0
+        var x = left
+        while (x < left + side) {
+            var y = top
+            while (y < top + side) {
+                val pa = a.getPixel(x, y)
+                val pb = b.getPixel(x, y)
+                sum += kotlin.math.abs(android.graphics.Color.red(pa) - android.graphics.Color.red(pb))
+                sum += kotlin.math.abs(android.graphics.Color.green(pa) - android.graphics.Color.green(pb))
+                sum += kotlin.math.abs(android.graphics.Color.blue(pa) - android.graphics.Color.blue(pb))
+                total++
+                y += 2
+            }
+            x += 2
+        }
+        return if (total == 0) 0f else sum.toFloat() / (total * 3)
+    }
 
     /**
      * 只比中心方形区（吉祥物所在处）：整屏比会把头像外的空白底也算进分母，
