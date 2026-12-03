@@ -101,6 +101,14 @@ class MascotSystemTest {
     }
 
     @Test
+    fun blinkEasingIsSmoothNotLinear() {
+        // 第五轮第 8 项：闭合/睁开斜坡改 smoothstep——斜坡 1/6 处张开度约 0.926，
+        // 线性会是约 0.833；中点仍为 0.5（上一个测试已断言）。
+        assertEquals(0.926f, blinkOpenness(3015L), 0.01f)
+        assertEquals(0.926f, blinkOpenness(3375L), 0.01f)
+    }
+
+    @Test
     fun mouthOpennessOscillatesWithinZeroAndOne() {
         assertEquals(0.5f, mouthOpenness(0L), 0.001f)
         assertEquals(1f, mouthOpenness(65L), 0.01f)
