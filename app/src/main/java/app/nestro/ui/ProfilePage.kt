@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Extension
@@ -24,6 +25,8 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,8 +59,9 @@ import kotlinx.coroutines.withContext
  * 改版第 c 步：资料页照设计图 03——浅灰底＋白色大圆角卡片，收纳助手相关的非对话功能：
  * 模型与用量、Agent、技能、应用、电话、电脑（虚拟屏）、自动化、文件，
  * 外加过渡期的最近对话/项目空间（抽屉「更多」组已撤到这里），一项不丢。
- * 真机回归第 2 轮：资料页只借 Muse 资料页截图的排版样式（顶部卡片＋配置分组＋文件分组），
- * 不照抄它的行；记忆、备份、设置是软件级的，全部归设置页，资料页里不放。
+ * 第五轮补充五：资料页数据组按效果图补回记忆/自动备份/设置三行——只做入口行，
+ * 点进设置里的对应页（记忆页、设置 › 记忆与备份、设置总页）；开关与管理本体仍在设置页，
+ * 资料页不放。效果图顺序：自动化 / 记忆 / 它生成的文件 / 自动备份，设置单独成卡。
  * 第五轮 P2：分组小标题按效果图补回（模型/内容/数据，灰色小字）；单独的「名字」卡片已删——
  * 头卡就是名字入口，点它改名；改名入口在头卡，改完顶栏胶囊与抽屉同步变。
  * 计数全部取真数据（Agent/技能/自动化取内存态；文件数读产物库；应用数取已启用的 MCP 服务）；
@@ -205,10 +209,32 @@ internal fun ProfilePage(
             )
             ProfileDivider()
             ProfileRow(
+                icon = Icons.Outlined.Storage,
+                title = "记忆",
+                value = null,
+                onClick = { onNavigate("memory") }
+            )
+            ProfileDivider()
+            ProfileRow(
                 icon = Icons.Outlined.Folder,
                 title = "它生成的文件",
                 value = artifactCount?.let { "$it 个" },
                 onClick = { onNavigate("artifacts") }
+            )
+            ProfileDivider()
+            ProfileRow(
+                icon = Icons.Outlined.Backup,
+                title = "自动备份",
+                value = null,
+                onClick = { onNavigate("settings-backup") }
+            )
+        }
+        ProfileCard {
+            ProfileRow(
+                icon = Icons.Outlined.Settings,
+                title = "设置",
+                value = null,
+                onClick = { onNavigate("settings") }
             )
         }
         ProfileCard {
