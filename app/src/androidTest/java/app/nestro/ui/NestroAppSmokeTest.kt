@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import org.junit.Rule
 import org.junit.Test
@@ -350,16 +351,35 @@ class NestroAppSmokeTest {
                 .fetchSemanticsNodes().isEmpty()
             composeRule.onNodeWithContentDescription("发送", useUnmergedTree = true).onParent().performClick()
             sendLanded = runCatching {
+                // 先等草稿被消费（占位文案重现）——只证明发送按钮点了且输入被清空。
                 composeRule.waitUntil(timeoutMillis = 10_000) {
                     lastPlaceholderShown = runCatching {
                         composeRule.onNodeWithText("长按说话，轻触输入").assertIsDisplayed()
                     }.isSuccess
-                    lastPromptShown = runCatching {
-                        composeRule.onNodeWithText(userPrompt, substring = true).assertIsDisplayed()
-                    }.isSuccess
-                    lastPlaceholderShown && lastPromptShown
+                    lastPlaceholderShown
                 }
-                true
+                // 续诊（#2033）：气泡是否可见还取决于列表滚到了哪——无模型提示追加后自动滚动
+                // 会把列表推到底，视口只剩提示一条时，刚发的用户气泡在上一条、尚未合成进树，
+                // 直接判 displayed 会误判为没发出去（#2033 三次重试 Room 里 3 条用户＋3 条提示
+                // 都在，语义树里用户文本节点却是 0）。先直判，找不到就把列表往回滑一条
+                // （swipeDown）再判，最多滑两次；气泡本就在列表里，滑回来一定找得到，
+                // 找不到才是真没落地。提示等待段早就是先滑后找的同一路数。
+                lastPromptShown = runCatching {
+                    composeRule.onNodeWithText(userPrompt, substring = true).assertIsDisplayed()
+                }.isSuccess
+                if (!lastPromptShown) {
+                    repeat(2) {
+                        if (lastPromptShown) return@repeat
+                        runCatching {
+                            composeRule.onRoot().performTouchInput { swipeDown() }
+                            composeRule.waitForIdle()
+                        }
+                        lastPromptShown = runCatching {
+                            composeRule.onNodeWithText(userPrompt, substring = true).assertIsDisplayed()
+                        }.isSuccess
+                    }
+                }
+                lastPlaceholderShown && lastPromptShown
             }.getOrDefault(false)
         }
         // 三次都没发出去就直接失败，别拖到提示等待再超时——定位信息更明确。
