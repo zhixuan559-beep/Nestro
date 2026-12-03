@@ -107,6 +107,34 @@ class ConversationPreferencesStoreTest {
     }
 
     @Test
+    fun messageTokenUsageRoundTripsThroughLegacySnapshot() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("conversation_snapshot_tokens_test", Context.MODE_PRIVATE)
+        try {
+            prefs.edit().clear().commit()
+            val messages = listOf(
+                ChatMessage("tok-u1", "user", "帮我点杯奶茶"),
+                ChatMessage("tok-a1", "assistant", "好的", tokensUsed = 1234)
+            )
+            ConversationPreferencesStore.saveConversationList(
+                prefs,
+                listOf(ConversationRecord("tok-c1", "测试", 1L, messages))
+            )
+
+            val saved = JSONArray(prefs.getString("conversations_v1", "[]"))
+                .getJSONObject(0).getJSONArray("messages")
+            assertEquals(1234, saved.getJSONObject(1).getInt("tokens_used"))
+            assertTrue(!saved.getJSONObject(0).has("tokens_used"))
+
+            val loaded = ConversationPreferencesStore.loadConversations(prefs)
+            assertEquals(1234, loaded.single().messages[1].tokensUsed)
+            assertEquals(null, loaded.single().messages[0].tokensUsed)
+        } finally {
+            prefs.edit().clear().commit()
+        }
+    }
+
+    @Test
     fun legacySnapshotRejectsMoreThanTwoThousandMessagesInsteadOfDroppingHistory() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefs = context.getSharedPreferences("conversation_snapshot_limit_test", Context.MODE_PRIVATE)
