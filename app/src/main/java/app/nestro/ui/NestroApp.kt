@@ -1,5 +1,6 @@
 package app.nestro.ui
 
+import app.nestro.BuildConfig
 import app.nestro.NestroApplication
 import app.nestro.calendar.CalendarPage
 import app.nestro.model.ModelRegistry
@@ -236,12 +237,12 @@ private fun SettingsGroupLabel(text: String) {
     )
 }
 
-/** 设置总页的白色大圆角卡片（设计图 04/14：圆角 22dp、轻阴影）。 */
+/** 设置总页的白色大圆角卡片（设计图 04/14：第五轮第 7 项按效果图实测圆角约 12px，22dp 过圆）。 */
 @Composable
 private fun SettingsGroupCard(content: @Composable () -> Unit) {
     Surface(
         color = Card,
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(12.dp),
         shadowElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -3935,8 +3936,8 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         "settings" -> {
                             // 第三轮第 5 项（效果图 14）：设置页走卡片语言——浅灰底＋白色大圆角卡片。
-                            Column(Modifier.weight(1f).fillMaxWidth().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                                Text("设置", color = Ink, style = NestroTypeScale.pageTitle)
+                            Column(Modifier.weight(1f).fillMaxWidth().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                                Text("设置", color = Ink, style = NestroTypeScale.screenTitle)
                                 Text("免注册、本地优先。模型 API 由你自行配置；不需要 Nestro 账号。", color = Muted, style = NestroTypeScale.secondary)
                                 // 改版第 c 步（设计意见底稿第 5 条）：设置只分两层，第一层是卡片式 4 组 7 行日常项；
                                 // 模型与已连接的服务走已有页面，手机控制/记忆与备份/外观与语言/虚拟形象/关于在本页展开第二层。
@@ -3945,26 +3946,20 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                                 when (settingsDetail) {
                                     null -> {
-                                        // 第三轮第 5 项（效果图 14-settings）：首层只留 7 行，分 4 组卡片；
-                                        // 首层 API Key 直填区已删——Key 只在「模型 › 服务商 Key 页」填。
-                                        // 第五轮 P2：分组小标题按效果图 04 短名（模型/手机/外观/关于），
-                                        // 原较长分组名（模型与服务/手机与数据/外观与形象/其他）与效果图不符。
+                                        // 第五轮第 7 项：首层右值按效果图 1000060079 短名对齐——
+                                        // 只写当前模型名（不写 Key 状态）、MCP、授权状态、本地备份、纯白/卡皮巴拉、版本号。
                                         SettingsGroupLabel("模型")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Psychology,
                                                 "模型",
-                                                when {
-                                                    config.model.isBlank() -> "还没配置模型"
-                                                    activeModelProfileId.isNotBlank() && modelRepository.readProfileKey(activeModelProfileId).isNotBlank() -> "${config.model} · Key 已填"
-                                                    else -> "${config.model} · Key 未填"
-                                                }
+                                                if (config.model.isBlank()) "还没配置模型" else config.model
                                             ) { page = "models" }
                                             SettingsGroupDivider()
                                             SettingsGroupRow(
                                                 Icons.Outlined.Extension,
                                                 "已连接的服务",
-                                                "MCP 工具服务"
+                                                "MCP"
                                             ) { page = "tools" }
                                         }
                                         SettingsGroupLabel("手机")
@@ -3972,13 +3967,13 @@ fun NestroApp(initialPage: String = "home") {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Computer,
                                                 "手机控制",
-                                                "虚拟屏与无障碍授权"
+                                                if (isPhoneAgentAccessibilityEnabled(context)) "已授权" else "未授权"
                                             ) { settingsDetail = "phone" }
                                             SettingsGroupDivider()
                                             SettingsGroupRow(
                                                 Icons.Outlined.Storage,
                                                 "记忆与备份",
-                                                "本地数据备份"
+                                                "本地备份"
                                             ) { settingsDetail = "backup" }
                                         }
                                         SettingsGroupLabel("外观")
@@ -3993,7 +3988,7 @@ fun NestroApp(initialPage: String = "home") {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Pets,
                                                 "虚拟形象",
-                                                "卡皮巴拉 · ${mascotDisplaySize.title}" + if (customMascotPath != null) " · 已上传造型" else ""
+                                                if (customMascotPath != null) "已上传造型" else "卡皮巴拉"
                                             ) { settingsDetail = "mascot" }
                                         }
                                         SettingsGroupLabel("关于")
@@ -4001,7 +3996,7 @@ fun NestroApp(initialPage: String = "home") {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Info,
                                                 "关于",
-                                                "免责声明、开发者文档与意见反馈"
+                                                "v${BuildConfig.VERSION_NAME}"
                                             ) { settingsDetail = "about" }
                                         }
                                     }
