@@ -1,6 +1,7 @@
 package app.nestro.phone
 
 import android.content.Context
+import app.nestro.NestroApplication
 import app.nestro.agent.AgentTaskCoordinator
 import app.nestro.agent.AgentTaskMetadata
 import app.nestro.agent.AgentTaskState
@@ -52,12 +53,15 @@ class PhoneAgentTaskService(
         }
     }
 
-    /** 派活前置检查（第 4 轮第 2 项①）：无障碍 → 环境 → 授权，缺任一项就不入队。 */
-    fun dispatchGate(): PhoneAgentDispatchGate = resolvePhoneAgentDispatchGate(
-        accessibilityEnabled = isPhoneAgentAccessibilityEnabled(appContext),
-        environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null,
-        hasValidGrant = PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
-    )
+    /** 派活前置检查（第 6 轮）：无线调试配对 → 虚拟屏环境 → 授权，缺任一项就不入队。 */
+    fun dispatchGate(): PhoneAgentDispatchGate {
+        val controller = (appContext as? NestroApplication)?.mikaVirtualDisplayController
+        return resolvePhoneAgentDispatchGate(
+            helperConnected = controller?.helperConnected == true,
+            environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null,
+            hasValidGrant = PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
+        )
+    }
 
     suspend fun createAndScheduleIfAuthorized(
         projectId: String,
