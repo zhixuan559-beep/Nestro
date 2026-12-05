@@ -4,29 +4,28 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 第 6 轮：派活前置检查按依赖顺序报第一道缺口——配对 → 环境 → 授权。 */
+/** 第 6 轮：派活前置检查按依赖顺序报第一道缺口——配对 → 环境。 */
+/** 第 7 轮：授权不再是前置条件——配对成功时系统已自动发本次任务授权。 */
 class PhoneAgentDispatchGateTest {
 
     @Test
-    fun allReadyWhenEverythingIsOn() {
+    fun allReadyWhenPairingAndEnvironmentAreOn() {
         assertEquals(
             PhoneAgentDispatchGate.READY,
             resolvePhoneAgentDispatchGate(
                 helperConnected = true,
-                environmentActive = true,
-                hasValidGrant = true
+                environmentActive = true
             )
         )
     }
 
     @Test
-    fun missingPairingWinsOverEnvironmentAndGrant() {
+    fun missingPairingWinsOverEnvironment() {
         assertEquals(
             PhoneAgentDispatchGate.MISSING_PAIRING,
             resolvePhoneAgentDispatchGate(
                 helperConnected = false,
-                environmentActive = false,
-                hasValidGrant = false
+                environmentActive = false
             )
         )
     }
@@ -37,8 +36,7 @@ class PhoneAgentDispatchGateTest {
             PhoneAgentDispatchGate.MISSING_PAIRING,
             resolvePhoneAgentDispatchGate(
                 helperConnected = false,
-                environmentActive = true,
-                hasValidGrant = true
+                environmentActive = true
             )
         )
     }
@@ -49,20 +47,7 @@ class PhoneAgentDispatchGateTest {
             PhoneAgentDispatchGate.MISSING_ENVIRONMENT,
             resolvePhoneAgentDispatchGate(
                 helperConnected = true,
-                environmentActive = false,
-                hasValidGrant = false
-            )
-        )
-    }
-
-    @Test
-    fun missingGrantWhenPairingAndEnvironmentAreOn() {
-        assertEquals(
-            PhoneAgentDispatchGate.MISSING_GRANT,
-            resolvePhoneAgentDispatchGate(
-                helperConnected = true,
-                environmentActive = true,
-                hasValidGrant = false
+                environmentActive = false
             )
         )
     }
@@ -81,7 +66,6 @@ class PhoneAgentDispatchGateTest {
         assertTrue(
             PhoneAgentDispatchGate.MISSING_ENVIRONMENT.guidance().contains("手机控制页")
         )
-        assertTrue(PhoneAgentDispatchGate.MISSING_GRANT.guidance().contains("授权"))
     }
 }
 
