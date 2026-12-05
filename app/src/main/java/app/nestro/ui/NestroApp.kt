@@ -42,7 +42,6 @@ import app.nestro.phone.PhoneAgentPlanner
 import app.nestro.phone.PhoneAgentExecutor
 import app.nestro.phone.PhoneAgentNotifications
 import app.nestro.phone.PhoneAgentBannerState
-import app.nestro.phone.isPhoneAgentAccessibilityEnabled
 import app.nestro.phone.resolvePhoneAgentBanner
 import app.nestro.data.PhoneAgentTaskEntity
 import app.nestro.data.PhoneAgentTaskLogEntity
@@ -107,7 +106,6 @@ import android.content.Context
 import android.net.Uri
 import android.content.Intent
 import android.os.SystemClock
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -2589,12 +2587,14 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
 
-                    // P1-7(b) 验收补：横幅同时看环境与无障碍两项事实——环境已挂载但系统里关了无障碍时
-                    // 也要亮横幅（否则首页看着正常、实际执行会失败）；缺哪项显示哪项文案与去处。
+                    // 第 6 轮：横幅只看配对与环境两项事实——无障碍整套已删除，
+                    // 助手未配对时亮配对横幅（否则首页看着正常、实际执行会失败）。
+                    val phoneAgentHelperConnected =
+                        (context.applicationContext as? app.nestro.NestroApplication)?.mikaVirtualDisplayController?.helperConnected == true
                     val phoneAgentBannerState = resolvePhoneAgentBanner(
                         page = page,
+                        helperConnected = phoneAgentHelperConnected,
                         environmentActive = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active != null,
-                        accessibilityEnabled = isPhoneAgentAccessibilityEnabled(context),
                     )
                     if (phoneAgentBannerState != PhoneAgentBannerState.HIDDEN) {
                         Surface(
@@ -2609,23 +2609,19 @@ fun NestroApp(initialPage: String = "home") {
                             ) {
                                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(
-                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "首次使用请先授权「无障碍桥接」" else "虚拟屏未建立，点此前往 Phone Agent 页",
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "首次使用请先配对无线调试助手" else "虚拟屏未建立，点此前往 Phone Agent 页",
                                         color = Ink, style = NestroTypeScale.rowTitle
                                     )
                                     Text(
-                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "用于 Phone Agent 隔离虚拟屏及跨应用操作" else "前往手机控制页建立虚拟屏环境",
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "跟着手机控制页的三步走，输一次配对码就能用" else "前往手机控制页建立虚拟屏环境",
                                         color = Muted, style = NestroTypeScale.secondary
                                     )
                                 }
                                 TextButton(onClick = {
-                                    if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) {
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    } else {
-                                        page = "phone-agent"
-                                    }
+                                    page = "phone-agent"
                                 }) {
                                     Text(
-                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_ACCESSIBILITY) "立即授权" else "前往手机控制",
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "去配对" else "前往手机控制",
                                         color = Mint, style = NestroTypeScale.value
                                     )
                                 }
@@ -3988,7 +3984,7 @@ fun NestroApp(initialPage: String = "home") {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Computer,
                                                 "手机控制",
-                                                if (isPhoneAgentAccessibilityEnabled(context)) "已授权" else "未授权"
+                                                if ((context.applicationContext as? app.nestro.NestroApplication)?.mikaVirtualDisplayController?.helperConnected == true) "已配对" else "未配对"
                                             ) { settingsDetail = "phone" }
                                             SettingsGroupDivider()
                                             SettingsGroupRow(

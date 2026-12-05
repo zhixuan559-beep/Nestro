@@ -3,13 +3,11 @@ package app.nestro.ui
 import app.nestro.NestroApplication
 import app.nestro.data.PhoneAgentTaskStore
 import app.nestro.phone.PhoneAgentPlanner
-import app.nestro.phone.PhoneAgentService
-import app.nestro.phone.MainScreenPhoneAgentExecutionEnvironment
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
-import app.nestro.phone.isPhoneAgentAccessibilityEnabled
+import app.nestro.phone.PairingStep
+import app.nestro.phone.openDeveloperOptions
+import app.nestro.phone.resolvePairingProgress
 import android.content.Context
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +20,25 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+@Composable
+private fun PairingStepRow(
+    done: Boolean,
+    current: Boolean,
+    title: String,
+    description: String,
+    action: @Composable () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (done) "●" else "○", color = if (done) Mint else Muted)
+            Text(title, color = if (current && !done) Ink else Muted, style = MaterialTheme.typography.titleSmall)
+            if (done) Text("已完成", color = Mint, style = MaterialTheme.typography.labelSmall)
+        }
+        Text(description, color = Muted, style = MaterialTheme.typography.bodySmall)
+        action()
+    }
+}
 
 @Composable
 internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> Unit) {
@@ -42,11 +59,25 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
     var taskLogs by remember { mutableStateOf(emptyMap<String, List<app.nestro.data.PhoneAgentTaskLogEntity>>()) }
     var taskClarifications by remember { mutableStateOf(emptyMap<String, String>()) }
     var taskMessage by remember { mutableStateOf("") }
-    // P1-7(b)：与首页横幅共用同一个无障碍读取函数，避免两处手写服务名漂移。
-    val serviceEnabled = isPhoneAgentAccessibilityEnabled(context)
+    // 第 6 轮：配对进度由事实推导——助手已连、配对端口已发现、用户点过开发者选项按钮。
+    val devOptionsOpened = prefs.getBoolean("phone_pairing_dev_options_opened", false)
+    val pairingProgress = resolvePairingProgress(
+        helperConnected = helperBinder != null,
+        pairingPortsFound = pairingPorts.isNotEmpty(),
+        devOptionsOpened = devOptionsOpened,
+    )
     val grantUntil = prefs.getLong("phone_task_grant_until", 0L)
     val hasTaskGrant = grantUntil > System.currentTimeMillis()
     val hasSingleGrant = prefs.getBoolean("phone_single_grant", false)
+
+    // 打开页面时若尚未配对，自动找一次配对端口（第 3 步的端口尽量自动发现）。
+    LaunchedEffect(helperBinder) {
+        if (helperBinder == null && pairingPorts.isEmpty()) {
+            val found = runCatching { displayController.findPairingPorts() }.getOrDefault(emptyList())
+            pairingPorts = found
+            if (pairingPort.isBlank()) pairingPort = found.firstOrNull()?.toString().orEmpty()
+        }
+    }
 
     LaunchedEffect(refresh, projectId) {
         tasks = withContext(Dispatchers.IO) {
@@ -78,14 +109,49 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
             }
         }
         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (serviceEnabled) "虚拟屏界面识别桥接已开启" else "虚拟屏界面识别桥接尚未开启", color = if (serviceEnabled) Mint else Ink)
-                Text("该桥接仅用于识别隔离虚拟屏内的界面节点；应用启动、坐标触控与返回由虚拟屏助手执行，不会接管真实主屏。需要你在系统设置中手动开启。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                Button(
-                    onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                ) { Text("前往系统无障碍设置") }
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("无线调试配对", color = Ink, style = MaterialTheme.typography.titleMedium)
+                Text("三步走完就能派活：不用开无障碍，跟着点、最后输一次配对码。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                PairingStepRow(
+                    done = pairingProgress.devOptionsDone,
+                    current = pairingProgress.currentStep == PairingStep.DEV_OPTIONS,
+                    title = "第 1 步：打开开发者选项",
+                    description = "点按钮直达系统开发者选项。",
+                ) {
+                    Button(
+                        onClick = {
+                            openDeveloperOptions(context)
+                            prefs.edit().putBoolean("phone_pairing_dev_options_opened", true).apply()
+                            refresh++
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                    ) { Text(if (pairingProgress.devOptionsDone) "已打开开发者选项" else "打开开发者选项") }
+                }
+                PairingStepRow(
+                    done = pairingProgress.wirelessDebugDone,
+                    current = pairingProgress.currentStep == PairingStep.WIRELESS_DEBUG,
+                    title = "第 2 步：打开无线调试配对页",
+                    description = "在开发者选项里打开「无线调试」，点「使用配对码配对设备」，保持这个页面打开；下面点「查找配对端口」确认。",
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val found = runCatching { displayController.findPairingPorts() }.getOrDefault(emptyList())
+                                pairingPorts = found
+                                if (pairingPort.isBlank()) pairingPort = found.firstOrNull()?.toString().orEmpty()
+                                taskMessage = if (found.isEmpty()) "未发现配对端口，请确认无线调试配对页面仍处于打开状态。" else "发现配对端口：${found.joinToString("、")}"
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("查找配对端口") }
+                }
+                PairingStepRow(
+                    done = pairingProgress.pairedDone,
+                    current = pairingProgress.currentStep == PairingStep.ENTER_CODE,
+                    title = "第 3 步：填配对端口 + 六位码",
+                    description = "端口尽量自动发现（上方按钮），再填系统配对页显示的六位码，点下方「配对并连接助手」。",
+                ) {}
             }
         }
         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -112,7 +178,7 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("重连已配对助手") }
-                    Text("首次连接时，在 Android 开发者选项中开启「无线调试」，进入「使用配对码配对设备」，再填写系统显示的配对端口和六位配对码。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("端口已自动发现时直接填码；没发现就点「查找无线调试配对端口」。", color = Muted, style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(
                         onClick = {
                             scope.launch {
@@ -169,7 +235,7 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
                                     }
                                     result.onSuccess { session ->
                                         virtualSession = session
-                                        PhoneAgentService.activeService?.let(displayController::activatePhoneAgent)
+                                        displayController.activatePhoneAgent()
                                         taskMessage = "隔离虚拟屏已创建"
                                     }.onFailure { taskMessage = "创建失败：${it.message ?: "虚拟屏不可用"}" }
                                     refresh++
@@ -183,9 +249,8 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
                             Text("实时执行画面", color = Ink, style = MaterialTheme.typography.titleSmall)
                             Spacer(Modifier.weight(1f))
                             TextButton(onClick = {
-                                val service = PhoneAgentService.activeService
-                                if (service != null && displayController.activatePhoneAgent(service)) taskMessage = "Phone Agent 已切换到隔离虚拟屏"
-                                else taskMessage = "虚拟屏界面识别桥接尚未连接，无法启用执行环境"
+                                if (displayController.activatePhoneAgent()) taskMessage = "Phone Agent 已切换到隔离虚拟屏"
+                                else taskMessage = "虚拟屏会话尚未建立，无法启用执行环境"
                             }) { Text("使用隔离屏", color = Mint) }
                         }
                         Text("实时画面无标题栏悬浮；单击切换大小，双击或长按屏幕触控，拖动屏幕滑动，拖动任一角调整大小。", color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -203,41 +268,6 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
                         }
                     }
                 }
-                // 主屏兜底：无虚拟屏时，经用户明确允许后在真实主屏上执行；绝不自动切换。
-                val mainScreenAllowed = prefs.getBoolean(MainScreenPhoneAgentExecutionEnvironment.MAIN_SCREEN_EXECUTION_ALLOWED_KEY, false)
-                val mainScreenActive = PhoneAgentExecutionEnvironmentProvider.active is MainScreenPhoneAgentExecutionEnvironment
-                Text("主屏执行（无虚拟屏时）", color = Ink, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    when {
-                        mainScreenActive -> "正在主屏上执行：Phone Agent 直接操作你当前看到的界面，支付、验证码仍由你接手"
-                        mainScreenAllowed -> "已允许主屏执行；虚拟屏不可用时，点下方按钮手动启用"
-                        else -> "没有无线调试助手时，可手动允许 Phone Agent 在真实主屏上执行；不会自动切换，需你点按钮确认"
-                    },
-                    color = Muted, style = MaterialTheme.typography.bodySmall
-                )
-                if (virtualSession == null && !mainScreenActive) {
-                    Button(
-                        onClick = {
-                            MainScreenPhoneAgentExecutionEnvironment.setMainScreenExecutionAllowed(context, true)
-                            val started = PhoneAgentService.activeService?.activateMainScreenExecution() == true
-                            taskMessage = if (started) "已在主屏上启用 Phone Agent 执行" else "无障碍桥接尚未连接，无法启用主屏执行"
-                            refresh++
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                    ) { Text("在主屏上执行") }
-                }
-                if (mainScreenActive) {
-                    TextButton(
-                        onClick = {
-                            PhoneAgentService.activeService?.deactivateMainScreenExecution()
-                            taskMessage = "已停止主屏执行；任务将暂停"
-                            refresh++
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("停止主屏执行", color = MaterialTheme.colorScheme.error) }
-                }
-
             }
         }
         Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -263,7 +293,7 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
                     OutlinedButton(
                         onClick = {
                             tasks.firstOrNull { it.status == PhoneAgentTaskStore.STATUS_RUNNING }?.id?.let { taskId ->
-                                PhoneAgentService.activeService?.requestTaskStop(taskId)
+                                PhoneAgentExecutionEnvironmentProvider.active?.requestTaskStop(taskId)
                                 taskMessage = "已请求停止任务：${taskId.take(8)}"
                             } ?: run { taskMessage = "当前没有正在运行的任务" }
                         },
@@ -273,7 +303,7 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
                         onClick = {
                             prefs.edit().remove("phone_single_grant").remove("phone_task_grant_until").apply()
                             tasks.firstOrNull { it.status == PhoneAgentTaskStore.STATUS_RUNNING }?.id?.let { taskId ->
-                                PhoneAgentService.activeService?.requestTaskStop(taskId)
+                                PhoneAgentExecutionEnvironmentProvider.active?.requestTaskStop(taskId)
                                 taskMessage = "授权已撤销，正在停止当前任务"
                             } ?: run { taskMessage = "授权已撤销" }
                             refresh++
@@ -284,18 +314,26 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
             }
         }
         OutlinedButton(
-            onClick = { snapshot = PhoneAgentExecutionEnvironmentProvider.active?.captureVisibleText() ?: "执行环境尚未连接，请先连接并启用隔离虚拟屏执行环境。" },
-            enabled = serviceEnabled,
+            onClick = {
+                scope.launch {
+                    snapshot = "正在读取虚拟屏界面…"
+                    snapshot = withContext(Dispatchers.IO) {
+                        PhoneAgentExecutionEnvironmentProvider.active?.captureVisibleText()
+                            ?: "执行环境尚未连接，请先连接并启用隔离虚拟屏执行环境。"
+                    }
+                }
+            },
+            enabled = executionAvailable,
             modifier = Modifier.fillMaxWidth()
         ) { Text("读取当前界面（仅本次主动触发）") }
         Text(snapshot, color = Muted, style = MaterialTheme.typography.bodySmall)
         OutlinedButton(
             onClick = {
-                val undone = virtualSession?.let { session -> PhoneAgentService.activeService?.undoLastTextEdit(session.displayId) } == true
+                val undone = PhoneAgentExecutionEnvironmentProvider.active?.undoLastTextEdit() == true
                 taskMessage = if (undone) "已撤销上一次安全文本填写" else "当前没有可撤销的安全文本填写，或页面已发生变化"
                 refresh++
             },
-            enabled = serviceEnabled && virtualSession != null,
+            enabled = executionAvailable && virtualSession != null,
             modifier = Modifier.fillMaxWidth()
         ) { Text("撤销上次安全文本填写") }
         Text("仅支持页面未变化时撤销最后一次非敏感文本填写；需要有效操作授权。", color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -378,7 +416,7 @@ internal fun PhoneAgentPage(context: Context, projectId: String, onBack: () -> U
                                             refresh++
                                         }
                                     },
-                                    enabled = serviceEnabled && executionAvailable && (hasTaskGrant || hasSingleGrant),
+                                    enabled = executionAvailable && (hasTaskGrant || hasSingleGrant),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text(when { task.status == PhoneAgentTaskStore.STATUS_WAITING_USER -> "我已处理，继续"; canStartAgent -> "启动 Phone Agent"; task.status in setOf(PhoneAgentTaskStore.STATUS_RUNNING, PhoneAgentTaskStore.STATUS_INTERRUPTED) -> "核对页面后继续"; task.status == PhoneAgentTaskStore.STATUS_FAILED -> "核对页面后重试"; else -> "继续任务" }) }
                             }

@@ -72,14 +72,14 @@ fun CapabilityDirectoryPage(projectId: String) {
             CapabilityEntry("Agent 与群聊","使用本地 Agent 配置和并行分析。","Nestro 本地模块","按模型配置发送请求","已内置"),
             CapabilityEntry("Skills","管理本地技能包；只解析提示词和元数据。","本地技能包","导入前预览；声明不自动授权","已内置"),
             CapabilityEntry("工作流","按顺序执行提示词、Agent 和技能节点。","Nestro 本地模块","按节点实际调用能力","已内置"),
-            CapabilityEntry("Phone Agent","用户授权下读取可见界面并执行受限动作。","Android Accessibility","无障碍授权；高风险动作交还用户","已内置"),
+            CapabilityEntry("Phone Agent","用户授权下读取隔离虚拟屏界面并执行受限动作。","米卡无线调试通道","无线调试配对；高风险动作交还用户","已内置"),
             CapabilityEntry("产物库","按项目保存 Markdown 成果、版本、分享和导出。","Nestro 本地存储","应用私有目录","已内置"),
             CapabilityEntry("MCP 工具","支持远程 HTTPS Streamable HTTP 服务发现、逐工具授权、调用预览、审计与撤销。","第13模块 MCP 工具中心","逐工具授权；每次调用需确认","已接入")
         )
         runCatching {
             val skills=JSONObject(rawSkills); val metadata=JSONObject(rawMetadata); val disabled=JSONArray(rawDisabled)
             val off=(0 until disabled.length()).map { disabled.optString(it) }.toSet()
-            val permissionNames=mapOf("network_read" to "网络读取","phone_accessibility" to "手机无障碍","file_read" to "文件读取","file_write" to "文件写入","mcp_call" to "MCP 工具调用")
+            val permissionNames=mapOf("network_read" to "网络读取","phone_accessibility" to "手机虚拟屏控制","file_read" to "文件读取","file_write" to "文件写入","mcp_call" to "MCP 工具调用")
             builtIns + skills.keys().asSequence().filterNot { name -> builtIns.any { it.name==name } }.map { name ->
                 val meta=runCatching { JSONObject(metadata.optString(name,"{}")) }.getOrDefault(JSONObject())
                 val perms=meta.optJSONArray("permissions") ?: JSONArray()
