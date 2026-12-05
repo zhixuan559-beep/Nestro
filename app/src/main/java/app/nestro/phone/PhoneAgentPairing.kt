@@ -76,6 +76,28 @@ enum class PairingStep {
     ENTER_CODE,
 }
 
+/**
+ * 第 8 轮：配对引导先查的真实设备状态——每一条都是当时测到的事实，不是推测。
+ * - developerOptionsEnabled：Settings.Global development_settings_enabled（系统公开信号）。
+ * - wirelessDebuggingEnabled：Settings.Global adb_wifi_enabled（系统公开信号；个别 ROM 可能不准，
+ *   只作快查信号，不作唯一依据）。
+ * - pairingPorts：NSD 发现的 _adb-tls-pairing 端口；非空说明配对页正开着。
+ * - connectPorts：NSD 发现的 _adb-tls-connect 端口；非空说明无线调试开着。
+ * - adbReachable：对已发现的连接端口实际建连成功，说明 ADB 已连通。
+ */
+data class PairingDeviceState(
+    val developerOptionsEnabled: Boolean = false,
+    val wirelessDebuggingEnabled: Boolean = false,
+    val pairingPorts: List<Int> = emptyList(),
+    val connectPorts: List<Int> = emptyList(),
+    val adbReachable: Boolean = false,
+    val helperConnected: Boolean = false,
+    val environmentActive: Boolean = false,
+) {
+    val pairingPageOpen: Boolean get() = pairingPorts.isNotEmpty()
+    val connectServiceVisible: Boolean get() = connectPorts.isNotEmpty()
+}
+
 /** 三步配对的完成状态：每一步都由可观测的事实推导，不靠用户口头确认。 */
 data class PairingProgress(
     val devOptionsDone: Boolean,
@@ -92,19 +114,20 @@ data class PairingProgress(
 }
 
 /**
- * 由事实推导配对进度：
- * - 发现配对端口（NSD 播出 _adb-tls-pairing 服务）说明开发者选项已开且配对页正开着，
- *   第 1、2 步同时算完成；
+ * 由真实状态推导配对进度（第 8 轮重写：不再用「用户点过开发者选项按钮」这种
+ * 记忆当作已开的证据）：
+ * - 开发者选项已开：系统开关读到开，或无线调试/配对页/连接服务任一可见（这些都以开发者选项已开为前提），或助手已连；
+ * - 无线调试已开：系统开关读到开，或配对页/连接服务可见（配对页只在无线调试开着时才公布；连接服务同理），或助手已连；
  * - 助手已连接说明三步全走完。
+ * 核心原则：识别到已满足就必须自动往下走——无线调试已开直接落到输配对码那步，
+ * 不许再把人跳去开发者选项页。
  */
-fun resolvePairingProgress(
-    helperConnected: Boolean,
-    pairingPortsFound: Boolean,
-    devOptionsOpened: Boolean,
-): PairingProgress = PairingProgress(
-    devOptionsDone = devOptionsOpened || pairingPortsFound || helperConnected,
-    wirelessDebugDone = pairingPortsFound || helperConnected,
-    pairedDone = helperConnected,
+fun resolvePairingProgress(state: PairingDeviceState): PairingProgress = PairingProgress(
+    devOptionsDone = state.developerOptionsEnabled || state.wirelessDebuggingEnabled ||
+        state.pairingPageOpen || state.connectServiceVisible || state.helperConnected,
+    wirelessDebugDone = state.wirelessDebuggingEnabled || state.pairingPageOpen ||
+        state.connectServiceVisible || state.helperConnected,
+    pairedDone = state.helperConnected,
 )
 
 /** 第 1 步按钮：直达系统开发者选项。 */
