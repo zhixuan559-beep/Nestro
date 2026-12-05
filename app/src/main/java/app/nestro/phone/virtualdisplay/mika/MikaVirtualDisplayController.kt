@@ -4,11 +4,14 @@
  */
 package app.nestro.phone.virtualdisplay.mika
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.view.Display
+import android.view.KeyEvent
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -143,6 +146,14 @@ class MikaVirtualDisplayController(context: Context) {
             withContext(Dispatchers.IO) {
                 shell.injectAsciiText(displayId, taskId, packageName, text)
             }
+
+        /** 中文/换行等多字节文本走剪贴板粘贴：写系统剪贴板后向虚拟屏注入 KEYCODE_PASTE，由前台应用自行读取。 */
+        override suspend fun pasteText(text: String): Boolean = withContext(Dispatchers.IO) {
+            val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: return@withContext false
+            clipboard.setPrimaryClip(ClipData.newPlainText("Nestro", text))
+            shell.injectKey(displayId, KeyEvent.KEYCODE_PASTE)
+        }
 
         override suspend fun execShell(command: String): String =
             this@MikaVirtualDisplayController.shellExec(command)
