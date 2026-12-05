@@ -2613,7 +2613,7 @@ fun NestroApp(initialPage: String = "home") {
                                         color = Ink, style = NestroTypeScale.rowTitle
                                     )
                                     Text(
-                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "跟着手机控制页的三步走，输一次配对码就能用" else "前往手机控制页建立虚拟屏环境",
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "点一下授权，跟着引导输一次配对码就能用" else "回手机控制页看一眼，虚拟屏会自动建好",
                                         color = Muted, style = NestroTypeScale.secondary
                                     )
                                 }
@@ -4999,7 +4999,7 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                             }
                         }
-                        "phone-agent" -> PhoneAgentPage(context, activeProjectId) { page = "home" }
+                        "phone-agent" -> PhoneAgentPage(context) { page = "home" }
                         "workflow-schedule" -> CalendarPage(appRuntime.calendarRepository, activeProjectId, onBack = { page = "workflows" })
                         "artifacts" -> ArtifactLibraryPage(activeProjectId)
                         "media-editor" -> MediaEditorPage(context, activeProjectId, pendingOpenMediaAssetId) { prompt ->
