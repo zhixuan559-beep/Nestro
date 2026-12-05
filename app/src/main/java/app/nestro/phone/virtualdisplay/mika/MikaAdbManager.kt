@@ -31,6 +31,18 @@ class MikaAdbManager(context: Context) {
     suspend fun findConnectionPorts(timeoutMs: Long = 3_000L): List<Int> =
         finder.findPorts(AdbServiceTypes.CONNECT, timeoutMs)
 
+    /**
+     * 第 8 轮：对已发现的连接端口做一次真实建连探测（TLS + ADB 握手），只问通不通。
+     * 未配对的设备握手会失败，探测返回 false——正好说明 ADB 还没连通，不当作已满足。
+     */
+    suspend fun probeConnectPort(port: Int): Boolean = withContext(Dispatchers.IO) {
+        require(port in 1..65535)
+        runCatching {
+            val tls = AndroidAdb.tls(AndroidAdb.identity(app))
+            AdbConnection.open("127.0.0.1", port, tls).use { true }
+        }.getOrDefault(false)
+    }
+
     suspend fun pair(pairingPort: Int, pairingCode: String): AdbPeerInfo = withContext(Dispatchers.IO) {
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Wireless ADB TLS pairing requires Android 10 or later" }
         require(pairingPort in 1..65535)
