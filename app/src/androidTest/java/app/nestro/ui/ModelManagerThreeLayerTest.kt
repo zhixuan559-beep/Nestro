@@ -133,7 +133,8 @@ class ModelManagerThreeLayerTest {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("连接成功", substring = true).assertIsDisplayed()
+        // 结果文案在按钮下方的卡片里，点完才出现、落在折叠线下：先滚到可见再断言（#2098）。
+        composeRule.onNodeWithText("连接成功", substring = true).performScrollTo().assertIsDisplayed()
         assertEquals("https://api.deepseek.com", testedCandidate?.baseUrl)
         assertEquals("deepseek-v4-flash", testedCandidate?.model)
         assertEquals("sk-test-deepseek", testedCandidate?.apiKey)
@@ -154,7 +155,8 @@ class ModelManagerThreeLayerTest {
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithText("Key 不对", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Key 不对", substring = true).assertIsDisplayed()
+        // 结果文案在按钮下方、点完才出现、落在折叠线下：先滚到可见再断言（#2098）。
+        composeRule.onNodeWithText("Key 不对", substring = true).performScrollTo().assertIsDisplayed()
         // 结果文案里不许出现原始错误码与状态码。
         composeRule.onAllNodesWithText("401").assertCountEquals(0)
         composeRule.onAllNodesWithText("HTTP").assertCountEquals(0)
@@ -202,7 +204,8 @@ class ModelManagerThreeLayerTest {
             composeRule.waitUntil(10_000) {
                 composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("连接成功", substring = true).assertIsDisplayed()
+            // 结果文案在按钮下方、点完才出现、落在折叠线下：先滚到可见再断言（#2098）。
+            composeRule.onNodeWithText("连接成功", substring = true).performScrollTo().assertIsDisplayed()
             assertEquals("models", probedPath)
         } finally {
             runCatching { store.deleteSlot(SpeechPresetKind.ASR) }
@@ -249,7 +252,8 @@ class ModelManagerThreeLayerTest {
             composeRule.waitUntil(10_000) {
                 composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
-            composeRule.onNodeWithText("连接成功", substring = true).assertIsDisplayed()
+            // 结果文案在按钮下方、点完才出现、落在折叠线下：先滚到可见再断言（#2098）。
+            composeRule.onNodeWithText("连接成功", substring = true).performScrollTo().assertIsDisplayed()
             assertTrue(probedPath?.startsWith("contents/generations/tasks") == true)
         } finally {
             runCatching { store.delete("ark-seedance") }
