@@ -200,7 +200,9 @@ class SelfExperienceWalkthroughTest {
         composeRule.onNodeWithText("还没配置模型", substring = false).performScrollTo().performClick()
         waitForText("语言模型")
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("DeepSeek", substring = false).assertIsDisplayed()
+        // 第八轮第 2 项：DeepSeek 在第三层（语言模型分类页），先点「语言模型」分类。
+        composeRule.onNodeWithText("语言模型", substring = false).performClick()
+        composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().assertIsDisplayed()
         // 第四轮 P1-B：模型页同样整页化，不许再有主界面顶栏。
         composeRule.onAllNodesWithContentDescription("菜单").assertCountEquals(0)
         screenshot("04-models")
@@ -223,43 +225,61 @@ class SelfExperienceWalkthroughTest {
         hideKeyboard()
         screenshot("05-provider-key")
 
-        // 回模型列表（Key 页的返回在滚动列顶端：先滚回可见再点，屏外点按会被静默丢弃）。
-        composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
+        // 回语言模型分类页（Key 页的返回在滚动列顶端：先滚回可见再点，屏外点按会被静默丢弃）。
+        // 第八轮第 2 项：Key 页返回文案是「‹ 返回语言模型」，不是旧版的「‹ 返回模型」。
+        composeRule.onNodeWithText("‹ 返回语言模型", substring = false).performScrollTo().performClick()
         waitForText("语言模型")
 
-        // e. 语音/视频模型 Key 入口都在模型列表里，且点得进各自的 Key 页。
-        // #1927 教训：点「语音服务」前又做了一次 performScrollTo，把行重新停到折叠线底边
+        // e. 语音/视频模型 Key 入口都在模型页里，且点得进各自的预置 Key 页。
+        // 第八轮第 2 项（三层结构）：先回第一层，再点「语音模型」/「视频模型」分类进第三层；
+        // 预置 Key 页带 API Key、保存 Key 与测试入口。
+        // #1927 教训：点行前又做了一次 performScrollTo，把行重新停到折叠线底边
         // （失败时语义树显示列表滚到 802/1193、行中心距屏底仅约 45px），点按被静默丢弃、
         // 30 秒等不到「API Key」。修法：滚到目标行之下的那一行（目标行被顶到屏幕中部），
         // 先断言目标行仍在屏内（滚过头就大声失败，不静默丢点），再直接点目标行，不再重滚。
-        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
+        waitForText("语音模型")
+        composeRule.onNodeWithText("语音模型", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("视频模型", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("语音模型", substring = false).assertIsDisplayed()
         // #1929：performClick 在这行上静默失效——Android 上它是真实触摸、走命中测试，
         // 不抛错、状态不变，30 秒等不到「API Key」；#1920/#1923/#1925/#1927 连换修法都卡
         // 同一处，生产侧接线（keyPage="voice"）与失败时语义树（行带 OnClick、在屏内、无遮挡）
         // 都查过没毛病。照 CallPageTest #1780–1786 的成例：改走 performSemanticsAction 直调
         // 合并节点的 OnClick，绕开命中测试；节点若真无 OnClick 会当场抛错，不静默。
-        composeRule.onNodeWithText("语音服务", substring = false).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("语音模型", substring = false).performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("语音识别")
+        composeRule.onNodeWithText("语音识别", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("语音合成", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("OpenAI", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("AssemblyAI", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("OpenAI", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         // #1923 教训：直接等「API Key」显示 30 秒超时——分不清没跳页还是标签在折叠线下。
         // 两步等：先等节点进树（跳页成功），再滚到可见（语音/视频 Key 页标签在可滚列里）。
         waitForTextInView("API Key")
         waitForText("保存 Key")
-        composeRule.onNodeWithText("语音服务", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("OpenAI", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("测试连接", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("‹ 返回语音模型", substring = false).performScrollTo().performClick()
+        waitForText("语音识别")
         composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
-        waitForText("语言模型")
-        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("自定义服务商", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
+        waitForText("视频模型")
+        composeRule.onNodeWithText("视频模型", substring = false).performSemanticsAction(SemanticsActions.OnClick)
+        waitForText("火山引擎 Ark · 即梦 Seedance")
+        composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("阿里云百炼 · 万相", substring = false).assertIsDisplayed()
         // #1929 同语音行：performClick 静默失效，改走 performSemanticsAction（见上文注释）。
-        composeRule.onNodeWithText("视频服务", substring = false).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         waitForTextInView("API Key")
         waitForText("保存 Key")
-        composeRule.onNodeWithText("视频服务", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("测试连接", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("‹ 返回视频模型", substring = false).performScrollTo().performClick()
+        waitForText("火山引擎 Ark · 即梦 Seedance")
         composeRule.onNodeWithText("‹ 返回模型", substring = false).performScrollTo().performClick()
-        waitForText("语言模型")
-        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
+        waitForText("语音模型")
+        composeRule.onNodeWithText("语音模型", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("视频模型", substring = false).performScrollTo().assertIsDisplayed()
         screenshot("06-models-voice-video")
 
         // 回主界面（列表页的返回也在滚动列顶端：先滚回可见再点）。
