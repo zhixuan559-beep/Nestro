@@ -3190,6 +3190,7 @@ fun NestroApp(initialPage: String = "home") {
                                 } else status = "该模型没有可用的 API Key，无法启用"
                             },
                             onTestConnection = { candidate -> appRuntime.modelConnectionService.test(candidate) },
+                            onTestEndpoint = { baseUrl, apiKey, path -> appRuntime.modelConnectionService.testEndpoint(baseUrl, apiKey, path) },
                             onDiscoverModels = { provider, apiKey ->
                                 app.nestro.model.ModelDiscoveryService().discover(provider, apiKey)
                             },
