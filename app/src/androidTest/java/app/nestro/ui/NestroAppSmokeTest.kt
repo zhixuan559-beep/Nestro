@@ -20,7 +20,6 @@ import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
-import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
 import org.junit.Rule
 import org.junit.Test
@@ -361,9 +360,13 @@ class NestroAppSmokeTest {
                 // 续诊（#2033）：气泡是否可见还取决于列表滚到了哪——无模型提示追加后自动滚动
                 // 会把列表推到底，视口只剩提示一条时，刚发的用户气泡在上一条、尚未合成进树，
                 // 直接判 displayed 会误判为没发出去（#2033 三次重试 Room 里 3 条用户＋3 条提示
-                // 都在，语义树里用户文本节点却是 0）。先直判，找不到就把列表往回滑一条
-                // （swipeDown）再判，最多滑两次；气泡本就在列表里，滑回来一定找得到，
-                // 找不到才是真没落地。提示等待段早就是先滑后找的同一路数。
+                // 都在，语义树里用户文本节点却是 0）。
+                // 续诊（#2082）：#2033 的 onRoot().swipeDown() 救不回来——根节点中心点落在
+                // 配对横幅上（横幅不可滚动，消息列表在它下方），手势根本没滚到列表；
+                // 完整语义树证实：6 次 swipeUp 后列表仍停在 ScrollAxisRange value=3000/maxValue=3100。
+                // 改在已在树里的提示节点上往下长滑——手势起点落在列表内，内容往下走，
+                // 才能把上一条的用户气泡滑进视口。先直判，找不到就这样滑再判，最多滑两次；
+                // 气泡本就在列表里，滑回来一定找得到，找不到才是真没落地。
                 lastPromptShown = runCatching {
                     composeRule.onNodeWithText(userPrompt, substring = true).assertIsDisplayed()
                 }.isSuccess
@@ -371,7 +374,14 @@ class NestroAppSmokeTest {
                     repeat(2) {
                         if (lastPromptShown) return@repeat
                         runCatching {
-                            composeRule.onRoot().performTouchInput { swipeDown() }
+                            composeRule.onNodeWithText("还没有配置模型", substring = true)
+                                .performTouchInput {
+                                    swipe(
+                                        start = center,
+                                        end = center.copy(y = height * 1.5f),
+                                        durationMillis = 300
+                                    )
+                                }
                             composeRule.waitForIdle()
                         }
                         lastPromptShown = runCatching {
@@ -394,15 +404,25 @@ class NestroAppSmokeTest {
                 .fetchSemanticsNodes().size
             // 续诊（#1724 的四段状态分不清“在长列表底部屏外”与“根本不在当前列表里”）：
             // 提示文本与用户文本是同一次发送里相邻追加的两条消息——提示在、用户不在，
-            // 说明用户消息被单独丢了；两者都不在，再看滑到底后用户文本是否出现。
+            // 说明用户消息被单独丢了；两者都不在，再看往回滑后用户文本是否出现。
             val tipNodeCount = composeRule.onAllNodesWithText("还没有配置模型", substring = true)
                 .fetchSemanticsNodes().size
             val promptNodeCountUnmerged = composeRule.onAllNodesWithText(
                 userPrompt, substring = true, useUnmergedTree = true
             ).fetchSemanticsNodes().size
+            // 续诊（#2082）：上面这 6 次 onRoot().swipeUp() 同样没滚到列表（起点在横幅上），
+            // 且方向也反了——用户气泡在提示的上一条，要往回滑才能把它滑进视口，
+            // 滑到底永远看不到它。改在提示节点上往下长滑三次再计数。
             runCatching {
-                repeat(6) {
-                    composeRule.onRoot().performTouchInput { swipeUp() }
+                repeat(3) {
+                    composeRule.onNodeWithText("还没有配置模型", substring = true)
+                        .performTouchInput {
+                            swipe(
+                                start = center,
+                                end = center.copy(y = height * 1.5f),
+                                durationMillis = 300
+                            )
+                        }
                     composeRule.waitForIdle()
                 }
             }
@@ -448,7 +468,7 @@ class NestroAppSmokeTest {
                     "占位文案重现=$lastPlaceholderShown，用户气泡出现=$lastPromptShown；" +
                     "无模型提示状态=$statusShown，用户文本节点数=$promptNodeCount，空态标题出现=$emptyStateShown；" +
                     "提示文本节点数=$tipNodeCount，未合并树用户文本节点数=$promptNodeCountUnmerged，" +
-                    "滑到底后用户文本节点数=$promptNodeCountAfterScroll；Room探针：$roomProbe；语义树：$treeDump"
+                    "往回滑后用户文本节点数=$promptNodeCountAfterScroll；Room探针：$roomProbe；语义树：$treeDump"
             )
         }
 
