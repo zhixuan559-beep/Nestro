@@ -3,10 +3,12 @@ package app.nestro.ui
 import app.nestro.NestroApplication
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentGrantStore
+import app.nestro.phone.PairingDeviceState
 import app.nestro.phone.PairingStep
 import app.nestro.phone.openDeveloperOptions
 import app.nestro.phone.resolvePairingProgress
 import android.content.Context
+import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,6 +18,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -47,16 +54,30 @@ private fun PairingStepRow(
  * 不再让用户在页面上点技术控件、填端口、开关授权、翻任务日志。
  * 任务的查看与取消在任务中心；引导顺序照 Mika setup-guide 与 Adrian 的描述：
  * 一键授权 → 自动跳开发者选项 → 引导开无线调试 → 应用内输一次六位码 → 自动连上并返回对话页。
+ *
+ * 第 8 轮：引导流进门先查真实状态（见 detectPairingDeviceState），已满足的步骤
+ * 整步跳过，把人落在第一个真正需要他动手的步骤上；无线调试已开就直达输配对码
+ * 那步。从系统设置页返回时（onResume）与引导流开着时每 5 秒都重新检测，
+ * 不许凭「刚才跳过去过」假设已开。检测到已满足必须自动往下走，卡住比多跳一步更糟。
  */
 @Composable
-internal fun PhoneAgentPage(context: Context, onBack: () -> Unit) {
+internal fun PhoneAgentPage(
+    context: Context,
+    onBack: () -> Unit,
+    /**
+     * 第 8 轮：状态检测的可注入点——默认走真检测；仪器化测试传假状态，
+     * 只验「状态 → 界面步骤」的推导，不依赖模拟器里开发者选项的真实开关。
+     */
+    detectState: (suspend () -> PairingDeviceState)? = null,
+) {
     val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val app = remember { context.applicationContext as NestroApplication }
     val displayController = remember { app.mikaVirtualDisplayController }
     val helperBinder by displayController.helperState().collectAsState()
     val helperConnected = helperBinder != null
-    var pairingPorts by remember { mutableStateOf(emptyList<Int>()) }
+    var deviceState by remember { mutableStateOf<PairingDeviceState?>(null) }
+    var detectionTick by remember { mutableStateOf(0) }
     var pairingCode by remember { mutableStateOf("") }
     var virtualSession by remember { mutableStateOf(displayController.currentSession()) }
     var message by remember { mutableStateOf("") }
@@ -64,15 +85,22 @@ internal fun PhoneAgentPage(context: Context, onBack: () -> Unit) {
     var rePairing by remember { mutableStateOf(false) }
     var silentReconnectTried by remember { mutableStateOf(false) }
 
+    // 从系统设置页返回应用时立即重新检测状态，再决定下一步。
+    val lifecycleOwner = remember(context) { context as? LifecycleOwner }
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner == null) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) detectionTick++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // 第 6 轮口径：配对与环境两项事实决定可派活；授权由配对成功时系统自动发。
     val environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null
     val ready = helperConnected && environmentActive
-    val devOptionsOpened = prefs.getBoolean("phone_pairing_dev_options_opened", false)
-    val pairingProgress = resolvePairingProgress(
-        helperConnected = helperConnected,
-        pairingPortsFound = pairingPorts.isNotEmpty(),
-        devOptionsOpened = devOptionsOpened,
-    )
+    val pairingPorts = deviceState?.pairingPorts.orEmpty()
+    val pairingProgress = deviceState?.let(::resolvePairingProgress)
     val showFlow = !ready || rePairing
 
     // 助手在：虚拟屏没建好就自动建好，授权过期就自动续一次；都不问用户。
@@ -94,15 +122,18 @@ internal fun PhoneAgentPage(context: Context, onBack: () -> Unit) {
         }
     }
 
-    // 配对端口自动发现：引导流开着时一直找，找到就停，不用用户点按钮。
-    LaunchedEffect(showFlow) {
+    // 状态检测：进引导流、从设置页返回、以及引导流开着时每 5 秒都重新测。
+    // Settings.Global 两项是快查信号；mDNS 发现是地面真相；建连探测是最终证明。
+    // 检测失败（例如 NSD 异常）时保留上一次状态，不把人踢回第 1 步。
+    LaunchedEffect(showFlow, detectionTick) {
         if (!showFlow) return@LaunchedEffect
         while (true) {
-            val found = runCatching { displayController.findPairingPorts() }.getOrDefault(emptyList())
-            if (found.isNotEmpty()) {
-                pairingPorts = found
-                return@LaunchedEffect
-            }
+            val detected = runCatching {
+                detectState?.invoke() ?: detectPairingDeviceState(context, displayController)
+            }.getOrNull()
+            // 检测到什么就信什么（助手/环境状态由检测函数当场从 controller 读）；
+            // 检测失败保留上一次状态，不把人踢回第 1 步。
+            if (detected != null) deviceState = detected
             delay(5_000)
         }
     }
@@ -160,51 +191,61 @@ internal fun PhoneAgentPage(context: Context, onBack: () -> Unit) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("授权并配对", color = Ink, style = MaterialTheme.typography.titleMedium)
                     Text("跟着点就行，最后输一次配对码；端口、重连、虚拟屏都由系统自动处理。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    PairingStepRow(
-                        done = pairingProgress.devOptionsDone,
-                        current = pairingProgress.currentStep == PairingStep.DEV_OPTIONS,
-                        title = "第 1 步：打开开发者选项",
-                        description = "点一下按钮，系统会打开开发者选项；打开后按返回回到这里。",
-                    ) {
-                        Button(
-                            onClick = {
-                                openDeveloperOptions(context)
-                                prefs.edit().putBoolean("phone_pairing_dev_options_opened", true).apply()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                        ) { Text("打开开发者选项") }
-                    }
-                    PairingStepRow(
-                        done = pairingProgress.wirelessDebugDone,
-                        current = pairingProgress.currentStep == PairingStep.WIRELESS_DEBUG,
-                        title = "第 2 步：打开无线调试",
-                        description = "在开发者选项里打开「无线调试」，再点「使用配对码配对设备」，保持那个页面开着——这边会自动找到它。",
-                    ) {
-                        Text("正在找配对页…", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    }
-                    PairingStepRow(
-                        done = pairingProgress.pairedDone,
-                        current = pairingProgress.currentStep == PairingStep.ENTER_CODE,
-                        title = "第 3 步：输一次六位配对码",
-                        description = "系统配对页上显示的六位码，输在这里就行，端口不用你管。",
-                    ) {
-                        if (pairingPorts.isEmpty()) {
-                            Text("还没找到配对页，确认无线调试里的配对页还开着。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (pairingProgress == null) {
+                        Text("正在确认手机状态…", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        PairingStepRow(
+                            done = pairingProgress.devOptionsDone,
+                            current = pairingProgress.currentStep == PairingStep.DEV_OPTIONS,
+                            title = "第 1 步：打开开发者选项",
+                            description = "点一下按钮，系统会打开开发者选项；打开后按返回回到这里。",
+                        ) {
+                            Button(
+                                onClick = { openDeveloperOptions(context) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                            ) { Text("打开开发者选项") }
                         }
-                        OutlinedTextField(
-                            value = pairingCode,
-                            onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
-                            label = { Text("六位配对码") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Button(
-                            onClick = { pairAndConnect() },
-                            enabled = !busy && pairingCode.length == 6 && pairingPorts.isNotEmpty(),
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                        ) { Text(if (busy) "正在配对…" else "配对并连接") }
+                        PairingStepRow(
+                            done = pairingProgress.wirelessDebugDone,
+                            current = pairingProgress.currentStep == PairingStep.WIRELESS_DEBUG,
+                            title = "第 2 步：打开无线调试",
+                            description = "开发者选项已经开了，在里面打开「无线调试」就行，回来这里会自动往下走。",
+                        ) {
+                            Button(
+                                onClick = { openDeveloperOptions(context) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                            ) { Text("打开开发者选项去开无线调试") }
+                        }
+                        PairingStepRow(
+                            done = pairingProgress.pairedDone,
+                            current = pairingProgress.currentStep == PairingStep.ENTER_CODE,
+                            title = "第 3 步：输一次六位配对码",
+                            description = "系统配对页上显示的六位码，输在这里就行，端口不用你管。",
+                        ) {
+                            if (pairingPorts.isEmpty()) {
+                                Text("还没找到配对页：去无线调试里点「使用配对码配对设备」，保持那个页面开着。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Button(
+                                    onClick = { openDeveloperOptions(context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                                ) { Text("打开配对页") }
+                            }
+                            OutlinedTextField(
+                                value = pairingCode,
+                                onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
+                                label = { Text("六位配对码") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                onClick = { pairAndConnect() },
+                                enabled = !busy && pairingCode.length == 6 && pairingPorts.isNotEmpty(),
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                            ) { Text(if (busy) "正在配对…" else "配对并连接") }
+                        }
                     }
                 }
             }
@@ -219,3 +260,46 @@ internal fun PhoneAgentPage(context: Context, onBack: () -> Unit) {
     virtualSession?.let { PhoneAgentPreviewWindow(it) }
 }
 }
+
+/**
+ * 第 8 轮：进引导流先查的真实状态。信号优先级：系统公开信号快查
+ * （Settings.Global development_settings_enabled / adb_wifi_enabled）→
+ * mDNS 发现 _adb-tls-pairing（配对页开着）与 _adb-tls-connect（无线调试开着）→
+ * 对已发现的连接端口实际建连探测。两路 mDNS 并行查；任一信号失败不推翻整轮，
+ * 只当该项未满足（个别 ROM 的 adb_wifi_enabled 可能不准，mDNS 与建连探测兜底）。
+ * 调用方是 UI 层（已有 controller）；纯的状态推导在 PhoneAgentPairing.resolvePairingProgress。
+ */
+internal suspend fun detectPairingDeviceState(
+    context: Context,
+    displayController: app.nestro.phone.virtualdisplay.mika.MikaVirtualDisplayController,
+): PairingDeviceState = coroutineScope {
+    val resolver = context.contentResolver
+    val devOptionsEnabled = runCatching {
+        Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+    }.getOrDefault(false)
+    val wirelessDebugEnabled = runCatching {
+        Settings.Global.getInt(resolver, "adb_wifi_enabled", 0) == 1
+    }.getOrDefault(false)
+    val pairingPortsDeferred = async {
+        runCatching { displayController.findPairingPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
+    }
+    val connectPortsDeferred = async {
+        runCatching { displayController.findConnectionPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
+    }
+    val pairingPorts = pairingPortsDeferred.await()
+    val connectPorts = connectPortsDeferred.await()
+    val adbReachable = connectPorts.any { port ->
+        runCatching { displayController.probeAdbConnect(port) }.getOrDefault(false)
+    }
+    PairingDeviceState(
+        developerOptionsEnabled = devOptionsEnabled,
+        wirelessDebuggingEnabled = wirelessDebugEnabled,
+        pairingPorts = pairingPorts,
+        connectPorts = connectPorts,
+        adbReachable = adbReachable,
+        helperConnected = displayController.helperConnected,
+        environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null,
+    )
+}
+
+private const val DETECT_TIMEOUT_MS = 2_500L
