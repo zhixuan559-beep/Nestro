@@ -3,45 +3,46 @@ package app.nestro.phone
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+/** 第 6 轮：横幅只看配对与环境，无障碍整套已删除。 */
 class PhoneAgentBannerTest {
 
     @Test
     fun nonHomePagesHideBanner() {
         assertEquals(
             PhoneAgentBannerState.HIDDEN,
-            resolvePhoneAgentBanner(page = "settings", environmentActive = false, accessibilityEnabled = false)
+            resolvePhoneAgentBanner(page = "settings", helperConnected = false, environmentActive = false)
         )
     }
 
     @Test
-    fun readyEnvironmentAndAccessibilityHideBanner() {
+    fun readyPairingAndEnvironmentHideBanner() {
         assertEquals(
             PhoneAgentBannerState.HIDDEN,
-            resolvePhoneAgentBanner(page = "chat", environmentActive = true, accessibilityEnabled = true)
+            resolvePhoneAgentBanner(page = "chat", helperConnected = true, environmentActive = true)
         )
     }
 
     @Test
-    fun missingAccessibilityWinsOverMissingEnvironment() {
+    fun missingPairingWinsOverMissingEnvironment() {
         assertEquals(
-            PhoneAgentBannerState.MISSING_ACCESSIBILITY,
-            resolvePhoneAgentBanner(page = "home", environmentActive = false, accessibilityEnabled = false)
+            PhoneAgentBannerState.MISSING_PAIRING,
+            resolvePhoneAgentBanner(page = "home", helperConnected = false, environmentActive = false)
         )
     }
 
     @Test
-    fun missingAccessibilityWithEnvironmentActiveStillShowsBanner() {
+    fun missingPairingWithEnvironmentActiveStillShowsBanner() {
         assertEquals(
-            PhoneAgentBannerState.MISSING_ACCESSIBILITY,
-            resolvePhoneAgentBanner(page = "home", environmentActive = true, accessibilityEnabled = false)
+            PhoneAgentBannerState.MISSING_PAIRING,
+            resolvePhoneAgentBanner(page = "home", helperConnected = false, environmentActive = true)
         )
     }
 
     @Test
-    fun missingEnvironmentWithAccessibilityOnShowsEnvironmentBanner() {
+    fun missingEnvironmentWithPairingDoneShowsEnvironmentBanner() {
         assertEquals(
             PhoneAgentBannerState.MISSING_ENVIRONMENT,
-            resolvePhoneAgentBanner(page = "home", environmentActive = false, accessibilityEnabled = true)
+            resolvePhoneAgentBanner(page = "home", helperConnected = true, environmentActive = false)
         )
     }
 }
