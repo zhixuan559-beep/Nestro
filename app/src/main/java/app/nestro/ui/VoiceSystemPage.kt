@@ -6,6 +6,7 @@ import app.nestro.speech.OpenAiCompatibleSpeechOutputProvider
 import app.nestro.speech.OpenAiCompatibleSpeechInputProvider
 import app.nestro.speech.SpeechRecordingController
 import app.nestro.speech.SpeechProviderConfig
+import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfigStore
 import app.nestro.speech.OpenAiRealtimeVoiceProvider
 import app.nestro.speech.RealtimeVoiceAudioController
@@ -154,7 +155,7 @@ fun VoiceSystemPage() {
         scope.launch {
             try {
                 val wav = withContext(Dispatchers.IO) { recorder.stopAndGetWav() }
-                val config = providerStore.read() ?: error("请先保存远程语音服务配置")
+                val config = providerStore.readFor(SpeechPresetKind.ASR) ?: error("请先保存远程语音服务配置")
                 val transcript = OpenAiCompatibleSpeechInputProvider().transcribe(wav, "audio/wav", config)
                 speechText = transcript.text
                 status = "远程语音识别完成，文本已回填"
@@ -463,7 +464,7 @@ fun VoiceSystemPage() {
                     controller.stop()
                     status = "正在请求远程语音合成…"
                     try {
-                        val config = providerStore.read() ?: error("请先保存远程语音服务配置")
+                        val config = providerStore.readFor(SpeechPresetKind.TTS) ?: error("请先保存远程语音服务配置")
                         val audio = OpenAiCompatibleSpeechOutputProvider().synthesize(speechText, config)
                         mediaPlayer?.let { runCatching { it.stop() }; runCatching { it.release() } }
                         audioFile?.delete()
