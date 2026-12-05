@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import app.nestro.speech.AndroidSpeechRecognitionController
 import app.nestro.speech.OpenAiCompatibleSpeechInputProvider
+import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfigStore
 import app.nestro.speech.SpeechRecordingController
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -169,7 +170,7 @@ fun VoiceInputButton(
         scope.launch {
             try {
                 val wav = withContext(Dispatchers.IO) { recorder.stopAndGetWav() }
-                val config = providerStore.read() ?: error("请先保存远程语音服务配置")
+                val config = providerStore.readFor(SpeechPresetKind.ASR) ?: error("请先保存远程语音服务配置")
                 val transcript = OpenAiCompatibleSpeechInputProvider()
                     .transcribe(wav, "audio/wav", config)
                 val text = transcript.text.trim()
@@ -227,7 +228,7 @@ fun VoiceInputButton(
         // 真控制器同样查系统服务（行为不变）；注入的假控制器/第三方控制器按自身可用性走，
         // 否则假控制器永远启动不了，测试与自定义控制器都被这道门拦死。
         if (!controller.isAvailable()) {
-            if (providerStore.read() == null) {
+            if (providerStore.readFor(SpeechPresetKind.ASR) == null) {
                 latestStatus.value("当前设备没有可用的语音识别服务，请在设置 › 语音模型里配置远程语音识别")
                 return false
             }
