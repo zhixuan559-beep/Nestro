@@ -547,7 +547,7 @@ internal fun ModelManager(
                 Checkbox(checked = supportsNativeToolCallingDraft, onCheckedChange = { supportsNativeToolCallingDraft = it })
                 Text("支持原生 Function / Tool Calling", color = Ink, style = MaterialTheme.typography.bodySmall)
             }
-            Text("关闭后不会向该模型发送原生工具定义；系统仍可使用受限的 DIRECT/TOOL 文本兼容协议。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("关闭后不会向该模型发送原生工具定义；系统仍可用受限的文本方式调用工具。", color = Muted, style = MaterialTheme.typography.bodySmall)
             Text("关联 API Key（可多选，按顺序故障切换）", color = Muted, style = MaterialTheme.typography.bodySmall)
             registry.apiKeys.filter { it.providerId == selectedProviderId }.forEach { item ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
