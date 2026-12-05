@@ -69,8 +69,8 @@ object PhoneAgentExecutor {
         // 步骤 b：悬浮胶囊只在任务真正开始执行后出现；结束按结果收起，需要用户接手时变色提醒。
         val result = runFromInner(dao, taskId, taskContext, actions, startIndex, markTaskCompleted, catalog, onProgress)
         when (result.outcome) {
-            Outcome.WAITING_USER -> PhoneAgentService.updateCapsuleFor("需要你处理", needsUser = true)
-            else -> PhoneAgentService.hideCapsule()
+            Outcome.WAITING_USER -> PhoneAgentCapsuleHost.updateCapsuleFor("需要你处理", needsUser = true)
+            else -> PhoneAgentCapsuleHost.hideCapsule()
         }
         return result
     }
@@ -95,7 +95,7 @@ object PhoneAgentExecutor {
         val results = mutableListOf<ActionResult>()
         taskContext.checkpoint(task.planJson, startIndex)
         PhoneAgentTaskStore.updateProgress(dao, taskId, PhoneAgentTaskStore.STATUS_RUNNING, startIndex)
-        PhoneAgentService.showCapsuleFor("正在执行：" + task.goal.take(24))
+        PhoneAgentCapsuleHost.showCapsuleFor("正在执行：" + task.goal.take(24))
         var action: Action = actions.getOrNull(startIndex) ?: Action.Wait(0)
         val toolPermissionRouter = AgentPermissionRouter { _, _ ->
                 when {

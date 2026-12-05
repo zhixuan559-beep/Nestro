@@ -4,8 +4,9 @@ package app.nestro.phone
  * Host-independent execution surface for Phone Agent actions.
  *
  * The isolated VirtualDisplay adapter is the only execution environment.
- * Android AccessibilityService is used only to inspect and target nodes on that
- * virtual display; it is never attached as a real-screen execution fallback.
+ * Screen reading and input go through the Mika wireless-debugging channel
+ * (shell `uiautomator dump` + helper input injection); nothing here depends
+ * on an AccessibilityService, and the real screen is never taken over.
  */
 interface PhoneAgentExecutionEnvironment {
     fun hasValidGrant(): Boolean
@@ -25,6 +26,15 @@ interface PhoneAgentExecutionEnvironment {
     fun screenTextChanged(before: String): Boolean
     /** Download a public media URL and import it into the task's isolated project. */
     fun downloadAsset(taskId: String, projectId: String, url: String, displayName: String, sourceUrl: String, licenseLabel: String): String? = null
+
+    /** Whether the last safe text fill can be undone (page unchanged since the fill). */
+    fun canUndoLastTextEdit(): Boolean = false
+
+    /** Restore the previous value of the last safe text fill; false when the page changed. */
+    fun undoLastTextEdit(): Boolean = false
+
+    /** Latest virtual-display frame as PNG bytes; null when no frame has arrived. */
+    fun latestFrameBytes(): ByteArray? = null
 
     /** Explicitly move the current app task to the real display for user takeover. */
     fun handoffToUser(taskId: String, reason: String): Boolean = true
