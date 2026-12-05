@@ -53,13 +53,12 @@ class PhoneAgentTaskService(
         }
     }
 
-    /** 派活前置检查（第 6 轮）：无线调试配对 → 虚拟屏环境 → 授权，缺任一项就不入队。 */
+    /** 派活前置检查（第 6 轮）：无线调试配对 → 虚拟屏环境，缺任一项就不入队。 */
     fun dispatchGate(): PhoneAgentDispatchGate {
         val controller = (appContext as? NestroApplication)?.mikaVirtualDisplayController
         return resolvePhoneAgentDispatchGate(
             helperConnected = controller?.helperConnected == true,
-            environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null,
-            hasValidGrant = PhoneAgentExecutionEnvironmentProvider.active?.hasValidGrant() == true
+            environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null
         )
     }
 
