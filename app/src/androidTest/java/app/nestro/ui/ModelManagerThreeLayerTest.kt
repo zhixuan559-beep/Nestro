@@ -1,0 +1,251 @@
+package app.nestro.ui
+
+import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import app.nestro.data.ModelConfig
+import app.nestro.media.MediaProviderConfig
+import app.nestro.media.MediaProviderConfigStore
+import app.nestro.model.ModelApiKey
+import app.nestro.model.ModelDefinition
+import app.nestro.model.ModelProvider
+import app.nestro.model.ModelProviderPresetCatalog
+import app.nestro.model.ModelRegistry
+import app.nestro.speech.SpeechPresetKind
+import app.nestro.speech.SpeechProviderConfig
+import app.nestro.speech.SpeechProviderConfigStore
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/**
+ * 第八轮第 2 项：模型配置三层结构（设置 → 模型 → 语言/语音/视频分类 → 预置厂家 Key 页），
+ * 选厂家只填 Key；每个配置下面都有测试入口，点完给人话结果。
+ */
+class ModelManagerThreeLayerTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun registryWithLanguagePresets(): ModelRegistry {
+        val providers = ModelProviderPresetCatalog.all.map { preset ->
+            ModelProvider(
+                id = "preset-provider-${preset.id}",
+                name = preset.displayName,
+                baseUrl = preset.baseUrl,
+                presetId = preset.id,
+                protocol = preset.protocol
+            )
+        }
+        return ModelRegistry(
+            providers = providers,
+            apiKeys = listOf(ModelApiKey("key-deepseek", "preset-provider-deepseek", "默认 Key")),
+            models = listOf(
+                ModelDefinition(
+                    id = "model-deepseek",
+                    providerId = "preset-provider-deepseek",
+                    name = "deepseek-v4-flash",
+                    modelCode = "deepseek-v4-flash",
+                    apiKeyIds = listOf("key-deepseek")
+                )
+            )
+        )
+    }
+
+    private fun setContent(
+        onTestConnection: suspend (ModelConfig) -> String = { "连接成功：模型已返回内容。" },
+        onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String) -> String = { _, _, _ -> "连接成功" }
+    ) {
+        composeRule.setContent {
+            ModelManager(
+                profiles = emptyList(),
+                activeProfileId = "",
+                selectableProfileIds = emptySet(),
+                activeConfig = ModelConfig("", "", ""),
+                usage = emptyMap(),
+                failoverEnabled = false,
+                onFailoverChange = {},
+                loadKey = { "" },
+                onActivate = {},
+                onSave = { _, _, _ -> },
+                onDelete = {},
+                onDeleteKey = {},
+                registry = registryWithLanguagePresets(),
+                activeRegistryModelId = "model-deepseek",
+                loadApiKey = { id -> if (id == "key-deepseek") "sk-test-deepseek" else "" },
+                onSaveProvider = {},
+                onDeleteProvider = {},
+                onSaveApiKey = { _, _ -> },
+                onSaveRegistryModel = {},
+                onDeleteRegistryApiKey = {},
+                onDeleteRegistryModel = {},
+                onActivateRegistryModel = {},
+                onTestConnection = onTestConnection,
+                onTestEndpoint = onTestEndpoint,
+                onDiscoverModels = { _, _ -> emptyList() },
+                onBack = {}
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test(timeout = 120_000)
+    fun firstLayerShowsThreeCategoriesNotPresetRows() {
+        setContent()
+        composeRule.onNodeWithText("语言模型").assertIsDisplayed()
+        composeRule.onNodeWithText("语音模型").assertIsDisplayed()
+        composeRule.onNodeWithText("视频模型").assertIsDisplayed()
+        composeRule.onNodeWithText("自定义服务商").assertIsDisplayed()
+        // 预置厂家名只在第三层出现，第一层不许直接堆出来。
+        composeRule.onAllNodesWithText("DeepSeek").assertCountEquals(0)
+        composeRule.onAllNodesWithText("语音服务").assertCountEquals(0)
+        composeRule.onAllNodesWithText("视频服务").assertCountEquals(0)
+    }
+
+    @Test(timeout = 120_000)
+    fun languageFlowShowsPrefilledAddressAndWorkingTest() {
+        var testedCandidate: ModelConfig? = null
+        setContent(
+            onTestConnection = { candidate ->
+                testedCandidate = candidate
+                "连接成功：模型已返回内容。"
+            }
+        )
+        composeRule.onNodeWithText("语言模型").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("DeepSeek").assertIsDisplayed()
+        composeRule.onNodeWithText("DeepSeek").performClick()
+        composeRule.waitForIdle()
+        // 预置地址只读展示，不许出现手填地址的输入框。
+        composeRule.onNodeWithText("https://api.deepseek.com").assertIsDisplayed()
+        composeRule.onAllNodesWithText("服务地址（HTTPS）").assertCountEquals(0)
+        // 每个配置下面都有测试入口，点完给人话结果。
+        composeRule.onNodeWithText("测试连接").assertIsDisplayed()
+        composeRule.onNodeWithText("测试连接").performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("连接成功", substring = true).assertIsDisplayed()
+        assertEquals("https://api.deepseek.com", testedCandidate?.baseUrl)
+        assertEquals("deepseek-v4-flash", testedCandidate?.model)
+        assertEquals("sk-test-deepseek", testedCandidate?.apiKey)
+    }
+
+    @Test(timeout = 120_000)
+    fun languageTestHumanizesRawErrorCodes() {
+        setContent(
+            onTestConnection = { throw IllegalStateException("HTTP 401: Incorrect API key provided") }
+        )
+        composeRule.onNodeWithText("语言模型").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("DeepSeek").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("测试连接").performClick()
+        composeRule.waitUntil(10_000) {
+            composeRule.onAllNodesWithText("Key 不对", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Key 不对", substring = true).assertIsDisplayed()
+        // 结果文案里不许出现原始错误码与状态码。
+        composeRule.onAllNodesWithText("401").assertCountEquals(0)
+        composeRule.onAllNodesWithText("HTTP").assertCountEquals(0)
+    }
+
+    @Test(timeout = 120_000)
+    fun voiceFlowShowsAsrAndTtsPresetsWithTestEntry() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SpeechProviderConfigStore(context)
+        var probedPath: String? = null
+        try {
+            store.saveSlot(
+                SpeechPresetKind.ASR,
+                SpeechProviderConfig(
+                    providerId = "openai-compatible",
+                    baseUrl = "https://api.openai.com/v1",
+                    apiKey = "sk-test-asr",
+                    model = "",
+                    inputModel = "gpt-transcribe",
+                    outputModel = "gpt-transcribe",
+                    presetId = "openai-asr"
+                )
+            )
+            setContent(
+                onTestEndpoint = { _, _, path ->
+                    probedPath = path
+                    "连接成功"
+                }
+            )
+            composeRule.onNodeWithText("语音模型").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("语音识别").assertIsDisplayed()
+            composeRule.onNodeWithText("语音合成").assertIsDisplayed()
+            composeRule.onNodeWithText("OpenAI").assertIsDisplayed()
+            composeRule.onNodeWithText("AssemblyAI").assertIsDisplayed()
+            composeRule.onNodeWithText("OpenAI").performClick()
+            composeRule.waitForIdle()
+            // 预置地址与模型只读展示，不许出现手填地址的输入框。
+            composeRule.onNodeWithText("https://api.openai.com/v1").assertIsDisplayed()
+            composeRule.onNodeWithText("gpt-transcribe").assertIsDisplayed()
+            composeRule.onAllNodesWithText("服务地址（HTTPS）").assertCountEquals(0)
+            composeRule.onNodeWithText("测试连接").assertIsDisplayed()
+            composeRule.onNodeWithText("测试连接").performClick()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("连接成功", substring = true).assertIsDisplayed()
+            assertEquals("models", probedPath)
+        } finally {
+            runCatching { store.deleteSlot(SpeechPresetKind.ASR) }
+            runCatching { store.deleteSlot(SpeechPresetKind.TTS) }
+        }
+    }
+
+    @Test(timeout = 120_000)
+    fun videoFlowShowsPresetsWithTestEntry() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = MediaProviderConfigStore(context)
+        var probedPath: String? = null
+        try {
+            store.save(
+                MediaProviderConfig(
+                    providerId = "ark-seedance",
+                    displayName = "火山引擎 Ark · 即梦 Seedance",
+                    baseUrl = "https://ark.cn-beijing.volces.com/api/v3",
+                    apiKey = "sk-test-video",
+                    videoGenerationModel = "doubao-seedance-2-5-260628"
+                )
+            )
+            store.activate("ark-seedance")
+            setContent(
+                onTestEndpoint = { _, _, path ->
+                    probedPath = path
+                    "连接成功"
+                }
+            )
+            composeRule.onNodeWithText("视频模型").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance").assertIsDisplayed()
+            composeRule.onNodeWithText("阿里云百炼 · 万相").assertIsDisplayed()
+            composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance").performClick()
+            composeRule.waitForIdle()
+            // 预置地址与模型只读展示，不许出现手填地址/路径的输入框。
+            composeRule.onNodeWithText("https://ark.cn-beijing.volces.com/api/v3").assertIsDisplayed()
+            composeRule.onNodeWithText("doubao-seedance-2-5-260628").assertIsDisplayed()
+            composeRule.onAllNodesWithText("服务地址（HTTPS）").assertCountEquals(0)
+            composeRule.onAllNodesWithText("任务提交路径").assertCountEquals(0)
+            composeRule.onNodeWithText("测试连接").assertIsDisplayed()
+            composeRule.onNodeWithText("测试连接").performClick()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("连接成功", substring = true).assertIsDisplayed()
+            assertTrue(probedPath?.startsWith("contents/generations/tasks") == true)
+        } finally {
+            runCatching { store.delete("ark-seedance") }
+        }
+    }
+}
