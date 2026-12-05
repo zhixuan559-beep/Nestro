@@ -681,7 +681,7 @@ internal fun ModelManager(
 
 /**
  * 第三轮第 5 项（效果图 15-models）：模型列表页只剩一排接口列表。
- * 语言模型 7 个预置（ModelProviderPresetCatalog.all 的顺序）＋语音模型＋视频模型＋自定义服务商。
+ * 语言模型 8 个预置（ModelProviderPresetCatalog.all 的顺序）＋语音模型＋视频模型＋自定义服务商。
  * 点哪个服务商跳哪个的独立 Key 页，不在本页展开 Key 表单、用量卡、高级设置卡；
  * 用量与高级设置随 Key 页走；自定义服务商的添加表单仍在高级设置里。
  */
