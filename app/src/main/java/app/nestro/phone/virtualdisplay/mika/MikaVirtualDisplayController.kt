@@ -13,6 +13,7 @@ import android.net.Uri
 import android.view.Display
 import android.view.KeyEvent
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
+import app.nestro.phone.PhoneAgentGrantStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -67,6 +68,11 @@ class MikaVirtualDisplayController(context: Context) {
         val environment = MikaPhoneAgentExecutionEnvironment(app, session)
         activeEnvironment = environment
         PhoneAgentExecutionEnvironmentProvider.attach(environment)
+        // 第 7 轮：环境挂上的那一刻配对已经完成——用户亲手走完了授权流程，
+        // 系统自动发一次本次任务授权，不再让用户另点授权开关。
+        PhoneAgentGrantStore.grantSession(
+            app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
+        )
         return true
     }
 
