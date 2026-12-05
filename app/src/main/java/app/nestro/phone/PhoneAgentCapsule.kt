@@ -1,6 +1,6 @@
 package app.nestro.phone
 
-import android.accessibilityservice.AccessibilityService
+import android.provider.Settings
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -37,13 +37,13 @@ import kotlin.math.roundToInt
  * 离开 App 时在屏幕上层报任务进度：可拖动、点按回 App、点 × 关闭；
  * 需要用户接手时圆点变琥珀色提醒（其余时间白点，黑白单色纪律）。
  *
- * 挂在无障碍服务上，用 TYPE_ACCESSIBILITY_OVERLAY，不用额外悬浮窗权限；
- * 服务未连接时所有调用都是空操作，绝不抛异常、不影响任务执行。
+ * 挂在应用上下文上，用 TYPE_APPLICATION_OVERLAY（普通悬浮窗，需用户授予悬浮窗权限）；
+ * 未授予悬浮窗权限时所有调用都是空操作，绝不抛异常、不影响任务执行。
  */
-class PhoneAgentCapsule(private val service: AccessibilityService) {
-    private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+class PhoneAgentCapsule(private val context: Context) {
+    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val density = service.resources.displayMetrics.density
+    private val density = context.resources.displayMetrics.density
     /** 帧流收集域：服务销毁时 release() 取消；帧收集本身是独立 Job，hide/换源时只取消 Job。 */
     private val capsuleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -178,7 +178,7 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
         }
     }
 
-    /** 服务销毁时调用：hide 之外再取消帧收集域，不留协程。 */
+    /** 宿主销毁时调用：hide 之外再取消帧收集域，不留协程。 */
     fun release() {
         hide()
         capsuleScope.cancel()
@@ -192,6 +192,8 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
             labelView?.text = label
             dotView?.background = dotDrawable(needsUser)
             if (params == null) {
+                // 未授予悬浮窗权限时不挂窗、不报错：胶囊只是进度提示，绝不能挡任务执行。
+                if (!Settings.canDrawOverlays(context)) return@post
                 params = capsuleParams()
                 runCatching { windowManager.addView(view, params) }
                     .onFailure {
@@ -214,13 +216,13 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
         // 实时画面缩略图：54×96dp（约 9:16），黑底；无帧源时整个盒子 GONE，胶囊退回纯文案。
         val thumbWidth = (54 * density).roundToInt()
         val thumbHeight = (96 * density).roundToInt()
-        val thumb = ImageView(service).apply {
+        val thumb = ImageView(context).apply {
             layoutParams = FrameLayout.LayoutParams(thumbWidth, thumbHeight)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(Color.BLACK)
         }
         thumbnailView = thumb
-        val waiting = TextView(service).apply {
+        val waiting = TextView(context).apply {
             text = "等待画面…"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
@@ -229,7 +231,7 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
             visibility = View.GONE
         }
         waitingView = waiting
-        val badge = TextView(service).apply {
+        val badge = TextView(context).apply {
             // 与预览窗同一文案、同一琥珀色（#E8A33D）：画面停了要能看出来。
             text = "画面已停止"
             setTextColor(Color.parseColor("#E8A33D"))
@@ -244,7 +246,7 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
             visibility = View.GONE
         }
         staleBadgeView = badge
-        val thumbBox = FrameLayout(service).apply {
+        val thumbBox = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(thumbWidth, thumbHeight).apply {
                 marginEnd = (10 * density).roundToInt()
             }
@@ -261,14 +263,14 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
         }
         thumbnailBox = thumbBox
         val dotSize = (8 * density).roundToInt()
-        val dot = View(service).apply {
+        val dot = View(context).apply {
             layoutParams = LinearLayout.LayoutParams(dotSize, dotSize).apply {
                 marginEnd = (8 * density).roundToInt()
             }
             background = dotDrawable(needsUser = false)
         }
         dotView = dot
-        val label = TextView(service).apply {
+        val label = TextView(context).apply {
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             maxLines = 1
@@ -279,7 +281,7 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
             )
         }
         labelView = label
-        val close = TextView(service).apply {
+        val close = TextView(context).apply {
             text = "×"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
@@ -289,7 +291,7 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
                 hide()
             }
         }
-        val row = LinearLayout(service).apply {
+        val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(
@@ -335,10 +337,10 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        val intent = Intent(service, MainActivity::class.java).apply {
+                        val intent = Intent(context, MainActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                         }
-                        runCatching { service.startActivity(intent) }
+                        runCatching { context.startActivity(intent) }
                     }
                     true
                 }
@@ -352,7 +354,7 @@ class PhoneAgentCapsule(private val service: AccessibilityService) {
         WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {

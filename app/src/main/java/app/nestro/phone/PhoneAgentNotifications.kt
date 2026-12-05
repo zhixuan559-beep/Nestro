@@ -83,7 +83,7 @@ class PhoneAgentNotificationReceiver : BroadcastReceiver() {
         if (taskId.isBlank()) return
         context.applicationContext.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
             .edit().putBoolean(PhoneAgentWorkScheduler.cancelKey(taskId), true).apply()
-        PhoneAgentService.activeService?.requestTaskStop(taskId)
+        PhoneAgentExecutionEnvironmentProvider.active?.requestTaskStop(taskId)
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
