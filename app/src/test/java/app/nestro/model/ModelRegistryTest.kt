@@ -382,11 +382,55 @@ class ModelRegistryTest {
     @Test
     fun builtInProviderCatalogContainsExpectedOfficialAndCommunityPresets() {
         val ids = ModelProviderPresetCatalog.all.map { it.id }.toSet()
-        assertTrue(ids.containsAll(setOf("openai", "deepseek", "anthropic", "siliconflow", "modelscope", "gemini", "dashscope")))
+        assertTrue(ids.containsAll(setOf("openai", "deepseek", "anthropic", "ark", "siliconflow", "modelscope", "gemini", "dashscope")))
         assertEquals(
             ModelApiProtocol.ANTHROPIC_MESSAGES,
             ModelProviderPresetCatalog.byId("anthropic")!!.protocol
         )
+    }
+
+    @Test
+    fun languagePresetCatalogUsesCurrentOfficialModelsAndNoRetiredNames() {
+        // 第八轮第 2 项：已退役（或将近退役、不宜再当主推）的模型名不许再出现在预置里（官方文档核对，2026-12-06）。
+        // gpt-4.1/gpt-4o 到 2027-01-14 才停用，但已不作主推，故同样不列。
+        val retiredOrNotRecommended = setOf(
+            "deepseek-chat", "deepseek-reasoner",
+            "claude-sonnet-4-5", "claude-haiku-4-5",
+            "gemini-2.5-flash", "gemini-2.5-pro",
+            "qwen-turbo", "gpt-4.1", "gpt-4.1-mini", "gpt-4o"
+        )
+        val allSuggested = ModelProviderPresetCatalog.all.flatMap { it.suggestedModels }
+        assertTrue(retiredOrNotRecommended.none { it in allSuggested })
+
+        assertEquals(
+            listOf("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"),
+            ModelProviderPresetCatalog.byId("openai")!!.suggestedModels
+        )
+        assertEquals(
+            listOf("deepseek-v4-flash", "deepseek-v4-pro"),
+            ModelProviderPresetCatalog.byId("deepseek")!!.suggestedModels
+        )
+        assertEquals(
+            listOf("claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5", "claude-fable-5-2"),
+            ModelProviderPresetCatalog.byId("anthropic")!!.suggestedModels
+        )
+        val ark = ModelProviderPresetCatalog.byId("ark")!!
+        assertEquals("https://ark.cn-beijing.volces.com/api/v3", ark.baseUrl)
+        assertEquals(ModelApiProtocol.OPENAI_CHAT_COMPLETIONS, ark.protocol)
+        assertEquals(
+            listOf("doubao-seed-2-1-pro-260628", "doubao-seed-evolving", "doubao-seed-2-0-mini-260428"),
+            ark.suggestedModels
+        )
+        assertEquals(
+            listOf("gemini-3.8-flash", "gemini-4-hydrogen"),
+            ModelProviderPresetCatalog.byId("gemini")!!.suggestedModels
+        )
+        assertEquals(
+            listOf("qwen3.7-plus", "qwen-plus", "qwen-max"),
+            ModelProviderPresetCatalog.byId("dashscope")!!.suggestedModels
+        )
+        assertTrue(ModelProviderPresetCatalog.all.all { it.baseUrl.startsWith("https://") })
+        assertTrue(ModelProviderPresetCatalog.all.all { it.displayName.isNotBlank() })
     }
 
 
