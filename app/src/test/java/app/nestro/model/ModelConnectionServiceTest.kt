@@ -34,7 +34,9 @@ class ModelConnectionServiceTest {
         assertEquals("服务商那边太忙或额度用完了，稍后再试", ModelConnectionService.humanizeHttpStatus(429))
         assertEquals("服务商那边出了点问题，稍后再试", ModelConnectionService.humanizeHttpStatus(500))
         assertEquals("服务商那边出了点问题，稍后再试", ModelConnectionService.humanizeHttpStatus(503))
-        assertEquals("暂时连不上，请检查 Key 和网络后重试", ModelConnectionService.humanizeHttpStatus(418))
+        // 418 是 4xx 客户端错误，走「请求不对」；真正未映射的状态码（如 302）才落到通用兜底。
+        assertEquals("请求不对，请检查配置后重试", ModelConnectionService.humanizeHttpStatus(418))
+        assertEquals("暂时连不上，请检查 Key 和网络后重试", ModelConnectionService.humanizeHttpStatus(302))
     }
 
     @Test
