@@ -13,7 +13,12 @@ data class SpeechProviderConfig(
     val model: String,
     val voice: String? = null,
     val inputModel: String = "whisper-1",
-    val outputModel: String = "gpt-4o-mini-tts"
+    val outputModel: String = "gpt-4o-mini-tts",
+    /**
+     * 第八轮第 2 项：ASR/TTS 预置厂家标识（如 openai-asr / assemblyai-tts），
+     * 仅用于界面显示当前选中的预置；为空表示手动配置。不是密钥，可进日志与界面。
+     */
+    val presetId: String = ""
 ) {
     fun validateForRemoteProvider() {
         require(providerId.matches(Regex("[a-zA-Z0-9._-]{1,80}"))) { "语音服务商标识无效" }
@@ -31,7 +36,7 @@ data class SpeechProviderConfig(
         require(voice == null || (voice.length <= 120 && voice.none { it.isISOControl() })) { "音色标识无效或超出长度限制" }
     }
 
-    override fun toString(): String = "SpeechProviderConfig(providerId=$providerId, baseUrl=$baseUrl, apiKey=[REDACTED], realtimeModel=$model, inputModel=$inputModel, outputModel=$outputModel, voice=$voice)"
+    override fun toString(): String = "SpeechProviderConfig(providerId=$providerId, presetId=$presetId, baseUrl=$baseUrl, apiKey=[REDACTED], realtimeModel=$model, inputModel=$inputModel, outputModel=$outputModel, voice=$voice)"
 }
 
 data class SpeechTranscript(
