@@ -4999,7 +4999,7 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                             }
                         }
-                        "phone-agent" -> PhoneAgentPage(context) { page = "home" }
+                        "phone-agent" -> PhoneAgentPage(context, onBack = { page = "home" })
                         "workflow-schedule" -> CalendarPage(appRuntime.calendarRepository, activeProjectId, onBack = { page = "workflows" })
                         "artifacts" -> ArtifactLibraryPage(activeProjectId)
                         "media-editor" -> MediaEditorPage(context, activeProjectId, pendingOpenMediaAssetId) { prompt ->
