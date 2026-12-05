@@ -38,6 +38,15 @@ interface MikaScreenChannel {
      */
     suspend fun typeAsciiText(taskId: Int, packageName: String, text: String): Int
 
+    /**
+     * 把文本经剪贴板粘贴进当前聚焦输入框（中文、换行等多字节内容；
+     * `input text` 不支持中文，粘贴是 scrcpy 同款做法）。
+     * 真实现：写系统剪贴板后向虚拟屏注入 KEYCODE_PASTE，由前台应用自行读取；
+     * 假实现直接把文本记为已填入——仪器化测试进程无前台窗口，
+     * 系统剪贴板在后台读不到（API 30 模拟器实测），假读剪贴板会恒为空。
+     */
+    suspend fun pasteText(text: String): Boolean
+
     /** 经已配对的无线调试连接执行一条 shell 命令，返回标准输出。 */
     suspend fun execShell(command: String): String
 
