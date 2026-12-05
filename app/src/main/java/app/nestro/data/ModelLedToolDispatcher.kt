@@ -73,6 +73,23 @@ internal data class ModelToolDispatchResult(
     val streamedToUi: Boolean = false
 )
 
+/**
+ * 第 7 轮：内部执行模式头（DIRECT/TOOL 文本协议的行首标记）绝不许进用户界面。
+ * 模型偶尔只吐一个裸头、或头与正文同行时，解析器认不出、原文会原样流进聊天回复——
+ * 2026-12-05 真机截图里小轩回复上方的「DIRECT」就是这么漏的。
+ * 所有进聊天回复区的文本都要先过这里；只剥行首恰好是 DIRECT/TOOL 的那一行或词，
+ * 正文里出现的同词不动（大小写敏感，英文正文 "Direct ..." 不受影响）。
+ */
+internal fun stripInternalModeHeader(text: String): String {
+    val trimmed = text.replace("\r\n", "\n").trimStart()
+    for (header in listOf("DIRECT", "TOOL")) {
+        if (trimmed == header) return ""
+        if (trimmed.startsWith("$header\n")) return trimmed.substringAfter("$header\n").trimStart()
+        if (trimmed.startsWith("$header ")) return trimmed.substringAfter("$header ").trimStart()
+    }
+    return text
+}
+
 internal fun filterTaskAllowedTools(
     specs: List<AgentToolSpec>,
     allowedToolIds: Set<String>?
@@ -684,13 +701,18 @@ ${prompt.take(8_000)}
             }
             val raw = decisionText.toString()
             val decision = ModelToolDecisionParser.parse(raw) ?: run {
-                val finalRaw = attachGeneratedVideo(raw)
+                // 第 7 轮：解析失败的原文也可能带着 DIRECT/TOOL 行首标记，剥掉再进聊天区；
+                // 剥完为空说明模型只吐了个头，用人话兜底。
+                val clean = stripInternalModeHeader(raw).ifBlank { "模型没有返回正文。" }
+                val finalRaw = attachGeneratedVideo(clean)
                 markTerminal(AgentTaskStatus.COMPLETED, resultSummary = finalRaw)
                 onDirectAnswer(finalRaw)
                 return ModelToolDispatchResult(directReply = finalRaw)
             }
             if (decision.action == "reply") {
-                val answer = decision.text.ifBlank { if (directMode) "模型没有返回正文。" else raw }.take(24_000)
+                val answer = stripInternalModeHeader(
+                    decision.text.ifBlank { if (directMode) "模型没有返回正文。" else raw }
+                ).ifBlank { "模型没有返回正文。" }.take(24_000)
                 val finalAnswer = attachGeneratedVideo(answer)
                 markTerminal(AgentTaskStatus.COMPLETED, resultSummary = finalAnswer)
                 onDirectAnswer(finalAnswer)
@@ -701,8 +723,10 @@ ${prompt.take(8_000)}
                 )
             }
             if (decision.action != "tool") {
-                markTerminal(AgentTaskStatus.COMPLETED, resultSummary = raw)
-                return ModelToolDispatchResult(directReply = raw)
+                // 第 7 轮：未知动作的原文同样先剥内部模式头再进聊天区。
+                val clean = stripInternalModeHeader(raw).ifBlank { "模型没有返回正文。" }
+                markTerminal(AgentTaskStatus.COMPLETED, resultSummary = clean)
+                return ModelToolDispatchResult(directReply = clean)
             }
             if (round == MAX_TOOL_ROUNDS - 1) {
                 markTerminal(AgentTaskStatus.FAILED, "工具调度达到本轮安全上限")
