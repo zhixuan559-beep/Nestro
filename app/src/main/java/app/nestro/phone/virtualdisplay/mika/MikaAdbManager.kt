@@ -48,8 +48,7 @@ class MikaAdbManager(context: Context) {
             if (shell.value != null) throw IOException("The previous helper Binder has not detached yet")
         }
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { "Isolated shell helper requires Android 12 or later" }
-        val discovered = finder.findPorts(AdbServiceTypes.CONNECT, 3_000L)
-        val candidates = (discovered + (systemTlsPort()?.let(::listOf) ?: emptyList())).distinct()
+        val candidates = connectPortCandidates()
         if (candidates.isEmpty()) throw IOException("No local wireless-debugging connect port was found")
         val request = MikaHelperCommandFactory.create(app)
         var lastFailure: Throwable? = null
@@ -76,6 +75,46 @@ class MikaAdbManager(context: Context) {
         }
         throw IOException("Unable to start or attach the isolated phone helper", lastFailure)
     }
+
+    /**
+     * 第 6 轮：经已配对的无线调试连接执行一条 shell 命令并返回标准输出。
+     * 屏幕读取（`uiautomator dump`）与中文兜底输入都走这里。
+     * 命令经 `sh -c` 执行；readText 会等到命令退出、对端关闭流为止，
+     * 超时用 withTimeoutOrNull 兜底（极端情况下底层的阻塞读可能多占一个 IO 线程，
+     * 命令本身已退出时不影响结果）。
+     */
+    suspend fun execShellCommand(command: String, timeoutMs: Long = 15_000L): String = withContext(Dispatchers.IO) {
+        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { "Shell helper requires Android 12 or later" }
+        val candidates = connectPortCandidates()
+        if (candidates.isEmpty()) throw IOException("No local wireless-debugging connect port was found")
+        var lastFailure: Throwable? = null
+        for (port in candidates) {
+            try {
+                val tls = AndroidAdb.tls(AndroidAdb.identity(app))
+                AdbConnection.open("127.0.0.1", port, tls).use { connection ->
+                    val stream = connection.exec("sh -c " + shellQuote(command))
+                    try {
+                        return@withContext withTimeoutOrNull(timeoutMs) { stream.readText() }
+                            ?: throw IOException("shell command timed out after ${timeoutMs}ms")
+                    } finally {
+                        runCatching { stream.close() }
+                    }
+                }
+            } catch (t: Throwable) {
+                lastFailure = t
+                Log.w(TAG, "shell exec failed on local ADB port " + port, t)
+            }
+        }
+        throw IOException("Unable to run shell command over wireless debugging", lastFailure)
+    }
+
+    /** NSD 发现的连接端口 + 系统 TLS 端口（与 launchHelper 共用同一候选集）。 */
+    private suspend fun connectPortCandidates(): List<Int> {
+        val discovered = finder.findPorts(AdbServiceTypes.CONNECT, 3_000L)
+        return (discovered + (systemTlsPort()?.let(::listOf) ?: emptyList())).distinct()
+    }
+
+    private fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 
     fun adapterOrNull(): MikaAidlShellAdapter? = shell.value?.let(::MikaAidlShellAdapter)
 

@@ -321,7 +321,17 @@ internal class MikaVirtualDisplayService(
     }
 
     override fun injectKey(displayId: Int, keyCode: Int): Boolean {
-        if (!owns(displayId) || keyCode !in setOf(KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DEL)) return false
+        // 第 6 轮：中文输入走剪贴板粘贴（KEYCODE_PASTE），撤销清字段用 MOVE_END + DEL；
+        // 只放行这几个无害按键，方向键/音量等一律不放。
+        if (!owns(displayId) || keyCode !in setOf(
+                KeyEvent.KEYCODE_BACK,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_TAB,
+                KeyEvent.KEYCODE_DEL,
+                KeyEvent.KEYCODE_MOVE_END,
+                KeyEvent.KEYCODE_PASTE,
+            )
+        ) return false
         val now = android.os.SystemClock.uptimeMillis()
         val down = KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0, -1, 0, 0, InputDevice.SOURCE_KEYBOARD)
         val up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP)
