@@ -9,8 +9,6 @@
 package app.nestro.phone.virtualdisplay.mika
 
 import android.app.DownloadManager
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
@@ -171,7 +169,7 @@ class MikaPhoneAgentExecutionEnvironment(
 
     /**
      * 输字：纯 ASCII 走 helper 的 injectAsciiText；中文、换行等多字节内容走剪贴板粘贴
-     * （`input text` 不支持中文；粘贴是 scrcpy 同款做法）。
+     * （`input text` 不支持中文；粘贴是 scrcpy 同款做法，剪贴板写在通道一侧）。
      */
     private suspend fun typeText(value: String): Boolean {
         if (value.all { it.code in 32..126 }) {
@@ -182,10 +180,7 @@ class MikaPhoneAgentExecutionEnvironment(
             }
             return false
         }
-        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            ?: return false
-        clipboard.setPrimaryClip(ClipData.newPlainText("Nestro", value))
-        return channel.pressKey(KeyEvent.KEYCODE_PASTE)
+        return channel.pasteText(value)
     }
 
     override fun canUndoLastTextEdit(): Boolean = lastTextUndo != null
@@ -217,10 +212,7 @@ class MikaPhoneAgentExecutionEnvironment(
                 val pkg = channel.topTaskPackage()
                 taskId >= 0 && pkg != null && channel.typeAsciiText(taskId, pkg, record.previousValue) == 1
             } else {
-                val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    ?: return@runBlocking false
-                clipboard.setPrimaryClip(ClipData.newPlainText("Nestro", record.previousValue))
-                channel.pressKey(KeyEvent.KEYCODE_PASTE)
+                channel.pasteText(record.previousValue)
             }
         }
         if (!restored) return false
