@@ -5,8 +5,11 @@ import app.nestro.data.ModelConfig
 import app.nestro.data.OpenAiClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.UUID
 
 /** Application-level model connectivity check shared by model-management UI. */
@@ -80,12 +83,24 @@ class ModelConnectionService {
          * 返回文案里不含任何原始错误码、状态码与异常原文（纯函数，可单测）。
          */
         fun humanizeTestError(error: Throwable): String {
+            // 先按异常类型分类：UnknownHostException 的 message 只是主机名
+            // （如 "api.deepseek.com"），只看文案认不出是网络问题，必须看类型。
+            var cursor: Throwable? = error
+            while (cursor != null) {
+                when (cursor) {
+                    is UnknownHostException, is ConnectException ->
+                        return "网络不通，请检查手机网络后重试"
+                    is SocketTimeoutException ->
+                        return "连接超时，可能是网络不通，请稍后再试"
+                }
+                cursor = cursor.cause
+            }
             val message = buildString {
-                var cursor: Throwable? = error
-                while (cursor != null) {
-                    append(cursor.message ?: "")
+                var node: Throwable? = error
+                while (node != null) {
+                    append(node.message ?: "")
                     append(' ')
-                    cursor = cursor.cause
+                    node = node.cause
                 }
             }
             return humanizeTestMessage(message)
