@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import app.nestro.data.ModelConfig
 import app.nestro.media.MediaProviderConfig
@@ -125,7 +126,9 @@ class ModelManagerThreeLayerTest {
         composeRule.onNodeWithText("https://api.deepseek.com").assertIsDisplayed()
         composeRule.onAllNodesWithText("服务地址（HTTPS）").assertCountEquals(0)
         // 每个配置下面都有测试入口，点完给人话结果。
-        composeRule.onNodeWithText("测试连接").assertIsDisplayed()
+        // Key 页是整页滚动的 Column（Pixel 2 模拟器 731dp 高放不下）：「测试」卡在折叠线下，
+        // 直接断言会报「not displayed」（#2095），先滚到可见再断言/点按。
+        composeRule.onNodeWithText("测试连接").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("测试连接").performClick()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -145,7 +148,9 @@ class ModelManagerThreeLayerTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("DeepSeek").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("测试连接").performClick()
+        // 「测试连接」在 Key 页折叠线下（见上一个用例注释）：先滚到可见再点，否则点按落空、
+        // 结果出不来、waitUntil 10 秒超时（#2095）。
+        composeRule.onNodeWithText("测试连接").performScrollTo().performClick()
         composeRule.waitUntil(10_000) {
             composeRule.onAllNodesWithText("Key 不对", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
@@ -191,7 +196,8 @@ class ModelManagerThreeLayerTest {
             composeRule.onNodeWithText("https://api.openai.com/v1").assertIsDisplayed()
             composeRule.onNodeWithText("gpt-transcribe").assertIsDisplayed()
             composeRule.onAllNodesWithText("服务地址（HTTPS）").assertCountEquals(0)
-            composeRule.onNodeWithText("测试连接").assertIsDisplayed()
+            // 「测试连接」在 Key 页折叠线下（见语言用例注释），先滚到可见再断言/点按。
+            composeRule.onNodeWithText("测试连接").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("测试连接").performClick()
             composeRule.waitUntil(10_000) {
                 composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
@@ -237,7 +243,8 @@ class ModelManagerThreeLayerTest {
             composeRule.onNodeWithText("doubao-seedance-2-5-260628").assertIsDisplayed()
             composeRule.onAllNodesWithText("服务地址（HTTPS）").assertCountEquals(0)
             composeRule.onAllNodesWithText("任务提交路径").assertCountEquals(0)
-            composeRule.onNodeWithText("测试连接").assertIsDisplayed()
+            // 「测试连接」在 Key 页折叠线下（见语言用例注释），先滚到可见再断言/点按。
+            composeRule.onNodeWithText("测试连接").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("测试连接").performClick()
             composeRule.waitUntil(10_000) {
                 composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
