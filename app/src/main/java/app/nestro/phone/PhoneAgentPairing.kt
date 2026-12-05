@@ -36,39 +36,36 @@ fun resolvePhoneAgentBanner(
 
 /** 派活前置检查的结论：缺任一项就不入队、不静默失败。 */
 enum class PhoneAgentDispatchGate {
-    /** 配对、环境、授权全齐，可以入队。 */
+    /** 配对、环境全齐，可以入队。 */
     READY,
 
     /** 无线调试助手未配对连接：一切的前提，先报这一项。 */
     MISSING_PAIRING,
 
     /** 助手已连，但隔离虚拟屏环境未建立。 */
-    MISSING_ENVIRONMENT,
-
-    /** 环境已连，但这次任务没有有效的操作授权。 */
-    MISSING_GRANT;
+    MISSING_ENVIRONMENT;
 
     /** 缺口的人话指引：告诉用户缺什么、去哪开、回来怎么办；READY 时为空。 */
     fun guidance(): String = when (this) {
         READY -> ""
         MISSING_PAIRING ->
-            "无线调试助手还没配对，任务跑不起来：去手机控制页按三步配对——打开开发者选项、开无线调试、填配对码，回来再派活。"
+            "无线调试助手还没配对，任务跑不起来：去手机控制页点一下授权，跟着引导输一次配对码，回来再派活。"
         MISSING_ENVIRONMENT ->
-            "隔离虚拟屏还没连上，任务跑不起来：去手机控制页建立虚拟屏环境，回来再派活。"
-        MISSING_GRANT ->
-            "这次任务还没给操作授权，授权后才能入队执行。"
+            "虚拟屏还没建好，任务跑不起来：回手机控制页看一眼，它会自动建好，回来再派活。"
     }
 }
 
-/** 派活前置检查（纯函数）：按依赖顺序报第一道缺口——配对优先于环境，环境优先于授权。 */
+/**
+ * 派活前置检查（纯函数）：按依赖顺序报第一道缺口——配对优先于环境。
+ * 第 7 轮：授权不再是前置条件——配对成功时系统已自动发本次任务授权
+ * （见 PhoneAgentGrantStore.grantSession），用户不用另点授权开关。
+ */
 fun resolvePhoneAgentDispatchGate(
     helperConnected: Boolean,
     environmentActive: Boolean,
-    hasValidGrant: Boolean,
 ): PhoneAgentDispatchGate = when {
     !helperConnected -> PhoneAgentDispatchGate.MISSING_PAIRING
     !environmentActive -> PhoneAgentDispatchGate.MISSING_ENVIRONMENT
-    !hasValidGrant -> PhoneAgentDispatchGate.MISSING_GRANT
     else -> PhoneAgentDispatchGate.READY
 }
 
