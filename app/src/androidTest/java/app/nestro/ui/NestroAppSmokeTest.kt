@@ -223,27 +223,31 @@ class NestroAppSmokeTest {
 
     @Test
     fun modelFirstLayerShowsProvidersKeyUsageAndAdvanced() {
-        // 第三轮第 5 项（效果图 15/16）：模型页只剩一排接口列表；
-        // Key、用量、高级设置随服务商 Key 页走，不再堆在列表页。
+        // 第八轮第 2 项（三层结构）：模型页第一层只剩三个大类＋自定义服务商；
+        // 预置厂家在第三层（点「语言模型」进），Key、用量、高级设置、测试入口随服务商 Key 页走。
         composeRule.onNodeWithContentDescription("菜单").performClick()
         composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("模型管理").performClick()
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("语言模型", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("DeepSeek", substring = false).assertIsDisplayed()
-        // 列表页是整页滚动的 Column：语言 7 预置之后，「语音服务」「视频服务」「自定义服务商」
-        // 三行在折叠线下——节点在树里但不可见，直接断言会报「not displayed」（#1910），先滚到可见再断言。
-        composeRule.onNodeWithText("语音服务", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("视频服务", substring = false).performScrollTo().assertIsDisplayed()
+        // 第一层是整页滚动的 Column，下面的行可能在折叠线下——先滚到可见再断言（#1910）。
+        composeRule.onNodeWithText("语音模型", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("视频模型", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("自定义服务商", substring = false).performScrollTo().assertIsDisplayed()
+        // 预置厂家名只在第三层出现，第一层不许直接堆出来。
+        composeRule.onAllNodesWithText("DeepSeek", substring = false).assertCountEquals(0)
         // 列表页不再展开 Key 表单、用量卡、高级设置卡。
         composeRule.onAllNodesWithText("API Key", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("用量", substring = false).assertCountEquals(0)
-        // 点 DeepSeek 进独立 Key 页：掩码 Key、用量、高级设置都在这里。
+        // 点「语言模型」进第三层，再点 DeepSeek 进独立 Key 页：掩码 Key、用量、高级设置、测试入口都在这里。
+        composeRule.onNodeWithText("语言模型", substring = false).performClick()
+        composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("API Key", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("用量", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("累计成功请求", substring = false).performScrollTo().assertIsDisplayed()
+        // 第八轮第 2 项：每个配置下面都有测试入口（在 Key 页折叠线下，先滚到可见再断言，#2095）。
+        composeRule.onNodeWithText("测试连接", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("保存 Key", substring = false).assertIsDisplayed()
         // Key 页里的「高级设置」行（按行右值定位，组标签同名）进高级设置层。
         composeRule.onNodeWithText("角色 / 推理 / 备用模型", substring = false).performScrollTo().performClick()
@@ -573,6 +577,8 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithText("模型管理").performClick()
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
         // 第三轮第 5 项（效果图 15/16）：保存配置表单沉到服务商 Key 页里的「高级设置」。
+        // 第八轮第 2 项：DeepSeek 在第三层，先点「语言模型」分类。
+        composeRule.onNodeWithText("语言模型", substring = false).performClick()
         composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("角色 / 推理 / 备用模型", substring = false).performScrollTo().performClick()
 
@@ -588,6 +594,8 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithContentDescription("菜单").performClick()
         composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
         composeRule.onNodeWithText("模型管理").performClick()
+        // 第八轮第 2 项：DeepSeek 在第三层，先点「语言模型」分类。
+        composeRule.onNodeWithText("语言模型", substring = false).performClick()
         composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("角色 / 推理 / 备用模型", substring = false).performScrollTo().performClick()
 
