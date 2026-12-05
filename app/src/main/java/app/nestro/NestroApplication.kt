@@ -1195,6 +1195,7 @@ class NestroApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        app.nestro.phone.PhoneAgentCapsuleHost.init(this)
         applicationScope.launch {
             ensureBackupRestoreRecovered()
             // 改版第 c 步：自动备份开关默认开——启动时按开关状态排/取消每日一次的自动备份周期任务。
