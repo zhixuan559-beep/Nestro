@@ -19,6 +19,7 @@ import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -110,6 +111,13 @@ class MikaExecutionChainTest {
             return 1
         }
 
+        /** 假目标应用收到粘贴：直接记为已填入（不读系统剪贴板——测试进程无前台窗口，API 30 上读不到）。 */
+        override suspend fun pasteText(text: String): Boolean {
+            pressedKeys += KeyEvent.KEYCODE_PASTE
+            fieldText += text
+            return true
+        }
+
         override suspend fun execShell(command: String): String =
             if (command.contains("uiautomator")) dumpXml() else ""
 
@@ -126,9 +134,12 @@ class MikaExecutionChainTest {
         assertTrue(snapshot.contains("微信 [x=500,y=52]"))
         assertTrue(snapshot.contains("发送 [x=888,y=885]"))
 
-        // 点按：按精确文字点发送，落到按钮中心。
-        assertTrue(env.clickVisibleText("发送"))
-        assertEquals(listOf(888 to 885), channel.taps)
+        // 点按：按精确文字点输入框（非提交类目标），落到输入框中心。
+        assertTrue(env.clickVisibleText("消息输入框"))
+        assertEquals(listOf(370 to 885), channel.taps)
+
+        // “发送”是提交类操作，按既有风控（旧无障碍服务同款门禁）必须由用户本人确认，Agent 不可代点。
+        assertThrows(IllegalArgumentException::class.java) { env.clickVisibleText("发送") }
 
         // 输字（ASCII 路）：点输入框、清掉旧内容、注入、重新 dump 核验。
         assertTrue(env.setTextOnVisibleField("消息输入框", "hello"))
