@@ -8,35 +8,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Apps
-import androidx.compose.material.icons.outlined.Backup
-import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,218 +44,492 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import app.nestro.data.ArtifactStore
+import app.nestro.data.ExpertProfile
 import app.nestro.ui.theme.NestroTypeScale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
- * 改版第 c 步：资料页照设计图 03——浅灰底＋白色大圆角卡片，收纳助手相关的非对话功能：
- * 模型与用量、Agent、技能、应用、电话、电脑（虚拟屏）、自动化、文件，
- * 外加过渡期的最近对话/项目空间（抽屉「更多」组已撤到这里），一项不丢。
- * 第五轮补充五：资料页数据组按效果图补回记忆/自动备份/设置三行——只做入口行，
- * 点进设置里的对应页（记忆页、设置 › 记忆与备份、设置总页）；开关与管理本体仍在设置页，
- * 资料页不放。效果图顺序：自动化 / 记忆 / 它生成的文件 / 自动备份，设置单独成卡。
- * 第五轮 P2：分组小标题按效果图补回（模型/内容/数据，灰色小字）；单独的「名字」卡片已删——
- * 头卡就是名字入口，点它改名；改名入口在头卡，改完顶栏胶囊与抽屉同步变。
- * 计数全部取真数据（Agent/技能/自动化取内存态；文件数读产物库；应用数取已启用的 MCP 服务）；
- * 没有额度概念，不编「剩余百分比」——模型行只写当前模型名与已请求次数。
- * 资料卡头像显示当前形象（默认卡皮巴拉，用户在设置 › 虚拟形象里可换）。
+ * 第十轮第 3 项：资料页参数化为「某个 Agent 的资料页」——主助手与每个自建 Agent 同构，
+ * 只剩单 Agent 项（头像、吉祥物形象与大小、该 Agent 的模型与参数、角色/简介/分组/
+ * 挂载技能/启用），全局功能全部搬进设置栏，这里至多留一个跳设置页的入口行。
+ * 编辑弹窗的字段并入本页各行（点行开对应编辑器），字段一个不删。
+ * 「该 Agent 的模型」只选已配置模型（空 = 跟随全局），不在这里配 Key——
+ * Key 配置只在设置 › 模型，一个意思一个坑。
  */
 @Composable
 internal fun ProfilePage(
-    assistantName: String,
-    mascot: String,
-    modelSubtitle: String,
-    expertCount: Int,
-    skillCount: Int,
-    connectedAppCount: Int,
-    workflowCount: Int,
-    projectId: String,
-    onNavigate: (String) -> Unit,
+    agentName: String,
+    subtitle: String,
+    isMainAssistant: Boolean,
+    profile: ExpertProfile,
+    rolePrompt: String,
+    // 已配置模型选项：id（注册表模型 id） to 显示名；空列表 = 还没配置模型。
+    modelOptions: List<Pair<String, String>>,
+    modelValueLabel: String,
+    availableSkills: List<String>,
+    disabledSkills: Set<String>,
+    customImage: ImageBitmap?,
     onRename: (String) -> Unit,
-    // 改版第 f 步：用户上传的造型图优先于内置卡皮巴拉显示。
-    customImage: ImageBitmap? = null,
+    onProfileChange: (ExpertProfile) -> Unit,
+    onRolePromptChange: (String) -> Unit,
+    onUploadMascotImage: () -> Unit,
+    onFullscreenMascot: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
-    val context = LocalContext.current
-    var artifactCount by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(projectId) {
-        artifactCount = withContext(Dispatchers.IO) {
-            runCatching { ArtifactStore.list(context, projectId).size }.getOrNull()
-        }
+    // 当前打开的编辑器：rename/avatar/mascot/mascotSize/model/temperature/maxTokens/
+    // role/description/group/skills，null = 没开。
+    var editor by remember { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf("") }
+    var skillDraft by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    fun openEditor(key: String, initial: String = "") {
+        draft = initial
+        editor = key
     }
-    // 真机回归第 2 轮：改名入口放在资料页——点资料卡（头卡）弹改名框，改完即生效。
-    // 第五轮 P2：单独的「名字」卡片已删（效果图 03 里没有，头卡已有点名入口），改名只走头卡。
-    var showRenameDialog by remember { mutableStateOf(false) }
-    var renameDraft by remember { mutableStateOf("") }
-    if (showRenameDialog) {
-        AlertDialog(
-            onDismissRequest = { showRenameDialog = false },
-            title = { Text("给主助手改名") },
+
+    when (editor) {
+        "rename" -> ProfileTextEditorDialog(
+            title = if (isMainAssistant) "给主助手改名" else "给 Agent 改名",
+            label = "名字",
+            draft = draft,
+            testTag = "rename-field",
+            onDraftChange = { draft = it },
+            onDismiss = { editor = null },
+            onSave = {
+                val clean = draft.trim()
+                if (clean.isNotEmpty()) onRename(clean)
+                editor = null
+            }
+        )
+        "avatar" -> ProfileTextEditorDialog(
+            title = "头像",
+            label = "头像 Emoji",
+            draft = draft,
+            onDraftChange = { draft = it.take(8) },
+            onDismiss = { editor = null },
+            onSave = {
+                onProfileChange(profile.copy(avatar = draft.trim().ifBlank { "✦" }))
+                editor = null
+            }
+        )
+        "mascot" -> AlertDialog(
+            onDismissRequest = { editor = null },
+            title = { Text("吉祥物形象") },
             text = {
-                OutlinedTextField(
-                    value = renameDraft,
-                    onValueChange = { renameDraft = it },
-                    label = { Text("名字") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("rename-field")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ProfileChoiceRow(
+                        title = "卡皮巴拉",
+                        subtitle = "毛绒拟真 3D，默认形象",
+                        selected = profile.customMascotPath.isBlank() && profile.mascot == "capybara"
+                    ) {
+                        onProfileChange(profile.copy(mascot = "capybara", customMascotPath = ""))
+                        editor = null
+                    }
+                    ProfileChoiceRow(
+                        title = "无（只用头像）",
+                        subtitle = "顶栏只显示头像，不显示吉祥物",
+                        selected = profile.customMascotPath.isBlank() && profile.mascot.isBlank()
+                    ) {
+                        onProfileChange(profile.copy(mascot = "", customMascotPath = ""))
+                        editor = null
+                    }
+                    ProfileChoiceRow(
+                        title = "上传自己的造型图",
+                        subtitle = "用你自己的图当形象，享受同套状态动作；只存本机",
+                        selected = profile.customMascotPath.isNotBlank()
+                    ) {
+                        editor = null
+                        onUploadMascotImage()
+                    }
+                    if (profile.customMascotPath.isNotBlank()) {
+                        ProfileChoiceRow(
+                            title = "清除造型图",
+                            subtitle = "回到卡皮巴拉",
+                            selected = false
+                        ) {
+                            onProfileChange(profile.copy(mascot = "capybara", customMascotPath = ""))
+                            editor = null
+                        }
+                    }
+                    ProfileChoiceRow(
+                        title = "全屏看看",
+                        subtitle = "把虚拟形象放大到全屏，点按任意处关闭",
+                        selected = false
+                    ) {
+                        editor = null
+                        onFullscreenMascot()
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { editor = null }) { Text("取消") } }
+        )
+        "mascotSize" -> AlertDialog(
+            onDismissRequest = { editor = null },
+            title = { Text("吉祥物大小") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val current = MascotDisplaySize.fromStored(profile.mascotSize.ifBlank { null })
+                    MascotDisplaySize.values().forEach { option ->
+                        ProfileChoiceRow(
+                            title = option.title,
+                            subtitle = option.description,
+                            selected = current == option
+                        ) {
+                            onProfileChange(profile.copy(mascotSize = option.key))
+                            editor = null
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { editor = null }) { Text("取消") } }
+        )
+        "model" -> AlertDialog(
+            onDismissRequest = { editor = null },
+            title = { Text("该 Agent 的模型") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ProfileChoiceRow(
+                        title = "跟随全局",
+                        subtitle = "用设置 › 模型里的当前模型",
+                        selected = profile.modelProfileId.isBlank()
+                    ) {
+                        onProfileChange(profile.copy(modelProfileId = ""))
+                        editor = null
+                    }
+                    if (modelOptions.isEmpty()) {
+                        Text(
+                            "还没配置模型，先去设置 › 模型里配好，这里就能选了。",
+                            color = Muted,
+                            style = NestroTypeScale.secondary
+                        )
+                    }
+                    modelOptions.forEach { (id, label) ->
+                        ProfileChoiceRow(
+                            title = label,
+                            subtitle = "只给这个 Agent 用",
+                            selected = profile.modelProfileId == id
+                        ) {
+                            onProfileChange(profile.copy(modelProfileId = id))
+                            editor = null
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { editor = null }) { Text("取消") } }
+        )
+        "temperature" -> ProfileTextEditorDialog(
+            title = "Temperature",
+            label = "Temperature（留空使用模型默认）",
+            draft = draft,
+            keyboardType = KeyboardType.Decimal,
+            onDraftChange = { draft = it.take(8) },
+            onDismiss = { editor = null },
+            onSave = {
+                val parsed = draft.trim().takeIf { it.isNotBlank() }?.toDoubleOrNull()
+                if (draft.isBlank() || (parsed != null && parsed in 0.0..2.0)) {
+                    onProfileChange(profile.copy(temperature = parsed))
+                }
+                editor = null
+            }
+        )
+        "maxTokens" -> ProfileTextEditorDialog(
+            title = "最大输出 Token",
+            label = "最大输出 Token（留空使用模型默认）",
+            draft = draft,
+            keyboardType = KeyboardType.Number,
+            onDraftChange = { draft = it.filter(Char::isDigit).take(5) },
+            onDismiss = { editor = null },
+            onSave = {
+                val parsed = draft.trim().takeIf { it.isNotBlank() }?.toIntOrNull()
+                if (draft.isBlank() || (parsed != null && parsed in 1..32768)) {
+                    onProfileChange(profile.copy(maxTokens = parsed))
+                }
+                editor = null
+            }
+        )
+        "role" -> ProfileTextEditorDialog(
+            title = "角色与工作要求",
+            label = "Agent 角色与工作要求",
+            draft = draft,
+            minLines = 4,
+            onDraftChange = { draft = it },
+            onDismiss = { editor = null },
+            onSave = {
+                onRolePromptChange(draft.trim())
+                editor = null
+            }
+        )
+        "description" -> ProfileTextEditorDialog(
+            title = "简介",
+            label = "Agent 简介",
+            draft = draft,
+            minLines = 2,
+            onDraftChange = { draft = it.take(300) },
+            onDismiss = { editor = null },
+            onSave = {
+                onProfileChange(profile.copy(description = draft.trim()))
+                editor = null
+            }
+        )
+        "group" -> ProfileTextEditorDialog(
+            title = "分组",
+            label = "分组",
+            draft = draft,
+            onDraftChange = { draft = it.take(30) },
+            onDismiss = { editor = null },
+            onSave = {
+                onProfileChange(profile.copy(group = draft.trim().ifBlank { "默认" }))
+                editor = null
+            }
+        )
+        "skills" -> AlertDialog(
+            onDismissRequest = { editor = null },
+            title = { Text("挂载技能") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("仅启用技能可新挂载", color = Muted, style = NestroTypeScale.secondary)
+                    if (availableSkills.isEmpty()) {
+                        Text("还没有技能，先去设置 › Agent 与能力 › 技能里建。", color = Muted, style = NestroTypeScale.secondary)
+                    }
+                    availableSkills.forEach { skillName ->
+                        val attached = skillName in skillDraft
+                        val disabled = skillName in disabledSkills
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = attached,
+                                enabled = !disabled || attached,
+                                onCheckedChange = { checked ->
+                                    skillDraft = if (checked) skillDraft + skillName else skillDraft - skillName
+                                }
+                            )
+                            Text(
+                                skillName + if (disabled) "（已停用，执行时跳过）" else "",
+                                color = if (disabled) Muted else Ink
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val clean = renameDraft.trim()
-                    if (clean.isNotEmpty()) onRename(clean)
-                    showRenameDialog = false
+                    onProfileChange(profile.copy(skillNames = skillDraft.toList()))
+                    editor = null
                 }) { Text("保存") }
             },
-            dismissButton = {
-                TextButton(onClick = { showRenameDialog = false }) { Text("取消") }
-            }
+            dismissButton = { TextButton(onClick = { editor = null }) { Text("取消") } }
         )
     }
+
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // 资料卡：头像是当前形象（默认卡皮巴拉），点它改主助手的名字。
-        // 第五轮 P2：头卡就是名字入口（原「名字」卡片已删）；Agent 页改走下面「内容」组的「Agent」行。
+        // 头卡：头像是这个 Agent 的形象，点它改这个 Agent 的名字。
         Surface(
-            onClick = {
-                renameDraft = assistantName
-                showRenameDialog = true
-            },
+            onClick = { openEditor("rename", agentName) },
             color = Card,
             shape = RoundedCornerShape(12.dp),
             shadowElevation = 1.dp,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "主助手资料" }
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = if (isMainAssistant) "主助手资料" else "$agentName 资料"
+            }
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                MascotAvatar(mascot = mascot, avatar = "✦", name = assistantName, size = 54.dp, customImage = customImage)
+                MascotAvatar(
+                    mascot = profile.mascot,
+                    avatar = profile.avatar,
+                    name = agentName,
+                    size = 54.dp,
+                    customImage = customImage
+                )
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        assistantName,
-                        color = Ink,
-                        style = NestroTypeScale.pageTitle
-                    )
-                    Text("你的主助手 · 本机运行", color = Muted, style = NestroTypeScale.secondary)
+                    Text(agentName, color = Ink, style = NestroTypeScale.pageTitle)
+                    Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
                 }
                 Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
             }
+        }
+        ProfileGroupLabel("形象")
+        ProfileCard {
+            ProfileRow(
+                icon = Icons.Outlined.Person,
+                title = "头像",
+                value = profile.avatar,
+                onClick = { openEditor("avatar", profile.avatar) }
+            )
+            ProfileDivider()
+            ProfileRow(
+                icon = Icons.Outlined.Pets,
+                title = "吉祥物形象",
+                value = when {
+                    profile.customMascotPath.isNotBlank() -> "已上传造型"
+                    profile.mascot == "capybara" -> "卡皮巴拉"
+                    else -> "无"
+                },
+                onClick = { openEditor("mascot") }
+            )
+            ProfileDivider()
+            ProfileRow(
+                icon = Icons.Outlined.Palette,
+                title = "吉祥物大小",
+                value = MascotDisplaySize.fromStored(profile.mascotSize.ifBlank { null }).title,
+                onClick = { openEditor("mascotSize") }
+            )
         }
         ProfileGroupLabel("模型")
         ProfileCard {
             ProfileRow(
                 icon = Icons.Outlined.Psychology,
-                title = "模型与用量",
-                value = modelSubtitle,
-                onClick = { onNavigate("models") }
+                title = "该 Agent 的模型",
+                value = modelValueLabel,
+                onClick = { openEditor("model") }
+            )
+            ProfileDivider()
+            ProfileRow(
+                icon = Icons.Outlined.Tune,
+                title = "Temperature",
+                value = profile.temperature?.toString() ?: "模型默认",
+                onClick = { openEditor("temperature", profile.temperature?.toString().orEmpty()) }
+            )
+            ProfileDivider()
+            ProfileRow(
+                icon = Icons.Outlined.Tune,
+                title = "最大输出 Token",
+                value = profile.maxTokens?.toString() ?: "模型默认",
+                onClick = { openEditor("maxTokens", profile.maxTokens?.toString().orEmpty()) }
             )
         }
-        ProfileGroupLabel("内容")
+        ProfileGroupLabel("工作方式")
         ProfileCard {
             ProfileRow(
-                icon = Icons.Outlined.Person,
-                title = "Agent",
-                value = "$expertCount 位",
-                onClick = { onNavigate("experts") }
+                icon = Icons.Outlined.Description,
+                title = "角色与工作要求",
+                value = if (rolePrompt.isBlank()) "未设置" else "已设置",
+                onClick = { openEditor("role", rolePrompt) }
+            )
+            ProfileDivider()
+            ProfileRow(
+                icon = Icons.Outlined.Description,
+                title = "简介",
+                value = profile.description.ifBlank { "未设置" },
+                onClick = { openEditor("description", profile.description) }
+            )
+            ProfileDivider()
+            ProfileRow(
+                icon = Icons.Outlined.Group,
+                title = "分组",
+                value = profile.group,
+                onClick = { openEditor("group", profile.group) }
             )
             ProfileDivider()
             ProfileRow(
                 icon = Icons.Outlined.Extension,
-                title = "技能",
-                value = "$skillCount 个",
-                onClick = { onNavigate("skills") }
+                title = "挂载技能",
+                value = "${profile.skillNames.size} 个",
+                onClick = {
+                    skillDraft = profile.skillNames.toSet()
+                    openEditor("skills")
+                }
             )
             ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Apps,
-                title = "应用",
-                value = if (connectedAppCount > 0) "已连接 $connectedAppCount 个" else "尚未连接",
-                onClick = { onNavigate("tools") }
-            )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Call,
-                title = "电话",
-                value = "AI 语音通话",
-                onClick = { onNavigate("voice") }
-            )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Computer,
-                title = "电脑（虚拟屏）",
-                value = null,
-                onClick = { onNavigate("phone-agent") }
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(13.dp)
+            ) {
+                Icon(Icons.Outlined.Person, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                Text("启用", color = Ink, style = NestroTypeScale.rowTitle, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = profile.enabled,
+                    onCheckedChange = { onProfileChange(profile.copy(enabled = it)) },
+                    modifier = Modifier.semantics { contentDescription = "启用开关" }
+                )
+            }
         }
-        ProfileGroupLabel("数据")
-        ProfileCard {
-            ProfileRow(
-                icon = Icons.Outlined.Schedule,
-                title = "自动化",
-                value = "$workflowCount 个",
-                onClick = { onNavigate("workflows") }
-            )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Storage,
-                title = "记忆",
-                value = null,
-                onClick = { onNavigate("memory") }
-            )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Folder,
-                title = "它生成的文件",
-                value = artifactCount?.let { "$it 个" },
-                onClick = { onNavigate("artifacts") }
-            )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Backup,
-                title = "自动备份",
-                value = null,
-                onClick = { onNavigate("settings-backup") }
-            )
-        }
+        // 唯一保留的全局入口行：全局功能都在设置栏。
         ProfileCard {
             ProfileRow(
                 icon = Icons.Outlined.Settings,
                 title = "设置",
                 value = null,
-                onClick = { onNavigate("settings") }
-            )
-        }
-        ProfileCard {
-            ProfileRow(
-                icon = Icons.Outlined.History,
-                title = "最近对话",
-                value = null,
-                onClick = { onNavigate("conversations") }
-            )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.GridView,
-                title = "项目空间",
-                value = null,
-                onClick = { onNavigate("spaces") }
+                onClick = onOpenSettings
             )
         }
         Spacer(Modifier.height(4.dp))
     }
 }
 
-/** 资料页的灰色分组小标题（设计图 03：模型/内容/数据），与设置页 SettingsGroupLabel 同款式。 */
+/** 资料页行编辑器的单文本框弹窗（改名/头像/参数/角色/简介/分组共用）。 */
+@Composable
+private fun ProfileTextEditorDialog(
+    title: String,
+    label: String,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+    testTag: String? = null,
+    minLines: Int = 1,
+    keyboardType: KeyboardType = KeyboardType.Text,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                label = { Text(label) },
+                singleLine = minLines == 1,
+                minLines = minLines,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                modifier = Modifier.fillMaxWidth().then(
+                    if (testTag != null) Modifier.testTag(testTag) else Modifier
+                )
+            )
+        },
+        confirmButton = { TextButton(onClick = onSave) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+/** 编辑器里的选项行：标题＋说明＋已选标记，整行可点。 */
+@Composable
+private fun ProfileChoiceRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = if (selected) Card2 else Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Ink, style = NestroTypeScale.rowTitle)
+                Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
+            }
+            if (selected) Text("已选", color = Mint, style = NestroTypeScale.value)
+        }
+    }
+}
+
+/** 资料页的灰色分组小标题（形象/模型/工作方式），与设置页 SettingsGroupLabel 同款式。 */
 @Composable
 private fun ProfileGroupLabel(text: String) {
     Text(
@@ -267,7 +540,7 @@ private fun ProfileGroupLabel(text: String) {
     )
 }
 
-/** 资料页的白色大圆角卡片（第五轮第 7 项：效果图实测圆角约 12px，22dp 过圆）。 */
+/** 资料页的白色大圆角卡片。 */
 @Composable
 private fun ProfileCard(content: @Composable () -> Unit) {
     Surface(
@@ -304,7 +577,7 @@ private fun ProfileRow(icon: ImageVector, title: String, value: String?, onClick
                 modifier = Modifier.weight(1f)
             )
             if (value != null) {
-                Text(value, color = Muted, style = NestroTypeScale.value)
+                Text(value, color = Muted, style = NestroTypeScale.value, maxLines = 1)
             }
             Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
         }

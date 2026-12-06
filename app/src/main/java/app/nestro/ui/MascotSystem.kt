@@ -34,6 +34,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nestro.R
+import app.nestro.data.ExpertProfile
+import app.nestro.data.ExpertProfileCodec
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -96,6 +98,35 @@ fun loadCustomMascotPath(prefs: SharedPreferences): String? =
 fun saveCustomMascotPath(prefs: SharedPreferences, path: String?) {
     if (path.isNullOrBlank()) prefs.edit().remove(MASCOT_CUSTOM_PATH_PREF_KEY).apply()
     else prefs.edit().putString(MASCOT_CUSTOM_PATH_PREF_KEY, path).apply()
+}
+
+/**
+ * 第十轮第 3 项：主助手与自建 Agent 同构——主助手的单 Agent 设置（头像、吉祥物形象与大小、
+ * 造型图、该 Agent 的模型等）存同一套 ExpertProfile 结构，只是单独一个保留 id 的等价记录，
+ * 不混进 experts 名单。首次读时把旧全局偏好（大小/造型图）迁进来，旧键保留不删；
+ * 之后每次保存都把大小/造型图镜像回旧键，防回退丢设置。
+ */
+const val MAIN_ASSISTANT_PROFILE_PREF_KEY = "main_assistant_profile_v1"
+const val MAIN_ASSISTANT_PROFILE_ID = "__main_assistant__"
+
+fun loadMainAssistantProfile(prefs: SharedPreferences): ExpertProfile {
+    val stored = ExpertProfileCodec.decode(prefs.getString(MAIN_ASSISTANT_PROFILE_PREF_KEY, "") ?: "")
+    stored[MAIN_ASSISTANT_PROFILE_ID]?.let { return it }
+    val migrated = ExpertProfile(
+        mascotSize = loadMascotDisplaySize(prefs).key,
+        customMascotPath = loadCustomMascotPath(prefs).orEmpty()
+    )
+    saveMainAssistantProfile(prefs, migrated)
+    return migrated
+}
+
+fun saveMainAssistantProfile(prefs: SharedPreferences, profile: ExpertProfile) {
+    prefs.edit()
+        .putString(MAIN_ASSISTANT_PROFILE_PREF_KEY, ExpertProfileCodec.encode(mapOf(MAIN_ASSISTANT_PROFILE_ID to profile)))
+        .apply()
+    // 镜像回旧全局键：旧版本回退时大小/造型图仍在。
+    saveMascotDisplaySize(prefs, MascotDisplaySize.fromStored(profile.mascotSize.ifBlank { null }))
+    saveCustomMascotPath(prefs, profile.customMascotPath.ifBlank { null })
 }
 
 /** 读用户上传的造型图（内部存储文件）；读不到返回 null，调用方回落到内置卡皮巴拉。 */

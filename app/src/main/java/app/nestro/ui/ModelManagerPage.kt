@@ -19,11 +19,16 @@ import app.nestro.media.MediaIntelligenceRegistry
 import app.nestro.media.OpenAiCompatibleMediaIntelligenceProvider
 import app.nestro.media.VideoProviderAdapter
 import app.nestro.media.VideoProviderPresetCatalog
+import app.nestro.media.ImageGenerationAdapterFactory
+import app.nestro.media.ImageProviderConfig
+import app.nestro.media.ImageProviderConfigStore
+import app.nestro.media.ImageProviderPresetCatalog
 import app.nestro.speech.SpeechPresetAdapter
 import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfig
 import app.nestro.speech.SpeechProviderConfigStore
 import app.nestro.speech.SpeechProviderPresetCatalog
+import app.nestro.speech.SpeechProviderFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -75,8 +80,8 @@ internal fun ModelManager(
     onDeleteRegistryModel: (String) -> Unit,
     onActivateRegistryModel: (String) -> Unit,
     onTestConnection: suspend (ModelConfig) -> String,
-    onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String) -> String =
-        { baseUrl, apiKey, path -> ModelConnectionService().testEndpoint(baseUrl, apiKey, path) },
+    onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String, headers: Map<String, String>) -> String =
+        { baseUrl, apiKey, path, headers -> ModelConnectionService().testEndpoint(baseUrl, apiKey, path, headers) },
     onDiscoverModels: suspend (ModelProvider, String) -> List<String>,
     onBack: () -> Unit = {}
 ) {
@@ -122,8 +127,8 @@ internal fun ModelManager(
     // 改版第 c 步续（设计图 04）：第一层只问服务商＋Key＋用量，工程参数沉「高级设置」。
     var showAdvanced by remember { mutableStateOf(false) }
     // 第三轮第 5 项（效果图 15/16）＋第八轮第 2 项（三层结构）：
-    // keyPage：null = 第一层分类列表；"category:<language|voice|video>" = 第二层某一类；
-    // "provider:<id>" = 语言服务商 Key 页；"voice-preset:<id>" / "video-preset:<id>" = 语音/视频预置 Key 页；
+    // keyPage：null = 第一层分类列表；"category:<language|voice|video|image>" = 第二层某一类；
+    // "provider:<id>" = 语言服务商 Key 页；"voice-preset:<id>" / "video-preset:<id>" / "image-preset:<id>" = 预置 Key 页；
     // "voice" / "video" = 语音/视频手动配置页（高级入口，不占主路径）。
     var keyPage by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = showAdvanced || keyPage != null) {
@@ -156,17 +161,29 @@ internal fun ModelManager(
                 onOpenVideoManual = { keyPage = "video" },
                 onBack = { keyPage = null }
             )
+            keyPage == "category:image" -> ImageCategoryPage(
+                onOpenImagePreset = { presetId -> keyPage = "image-preset:$presetId" },
+                onBack = { keyPage = null }
+            )
             keyPage == "voice" -> VoiceProviderKeyPage(onBack = { keyPage = "category:voice" })
             keyPage == "video" -> VideoProviderKeyPage(onBack = { keyPage = "category:video" })
             keyPage!!.startsWith("voice-preset:") -> VoicePresetKeyPage(
                 presetId = keyPage!!.removePrefix("voice-preset:"),
                 onTestEndpoint = onTestEndpoint,
+                // 第十轮第 2 项：DeepSeek 一个 Key 串起语言+语音——语言类已存的 Key 直接带过来。
+                languageDeepSeekKey = registry.providers.firstOrNull { it.presetId == "deepseek" }
+                    ?.let { provider -> registry.apiKeys.firstOrNull { it.providerId == provider.id && it.enabled } }
+                    ?.let { loadApiKey(it.id) }.orEmpty(),
                 onBack = { keyPage = "category:voice" }
             )
             keyPage!!.startsWith("video-preset:") -> VideoPresetKeyPage(
                 presetId = keyPage!!.removePrefix("video-preset:"),
                 onTestEndpoint = onTestEndpoint,
                 onBack = { keyPage = "category:video" }
+            )
+            keyPage!!.startsWith("image-preset:") -> ImagePresetKeyPage(
+                presetId = keyPage!!.removePrefix("image-preset:"),
+                onBack = { keyPage = "category:image" }
             )
             keyPage!!.startsWith("provider:") -> ProviderKeyPage(
                 providerId = keyPage!!.removePrefix("provider:"),
@@ -714,9 +731,9 @@ internal fun ModelManager(
 }
 
 /**
- * 第八轮第 2 项（三层结构）：模型页第二层——只剩三个大类＋自定义。
+ * 第八轮第 2 项（三层结构）＋第十轮第 2 项（图片类新增）：模型页第二层——四个大类＋自定义。
  * 设置（第一层）→ 模型（本页）→ 点进某一类是第三层预置厂家列表；
- * 选厂家后只填 Key。语言、语音、视频都在这里管，自定义服务商收进高级设置。
+ * 选厂家后只填 Key。语言、语音、视频、图片都在这里管，自定义服务商收进高级设置。
  */
 @Composable
 private fun ModelManagerFirstLayer(
@@ -735,7 +752,11 @@ private fun ModelManagerFirstLayer(
             store.read() != null
     }
     val videoConfigured = remember(context) {
-        MediaProviderConfigStore(context).read()?.videoGenerationModel?.isNotBlank() == true
+        MediaProviderConfigStore(context).list().any { it.videoGenerationModel.isNotBlank() }
+    }
+    // 图片独立槽位（不进媒体单 active 池），配图片不会顶掉视频的已配置状态。
+    val imageConfigured = remember(context) {
+        ImageProviderConfigStore(context).read() != null
     }
 
     fun isConnected(presetId: String): Boolean {
@@ -757,7 +778,7 @@ private fun ModelManagerFirstLayer(
             modifier = Modifier.padding(start = 2.dp)
         )
         Text(
-            "语言、语音、视频三类都在这里管；点进一类，选厂家、只填 Key",
+            "语言、语音、视频、图片四类都在这里管；点进一类，选厂家、只填 Key",
             color = Muted,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(start = 2.dp)
@@ -784,6 +805,13 @@ private fun ModelManagerFirstLayer(
                 title = "视频模型",
                 value = if (videoConfigured) "视频生成 · 已配置" else "视频生成 · 未配置",
                 onClick = { onOpenCategory("video") }
+            )
+            HorizontalDivider(color = Line)
+            ModelIconRow(
+                icon = Icons.Outlined.Image,
+                title = "图片模型",
+                value = if (imageConfigured) "图片生成 · 已配置" else "图片生成 · 未配置",
+                onClick = { onOpenCategory("image") }
             )
         }
         Text("自定义", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
@@ -973,7 +1001,7 @@ private fun VideoCategoryPage(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val savedVideo = remember(context) { MediaProviderConfigStore(context).read() }
+    val savedVideos = remember(context) { MediaProviderConfigStore(context).list() }
 
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
@@ -997,8 +1025,9 @@ private fun VideoCategoryPage(
         ModelGroupCard {
             VideoProviderPresetCatalog.all.forEachIndexed { index, preset ->
                 if (index > 0) HorizontalDivider(color = Line)
-                val configured = savedVideo?.providerId == preset.id &&
-                    savedVideo.videoGenerationModel.isNotBlank()
+                val configured = savedVideos.any {
+                    it.providerId == preset.id && it.videoGenerationModel.isNotBlank()
+                }
                 ModelIconRow(
                     icon = Icons.Outlined.Movie,
                     title = preset.displayName,
@@ -1023,12 +1052,13 @@ private fun VideoCategoryPage(
 /**
  * 第八轮第 2 项：语音预置厂家 Key 页——地址与模型已预填，只填 Key。
  * ASR 与 TTS 各存各的分槽、各用各的 Key，全局生效；实时通话仍走旧单份配置。
- * 测试入口发一次最小只读探测（GET 模型列表），不创建任务、不花钱。
+ * 测试入口发一条真实最小请求（合成一句/识别半秒静音），费用极小。
  */
 @Composable
 private fun VoicePresetKeyPage(
     presetId: String,
-    onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String) -> String,
+    onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String, headers: Map<String, String>) -> String,
+    languageDeepSeekKey: String = "",
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1057,7 +1087,14 @@ private fun VoicePresetKeyPage(
         return
     }
 
+    val reuseLanguageKey = if (preset.adapter == SpeechPresetAdapter.DEEPSEEK_NATIVE) languageDeepSeekKey else ""
+
     fun saveVoicePresetKey() {
+        if (!editingKey && !configured && reuseLanguageKey.isNotBlank()) {
+            // 一个 Key 串起语言+语音：语言类已存 DeepSeek Key，点保存直接开通，不用再填一遍。
+            apiKeyDraft = reuseLanguageKey
+            editingKey = true
+        }
         if (!editingKey) {
             apiKeyDraft = ""
             message = ""
@@ -1074,7 +1111,11 @@ private fun VoicePresetKeyPage(
             store.saveSlot(
                 preset.kind,
                 SpeechProviderConfig(
-                    providerId = if (preset.adapter == SpeechPresetAdapter.DASHSCOPE_NATIVE) "dashscope-native" else "openai-compatible",
+                    providerId = when (preset.adapter) {
+                        SpeechPresetAdapter.DASHSCOPE_NATIVE -> "dashscope-native"
+                        SpeechPresetAdapter.DEEPSEEK_NATIVE -> "deepseek-native"
+                        SpeechPresetAdapter.OPENAI_COMPATIBLE -> "openai-compatible"
+                    },
                     baseUrl = preset.baseUrl,
                     apiKey = key,
                     model = "",
@@ -1113,6 +1154,13 @@ private fun VoicePresetKeyPage(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(start = 2.dp)
             )
+            if (reuseLanguageKey.isNotBlank() && !configured) {
+                Text(
+                    "检测到语言模型里已保存 DeepSeek Key，点下方保存就能直接开通语音，不用再填一遍。",
+                    color = Mint, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(start = 2.dp)
+                )
+            }
             Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Text(
@@ -1168,7 +1216,10 @@ private fun VoicePresetKeyPage(
             Text("测试", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("点一下就知道通不通；只发一次最小探测，不创建任务、不花钱。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "点一下发一条真实最小请求验 Key、模型与音色（合成一句「你好」或识别半秒静音），费用极小。",
+                        color = Muted, style = MaterialTheme.typography.bodySmall
+                    )
                     OutlinedButton(
                         onClick = {
                             if (savedKey.isBlank()) {
@@ -1178,11 +1229,7 @@ private fun VoicePresetKeyPage(
                             testing = true
                             testResult = "测试中…"
                             scope.launch {
-                                testResult = onTestEndpoint(
-                                    preset.baseUrl,
-                                    savedKey,
-                                    SpeechProviderPresetCatalog.probePath(preset.adapter)
-                                )
+                                testResult = testSpeechPreset(preset, savedKey)
                                 testing = false
                             }
                         },
@@ -1235,6 +1282,60 @@ private fun VoicePresetKeyPage(
     }
 }
 
+/** 第十轮第 2 项：语音真实最小测试（全部厂家）——TTS 合成一句「你好」，ASR 识别半秒静音 WAV。 */
+private suspend fun testSpeechPreset(
+    preset: app.nestro.speech.SpeechProviderPreset,
+    apiKey: String
+): String {
+    val config = SpeechProviderConfig(
+        providerId = when (preset.adapter) {
+            SpeechPresetAdapter.DASHSCOPE_NATIVE -> "dashscope-native"
+            SpeechPresetAdapter.DEEPSEEK_NATIVE -> "deepseek-native"
+            SpeechPresetAdapter.OPENAI_COMPATIBLE -> "openai-compatible"
+        },
+        baseUrl = preset.baseUrl,
+        apiKey = apiKey,
+        model = preset.model,
+        voice = preset.voice,
+        inputModel = preset.model,
+        outputModel = preset.model,
+        presetId = preset.id
+    )
+    return runCatching {
+        if (preset.kind == SpeechPresetKind.TTS) {
+            val audio = SpeechProviderFactory.outputProvider(config).synthesize("你好", config)
+            check(audio.bytes.isNotEmpty()) { "语音服务返回了空音频" }
+            "连接成功，已真实合成一句「你好」"
+        } else {
+            SpeechProviderFactory.inputProvider(config)
+                .transcribe(silentWav16kHalfSecond(), "audio/wav", config)
+            "连接成功，识别服务正常"
+        }
+    }.getOrElse { error ->
+        val message = error.message.orEmpty()
+        when {
+            message.contains("未返回识别文本") -> "连接成功（静音测试无识别文本，Key 与服务正常）"
+            message.isBlank() || message.contains("HTTP") ->
+                ModelConnectionService.humanizeTestError(error)
+            else -> message
+        }
+    }
+}
+
+/** 16 kHz 单声道 PCM16、半秒静音 WAV，与现有录音同格式。 */
+private fun silentWav16kHalfSecond(): ByteArray {
+    val sampleRate = 16_000
+    val dataSize = sampleRate / 2 * 2
+    val out = java.io.ByteArrayOutputStream(44 + dataSize)
+    fun writeIntLe(value: Int) { repeat(4) { out.write((value shr (it * 8)) and 0xff) } }
+    fun writeShortLe(value: Int) { repeat(2) { out.write((value shr (it * 8)) and 0xff) } }
+    out.write("RIFF".toByteArray()); writeIntLe(36 + dataSize); out.write("WAVE".toByteArray())
+    out.write("fmt ".toByteArray()); writeIntLe(16); writeShortLe(1); writeShortLe(1)
+    writeIntLe(sampleRate); writeIntLe(sampleRate * 2); writeShortLe(2); writeShortLe(16)
+    out.write("data".toByteArray()); writeIntLe(dataSize); out.write(ByteArray(dataSize))
+    return out.toByteArray()
+}
+
 /**
  * 第八轮第 2 项：视频预置厂家 Key 页——地址与模型已预填，只填 Key。
  * 保存时把厂家原生任务路径一并写入配置；视频生成走原生适配分支（第 ④ 步），
@@ -1243,14 +1344,14 @@ private fun VoicePresetKeyPage(
 @Composable
 private fun VideoPresetKeyPage(
     presetId: String,
-    onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String) -> String,
+    onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String, headers: Map<String, String>) -> String,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val preset = VideoProviderPresetCatalog.byId(presetId)
     val store = remember(context) { MediaProviderConfigStore(context) }
     val scope = rememberCoroutineScope()
-    val saved = remember(context) { store.read()?.takeIf { it.providerId == presetId } }
+    val saved = remember(context) { store.read(presetId) }
     var selectedModel by remember { mutableStateOf(saved?.videoGenerationModel?.takeIf { it.isNotBlank() } ?: preset?.suggestedModels?.firstOrNull().orEmpty()) }
     var editingKey by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf("") }
@@ -1273,9 +1374,9 @@ private fun VideoPresetKeyPage(
         return
     }
 
-    // 测试探针（只读，不创建任务）：Ark 查模型列表（Ark 没有任务列表接口）；
-    // 百炼查可部署模型列表。路径见 VideoProviderPresetCatalog.probePath。
+    // 测试探针（只读，不创建任务）：各家路径/额外头见 VideoProviderPresetCatalog。
     val probePath = VideoProviderPresetCatalog.probePath(preset.adapter)
+    val probeHeaders = VideoProviderPresetCatalog.probeHeaders(preset.adapter)
 
     fun saveVideoPresetKey() {
         if (!editingKey) {
@@ -1307,6 +1408,23 @@ private fun VideoPresetKeyPage(
                 "api/v1/services/aigc/video-generation/video-synthesis",
                 "api/v1/tasks/{job_id}",
                 "output.task_id", "output.task_status", "output.video_url"
+            )
+            VideoProviderAdapter.MINIMAX_HAILUO -> listOf(
+                "v2/video_generation",
+                "v2/query/video_generation/{job_id}",
+                "task_id", "task.status", "task.content.url"
+            )
+            VideoProviderAdapter.RUNWAY -> listOf(
+                "text_to_video",
+                "tasks/{job_id}",
+                "id", "status", "output"
+            )
+            VideoProviderAdapter.SILICONFLOW_WAN -> listOf(
+                "video/submit",
+                // 真实轮询是 POST video/status + body requestId（适配器处理）；
+                // 元数据路径须含 {job_id} 占位以满足配置校验。
+                "video/status/{job_id}",
+                "requestId", "status", "results.videos.url"
             )
         }
         val config = (store.read() ?: MediaProviderConfig(
@@ -1431,7 +1549,10 @@ private fun VideoPresetKeyPage(
             Text("测试", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("点一下就知道通不通；只发一次最小探测，不创建任务、不花钱。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "测试只验 Key 是否可用，不生成视频、不花钱（真生成要花钱且要等几分钟，不适合做测试）。",
+                        color = Muted, style = MaterialTheme.typography.bodySmall
+                    )
                     OutlinedButton(
                         onClick = {
                             if (savedKey.isBlank()) {
@@ -1441,7 +1562,7 @@ private fun VideoPresetKeyPage(
                             testing = true
                             testResult = "测试中…"
                             scope.launch {
-                                testResult = onTestEndpoint(preset.baseUrl, savedKey, probePath)
+                                testResult = onTestEndpoint(preset.baseUrl, savedKey, probePath, probeHeaders)
                                 testing = false
                             }
                         },
@@ -1463,6 +1584,293 @@ private fun VideoPresetKeyPage(
             Spacer(Modifier.height(4.dp))
         }
         KeyPageBottomBar(onSave = { saveVideoPresetKey() })
+    }
+}
+
+/**
+ * 第十轮第 2 项：图片模型分类页（第三层）——预置厂家列表，与视频类同构。
+ * 配置存独立槽位（ImageProviderConfigStore），不进媒体单 active 池，不顶掉视频。
+ */
+@Composable
+private fun ImageCategoryPage(
+    onOpenImagePreset: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val savedImage = remember(context) { ImageProviderConfigStore(context).read() }
+
+    Column(
+        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
+        Text(
+            "图片模型",
+            color = Ink,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.padding(start = 2.dp)
+        )
+        Text(
+            "点哪个厂家，进哪个的 Key 页；地址和模型都已预配好，只填 Key",
+            color = Muted,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(start = 2.dp)
+        )
+        Text("服务商", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        ModelGroupCard {
+            ImageProviderPresetCatalog.all.forEachIndexed { index, preset ->
+                if (index > 0) HorizontalDivider(color = Line)
+                val configured = savedImage?.presetId == preset.id
+                ModelIconRow(
+                    icon = Icons.Outlined.Image,
+                    title = preset.displayName,
+                    value = if (configured) "已配置 · Key 已填" else "未配置",
+                    onClick = { onOpenImagePreset(preset.id) }
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+    }
+}
+
+/**
+ * 第十轮第 2 项：图片预置厂家 Key 页——地址与模型已预填，只填 Key。
+ * 保存进图片独立槽位；测试入口真实生成一张小图（费用极小，文案如实注明）。
+ */
+@Composable
+private fun ImagePresetKeyPage(
+    presetId: String,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val preset = ImageProviderPresetCatalog.byId(presetId)
+    val store = remember(context) { ImageProviderConfigStore(context) }
+    val scope = rememberCoroutineScope()
+    val saved = remember(context) { store.read()?.takeIf { it.presetId == presetId } }
+    var selectedModel by remember {
+        mutableStateOf(saved?.model?.takeIf { it.isNotBlank() } ?: preset?.suggestedModels?.firstOrNull().orEmpty())
+    }
+    var editingKey by remember { mutableStateOf(false) }
+    var apiKeyDraft by remember { mutableStateOf("") }
+    var savedKey by remember { mutableStateOf(saved?.apiKey.orEmpty()) }
+    var configured by remember { mutableStateOf(savedKey.isNotBlank()) }
+    var message by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    if (preset == null) {
+        Column(
+            Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("‹ 返回图片模型", color = Mint) }
+            Text("预置厂家不存在", color = Ink, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Text("请返回图片模型列表重试。", color = Muted)
+        }
+        return
+    }
+
+    fun saveImagePresetKey() {
+        if (!editingKey) {
+            apiKeyDraft = ""
+            message = ""
+            testResult = ""
+            editingKey = true
+            return
+        }
+        val key = apiKeyDraft.trim()
+        if (key.isBlank()) {
+            message = "请填写 API Key"
+            return
+        }
+        if (selectedModel.isBlank()) {
+            message = "请先选一个图片模型"
+            return
+        }
+        runCatching {
+            store.save(
+                ImageProviderConfig(
+                    presetId = preset.id,
+                    displayName = preset.displayName,
+                    baseUrl = preset.baseUrl,
+                    apiKey = key,
+                    model = selectedModel
+                )
+            )
+        }.onSuccess {
+            savedKey = key
+            apiKeyDraft = ""
+            editingKey = false
+            configured = true
+            message = "已保存"
+        }.onFailure {
+            message = "保存失败，请重试"
+        }
+    }
+
+    Column(Modifier.fillMaxSize().background(Card2)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            TextButton(onClick = onBack) { Text("‹ 返回图片模型", color = Mint) }
+            Text(
+                preset.displayName,
+                color = Ink,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text(
+                preset.description,
+                color = Muted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 2.dp)
+            )
+            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            ModelGroupCard {
+                Text(
+                    preset.baseUrl,
+                    color = Ink,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.5.dp)
+                )
+            }
+            Text("图片模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            ModelGroupCard {
+                preset.suggestedModels.forEachIndexed { index, code ->
+                    if (index > 0) HorizontalDivider(color = Line)
+                    Surface(
+                        onClick = { selectedModel = code },
+                        color = Card,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(13.dp)
+                        ) {
+                            RadioCircle(selected = code == selectedModel)
+                            Text(
+                                code,
+                                color = Ink,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                if (code == selectedModel) "当前使用" else "点按选择",
+                                color = if (code == selectedModel) Ink else Muted,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            KeyBoxRow(
+                maskedKey = maskApiKey(savedKey),
+                stateText = if (configured) "已保存" else "未配置",
+                onClick = {
+                    if (!editingKey) {
+                        apiKeyDraft = ""
+                        message = ""
+                        testResult = ""
+                    }
+                    editingKey = !editingKey
+                }
+            )
+            if (editingKey) {
+                ModelGroupCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            apiKeyDraft,
+                            { apiKeyDraft = it.take(4096) },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("API Key 密钥") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true
+                        )
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            Text("测试", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            ModelGroupCard {
+                Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "点一下会真实生成一张小图验 Key 与模型，费用极小。",
+                        color = Muted, style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            if (savedKey.isBlank()) {
+                                testResult = "请先保存 API Key，再测试"
+                                return@OutlinedButton
+                            }
+                            testing = true
+                            testResult = "测试中…"
+                            scope.launch {
+                                testResult = ImageGenerationAdapterFactory.testConnection(
+                                    ImageProviderConfig(
+                                        presetId = preset.id,
+                                        displayName = preset.displayName,
+                                        baseUrl = preset.baseUrl,
+                                        apiKey = savedKey,
+                                        model = selectedModel
+                                    )
+                                )
+                                testing = false
+                            }
+                        },
+                        enabled = !testing,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (testing) "测试中…" else "测试连接") }
+                    if (testResult.isNotBlank()) {
+                        Text(
+                            testResult,
+                            color = if (testResult.startsWith("连接成功")) Mint else ColorStop,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+            if (message.isNotBlank()) {
+                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        KeyPageBottomBar(
+            onSave = { saveImagePresetKey() },
+            deleteLabel = if (configured) "删除此图片配置" else null,
+            onDelete = { confirmDelete = true }
+        )
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("删除图片配置？") },
+            text = { Text("将删除该图片配置与 API Key。此操作不可撤销。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    runCatching { store.delete() }.onSuccess {
+                        configured = false
+                        savedKey = ""
+                        apiKeyDraft = ""
+                        message = "图片配置已删除"
+                        testResult = ""
+                    }.onFailure {
+                        message = "删除失败，请重试"
+                    }
+                }) { Text("确认删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+            }
+        )
     }
 }
 

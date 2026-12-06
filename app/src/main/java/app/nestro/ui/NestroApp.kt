@@ -206,22 +206,6 @@ private fun expertTeamConversationId(teamId: String, projectId: String): String 
 private fun expertConversationId(expertName: String, projectId: String): String =
     UUID.nameUUIDFromBytes("nost-expert-chat:$expertName:$projectId".toByteArray(Charsets.UTF_8)).toString()
 
-// 改版第 c 步：设置第一层的六行日常项共用此行样式（标题＋一句人话说明＋›），与工具目录同款。
-@Composable
-private fun SettingsRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onClick() }.padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = Ink, style = NestroTypeScale.rowTitle)
-            Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
-        }
-        Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
-    }
-    HorizontalDivider(color = Line)
-}
-
 // 第三轮第 5 项（效果图 14-settings）：设置总页照图卡片式——4 组 7 行，
 // 白色大圆角卡片＋组标签＋图标框；行高 49dp（≥48dp 触摸底线），组间距 13dp（≥8dp）。
 // 首层不再放 API Key 直填区——Key 只在「模型 › 服务商 Key 页」填。
@@ -362,6 +346,9 @@ fun NestroApp(initialPage: String = "home") {
     // 改版第 c 步：设置只分两层。null = 第一层卡片式四组七行；其余值 = 第二层详情（backup/appearance/phone/about）。
     // 第三轮第 5 项：首层 Key 直填区已删，Key 只在「模型 › 服务商 Key 页」填。
     var settingsDetail by remember { mutableStateOf<String?>(null) }
+    // 第十轮第 3 项：资料页目标 Agent——null = 主助手，非空 = 该自建 Agent 名；
+    // 主助手与每个自建 Agent 共用同一套资料页（同构）。
+    var profileAgentName by remember { mutableStateOf<String?>(null) }
     var pendingOpenMediaAssetId by remember { mutableStateOf("") }
     var showModelDialog by remember { mutableStateOf(false) }
     var showDrawer by remember { mutableStateOf(false) }
@@ -482,10 +469,10 @@ fun NestroApp(initialPage: String = "home") {
     var busy by chatExecutionUiState.busy
     // 改版第 f 步：虚拟形象系统——显示大小（默认中）、用户上传的造型图、全屏小窗开关、
     // 完成开心与闲置计时（状态推导见顶栏前的 deriveMascotState 调用）。
-    var mascotDisplaySize by remember { mutableStateOf(loadMascotDisplaySize(prefs)) }
-    var customMascotPath by remember { mutableStateOf(loadCustomMascotPath(prefs)) }
-    val customMascotBitmap = remember(customMascotPath) { loadCustomMascotBitmap(customMascotPath) }
+    // 第十轮第 3 项：吉祥物大小/造型图改 per-agent 存（主助手等价记录 + ExpertProfile），
+    // 当前 Agent 的派生值在 expertProfiles/selectedExpert 定义后计算（见下方）。
     var showMascotFullscreen by remember { mutableStateOf(false) }
+    var mascotFullscreenTarget by remember { mutableStateOf<Pair<String, ExpertProfile>?>(null) }
     var mascotHappy by remember { mutableStateOf(false) }
     var mascotLastActiveMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var mascotIdleSeconds by remember { mutableLongStateOf(0L) }
@@ -644,6 +631,40 @@ fun NestroApp(initialPage: String = "home") {
     var generatedPluginDraft by expertAssetsUiState.generatedPluginDraft
     var pluginDraftError by expertAssetsUiState.pluginDraftError
     var selectedExpert by expertCatalogUiState.selectedExpert
+    // 第十轮第 3 项：主助手单 Agent 设置与自建 Agent 同构（同一套 ExpertProfile 结构，
+    // 保留 id 的等价记录；首次读把旧全局大小/造型图迁进来，旧键保留）。
+    var mainAssistantProfile by remember(prefs) { mutableStateOf(loadMainAssistantProfile(prefs)) }
+    var mainAssistantRolePrompt by remember(prefs) {
+        mutableStateOf(prefs.getString("main_assistant_role_prompt_v1", "") ?: "")
+    }
+    var mascotUploadTarget by remember { mutableStateOf<String?>(null) }
+    val currentAgentName = selectedExpert.takeIf { it != "通用助手" && it in experts }
+    val currentAgentProfile = currentAgentName?.let { expertProfiles[it] ?: ExpertProfile() } ?: mainAssistantProfile
+    val mascotDisplaySize = MascotDisplaySize.fromStored(currentAgentProfile.mascotSize.ifBlank { null })
+    val customMascotBitmap = remember(currentAgentProfile.customMascotPath) {
+        loadCustomMascotBitmap(currentAgentProfile.customMascotPath.ifBlank { null })
+    }
+    val mainCustomMascotBitmap = remember(mainAssistantProfile.customMascotPath) {
+        loadCustomMascotBitmap(mainAssistantProfile.customMascotPath.ifBlank { null })
+    }
+    fun updateAgentProfile(agentName: String?, profile: ExpertProfile) {
+        val error = ExpertProfileCodec.validate(profile, skills.keys)
+        if (error != null) {
+            status = error
+            return
+        }
+        if (agentName == null) {
+            mainAssistantProfile = profile
+            saveMainAssistantProfile(prefs, profile)
+        } else {
+            expertProfiles = expertProfiles + (agentName to profile)
+            prefs.edit().putString("expert_profiles_v1", ExpertProfileCodec.encode(expertProfiles)).apply()
+        }
+    }
+    fun openProfile(agentName: String?) {
+        profileAgentName = agentName
+        page = "profile"
+    }
     val expertWorkspaceUiState = remember(prefs) { ExpertWorkspaceUiState(prefs) }
     var expertDraft by expertWorkspaceUiState.expertDraft
     var editingExpertName by expertWorkspaceUiState.editingExpertName
@@ -985,6 +1006,60 @@ fun NestroApp(initialPage: String = "home") {
         }.all { canWriteProjectResource(ProjectResourceKind.WORKFLOW, it.id) }
         return teamsAllowed && workflowsAllowed
     }
+    // 第十轮第 3 项：资料页头卡改名（自建 Agent）——复用编辑弹窗的重命名规则：
+    // 校验、项目写入权限、群聊/工作流引用改名、范围键改名、版本留痕，一项不少。
+    fun renameExpertFromProfile(oldName: String, rawNewName: String) {
+        val name = rawNewName.trim()
+        if (name.isBlank() || name == oldName) return
+        val validationError = ExpertCatalogRules.validateDefinition(
+            name, expertPrompts[oldName].orEmpty(), oldName, experts
+        )
+        if (validationError != null) {
+            status = validationError
+            return
+        }
+        if (!canWriteProjectResource(ProjectResourceKind.EXPERT, oldName)) return
+        if (!canWriteExpertDependents(oldName)) {
+            status = "该 Agent 被其他只读群聊或工作流引用，不能在当前项目重命名。"
+            return
+        }
+        val previousProfile = expertProfiles[oldName] ?: ExpertProfile()
+        val profile = previousProfile.copy(version = ExpertRevisionCodec.bumpVersion(previousProfile.version))
+        expertRevisions = (expertRevisions - oldName) + (name to
+            (expertRevisions[oldName].orEmpty() + ExpertRevision(
+                previousProfile.version, expertPrompts[oldName].orEmpty(), previousProfile,
+                System.currentTimeMillis()
+            )).takeLast(20))
+        experts = experts.map { if (it == oldName) name else it }
+        expertPrompts = (expertPrompts - oldName) + (name to expertPrompts[oldName].orEmpty())
+        expertProfiles = (expertProfiles - oldName) + (name to profile)
+        expertTeams = expertTeams.map { team ->
+            team.copy(members = team.members.map { if (it == oldName) name else it })
+        }
+        workflows = ExpertCatalogRules.renameWorkflowReferences(workflows, oldName, name)
+        val renamedScopes = ProjectResourceScopeStore.renameResourceScope(
+            projectResourceScopes, ProjectResourceKind.EXPERT, oldName, name
+        )
+        val committed = prefs.edit().putString("experts", JSONArray(experts).toString())
+            .putString("expert_prompts", expertPromptsToJson(expertPrompts))
+            .putString("expert_profiles_v1", ExpertProfileCodec.encode(expertProfiles))
+            .putString("expert_versions_v1", ExpertRevisionCodec.encode(expertRevisions))
+            .putString("expert_teams_v1", expertTeamsToJson(expertTeams))
+            .putString("workflows_v1", WorkflowDefinitionCodec.encode(workflows))
+            .putString("project_resource_scopes_v1", ProjectResourceScopeStore.encode(renamedScopes))
+            .commit()
+        if (!committed) {
+            status = "Agent 改名未能确认写入。"
+            return
+        }
+        projectResourceScopes = renamedScopes
+        if (selectedExpert == oldName) {
+            selectedExpert = name
+            prefs.edit().putString("selected_expert", selectedExpert).apply()
+        }
+        if (profileAgentName == oldName) profileAgentName = name
+        status = "Agent 已改名：$name"
+    }
     fun canWriteSkillDependents(skillName: String): Boolean {
         val dependents = SkillDependencyResolver.findDependents(skillName, skills, skillMetadata)
         if (dependents == null) {
@@ -1154,6 +1229,9 @@ fun NestroApp(initialPage: String = "home") {
                 experts = loadExperts(prefs)
                 expertPrompts = loadExpertPrompts(prefs)
                 expertProfiles = ExpertProfileCodec.decode(prefs.getString("expert_profiles_v1", "{}") ?: "{}")
+                mainAssistantProfile = loadMainAssistantProfile(prefs)
+                mainAssistantRolePrompt = prefs.getString("main_assistant_role_prompt_v1", "") ?: ""
+                assistantDisplayName = prefs.getString("assistant_display_name_v1", "小轩") ?: "小轩"
                 expertRevisions = ExpertRevisionCodec.decode(prefs.getString("expert_versions_v1", "{}") ?: "{}")
                 expertTemplates = ExpertTemplateCodec.decode(prefs.getString("expert_templates_v1", "[]") ?: "[]")
                 selectedExpert = ExpertCatalogRules.resolveSelection(prefs.getString("selected_expert", "通用助手") ?: "通用助手", experts, expertProfiles)
@@ -1337,7 +1415,12 @@ fun NestroApp(initialPage: String = "home") {
         if (uri != null) scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    val file = File(context.filesDir, MASCOT_CUSTOM_FILE_NAME)
+                    val target = mascotUploadTarget
+                    val file = File(
+                        context.filesDir,
+                        if (target == null) MASCOT_CUSTOM_FILE_NAME
+                        else "mascot_custom_" + target.hashCode().toUInt().toString(16) + ".jpg"
+                    )
                     var totalBytes = 0L
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         file.outputStream().use { output ->
@@ -1355,7 +1438,12 @@ fun NestroApp(initialPage: String = "home") {
                 }
             }
             result.fold(
-                { path -> saveCustomMascotPath(prefs, path); customMascotPath = path },
+                { path ->
+                    val target = mascotUploadTarget
+                    val base = if (target == null) mainAssistantProfile
+                        else expertProfiles[target] ?: ExpertProfile()
+                    updateAgentProfile(target, base.copy(mascot = "capybara", customMascotPath = path))
+                },
                 { status = "造型图保存失败：" + (it.message ?: "文件格式无效") },
             )
         }
@@ -1609,6 +1697,20 @@ fun NestroApp(initialPage: String = "home") {
         readKey = modelRepository::readApiKey
     )
 
+    // 第十轮第 3 项：该 Agent 的模型——modelProfileId 非空时按它选已配置模型，
+    // 空（跟随全局）或所选模型已删/无 Key 时回落全局当前模型，不中断对话。
+    fun modelConfigsForAgent(profile: ExpertProfile?): List<ModelConfig> {
+        val modelId = profile?.modelProfileId.orEmpty()
+        if (modelId.isBlank()) return requestModelConfigs
+        return ModelRequestConfigurationSelector.buildRegistryRequestConfigs(
+            registry = modelRegistry,
+            activeModelId = modelId,
+            failoverEnabled = modelFailoverEnabled,
+            reasoningEffort = reasoningEffort,
+            readKey = modelRepository::readApiKey
+        ).ifEmpty { requestModelConfigs }
+    }
+
     val requestUsageModelIds = requestModelConfigs.associateWith { usedConfig ->
         ModelRequestConfigurationSelector.usageStatsId(modelRegistry, usedConfig)
     }
@@ -1839,6 +1941,10 @@ fun NestroApp(initialPage: String = "home") {
             val baseSystemContext = listOf(
                 // 第五轮：出厂常驻核固定前置——小轩出厂就带人格、说话方式与记忆骨架。
                 ResidentAssistantCore.build(assistantDisplayName),
+                // 第十轮第 3 项：主助手资料页的角色与挂载技能（与自建 Agent 同构）；
+                // 选了自建 Agent/群聊时不注入，免得两套角色打架。
+                if (requestSelectedExpert == "通用助手" && requestExecutionAuthorization.selectedTeamId.isBlank()) mainAssistantRolePrompt else "",
+                if (requestSelectedExpert == "通用助手" && requestExecutionAuthorization.selectedTeamId.isBlank()) ExpertProfileCodec.skillContext(mainAssistantProfile, requestSkills, requestDisabledSkills, skillMetadata) else "",
                 if (globalMemory.isNotBlank()) "全局记忆（用户自己记下的背景资料，回答时优先参考）：\n" + globalMemory.take(1600) else "",
                 if (requestExecutionAuthorization.taskModeEnabled && requestExecutionAuthorization.selectedTeamId.isBlank() && requestExpertProfiles[requestSelectedExpert]?.enabled != false) requestExpertPrompts[requestSelectedExpert].orEmpty().ifBlank { ExpertTeamDefaults.rolePrompt(selectedExpert) } else "",
                 if (requestExecutionAuthorization.taskModeEnabled && requestExecutionAuthorization.selectedTeamId.isBlank()) ExpertProfileCodec.skillContext(requestExpertProfiles[requestSelectedExpert], requestSkills, requestDisabledSkills, skillMetadata) else "",
@@ -1940,7 +2046,7 @@ fun NestroApp(initialPage: String = "home") {
                                     prompt = prompt,
                                     startedAt = System.currentTimeMillis(),
                                     history = ChatRequestPolicy.boundedChatHistory(requestHistory, expertSystemContext),
-                                    modelConfigs = requestModelConfigs,
+                                    modelConfigs = modelConfigsForAgent(singleExpertProfile),
                                     baseSystemContext = expertSystemContext,
                                     taskModeEnabled = true,
                                     expertTeamEnabled = false,
@@ -1978,12 +2084,12 @@ fun NestroApp(initialPage: String = "home") {
                         prompt = prompt,
                         startedAt = requestStartedAt,
                         history = requestHistory,
-                        modelConfigs = requestModelConfigs,
+                        modelConfigs = modelConfigsForAgent(requestExpertProfile ?: mainAssistantProfile),
                         baseSystemContext = effectiveBaseSystemContext,
                         taskModeEnabled = requestExecutionAuthorization.taskModeEnabled,
                         expertTeamEnabled = requestExperts.count { name -> requestExpertProfiles[name]?.enabled != false } >= 2,
-                        temperature = requestExpertProfile?.temperature,
-                        maxTokens = requestExpertProfile?.maxTokens,
+                        temperature = requestExpertProfile?.temperature ?: mainAssistantProfile.temperature,
+                        maxTokens = requestExpertProfile?.maxTokens ?: mainAssistantProfile.maxTokens,
                         previousAssistant = previousAssistant,
                         shouldStop = { stopRequested }
                     ),
@@ -2130,7 +2236,7 @@ fun NestroApp(initialPage: String = "home") {
                                 val memberSystemContext = listOf(requestSystemContext, memberPrompt)
                                     .filter { it.isNotBlank() }.joinToString("\n\n").take(18_000)
                                 appRuntime.chatExecutionService.completeWithFallback(
-                                    requestModelConfigs,
+                                    modelConfigsForAgent(requestExpertProfiles[member.name]),
                                     ChatRequestPolicy.boundedChatHistory(requestHistory, memberSystemContext),
                                     memberSystemContext,
                                     connectTimeoutMillis = 15_000,
@@ -2158,7 +2264,7 @@ fun NestroApp(initialPage: String = "home") {
                                         prompt = memberPrompt,
                                         startedAt = System.currentTimeMillis(),
                                         history = ChatRequestPolicy.boundedChatHistory(requestHistory, memberSystemContext),
-                                        modelConfigs = requestModelConfigs,
+                                        modelConfigs = modelConfigsForAgent(requestExpertProfiles[member.name]),
                                         baseSystemContext = memberSystemContext,
                                         taskModeEnabled = true,
                                         expertTeamEnabled = false,
@@ -2416,7 +2522,7 @@ fun NestroApp(initialPage: String = "home") {
                             NavigationDrawerContent(
                                 modifier = Modifier.width(adaptiveDrawerWidth).fillMaxHeight(),
                                 assistantName = assistantDisplayName,
-                                customImage = customMascotBitmap,
+                                customImage = mainCustomMascotBitmap,
                                 experts = experts,
                                 expertProfiles = expertProfiles,
                                 expertTeams = expertTeams,
@@ -2436,7 +2542,7 @@ fun NestroApp(initialPage: String = "home") {
                     // 群聊暂停与历史引用移到对话区（忙碌行与列表末尾）；手机任务页仍可从虚拟屏小窗的「展开」进入。
                     // 头像说明：2026-11-28 新定版 Logo 为白底＋蓝色立体 N＋卡皮巴拉趴在 N 上（黑底白 N 版作废）；
                     // 应用图标已换新版 Logo（第 a 步，见 AndroidManifest）；顶栏中间是吉祥物主场（第 f 步）：
-                    // 卡皮巴拉本尊住圆形框里随状态动，大小五档在设置 › 虚拟形象里选。
+                    // 卡皮巴拉本尊住圆形框里随状态动，大小五档在该 Agent 资料页里选（第十轮第 3 项）。
                     // 改版第 e 步：通话页（设计图 09/10/11）全屏独占，不显示聊天顶栏。
                     // 改版第 f 步：顶栏吉祥物状态——用户输入时聆听、计划执行时干活、忙碌时思考、刚完成时开心、久置时打盹。
                     // 真机回归第 6 项：顶栏吃系统 insets——targetSdk 35 下系统强制全面屏，
@@ -2468,7 +2574,9 @@ fun NestroApp(initialPage: String = "home") {
                                 Icon(Icons.Outlined.Menu, contentDescription = "菜单", tint = Ink, modifier = Modifier.size(20.dp))
                             }
                         }
-                        val capsuleName = if (selectedExpert != "通用助手") selectedExpert else assistantDisplayName
+                        // 第十轮第 3 项：顶栏随当前 Agent 显示（名字/吉祥物/大小/造型图），
+                        // 点头像/胶囊进这个 Agent 的资料页，不再恒进主助手资料页。
+                        val capsuleName = currentAgentName ?: assistantDisplayName
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             // 改版第 f 步：顶栏中间的头像就是吉祥物本尊（圆形框）；真机回归第 2 轮：
                             // 点头像进主助手资料页（与点名字胶囊同一页），设置只走抽屉底部，不再从头像进。
@@ -2477,13 +2585,16 @@ fun NestroApp(initialPage: String = "home") {
                             val topAvatarVisible = mascotDisplaySize != MascotDisplaySize.Off && mascotDisplaySize != MascotDisplaySize.Max
                             if (topAvatarVisible) {
                                 Box(
-                                    Modifier.clickable { page = "profile" }
-                                        .semantics { contentDescription = "主助手资料" }
+                                    Modifier.clickable { openProfile(currentAgentName) }
+                                        .semantics {
+                                            contentDescription = if (currentAgentName == null) "主助手资料"
+                                                else "$currentAgentName 资料"
+                                        }
                                 ) {
                                     MascotAvatar(
-                                        mascot = "capybara",
-                                        avatar = "✦",
-                                        name = assistantDisplayName,
+                                        mascot = currentAgentProfile.mascot,
+                                        avatar = currentAgentProfile.avatar,
+                                        name = capsuleName,
                                         size = mascotDisplaySize.avatarSize ?: 56.dp,
                                         state = mascotState,
                                         customImage = customMascotBitmap,
@@ -2493,8 +2604,8 @@ fun NestroApp(initialPage: String = "home") {
                             }
                             if (mascotDisplaySize != MascotDisplaySize.Off) {
                             Surface(
-                                // 改版第 c 步：名字胶囊点进资料页（设计图 03）；Agent 页改走资料页里的「Agent」行。
-                                onClick = { page = "profile" },
+                                // 名字胶囊点进当前 Agent 的资料页（第十轮第 3 项）。
+                                onClick = { openProfile(currentAgentName) },
                                 modifier = Modifier.offset(y = if (topAvatarVisible) (-7).dp else 0.dp).semantics { contentDescription = "打开资料页" },
                                 shape = RoundedCornerShape(13.dp),
                                 color = Bg,
@@ -2513,7 +2624,7 @@ fun NestroApp(initialPage: String = "home") {
                             }
                         }
                         Surface(
-                            // 改版第 e 步：顶栏电话键进通话页（设计图 09/10/11）；语音配置页仍走资料页「电话」行。
+                            // 改版第 e 步：顶栏电话键进通话页（设计图 09/10/11）；语音配置页走设置 › 设备 › 电话与语音。
                             onClick = { page = "call" },
                             modifier = Modifier.size(44.dp),
                             shape = CircleShape,
@@ -2534,12 +2645,15 @@ fun NestroApp(initialPage: String = "home") {
                     }
 
                     // 改版第 f 步：最大档——吉祥物住在顶栏下方的大窗里（设计图 13），只在主聊天页出现；
-                    // 顶栏中间只留名字胶囊。点大窗进主助手资料页（与点头像一致，真机回归第 2 轮）。
+                    // 顶栏中间只留名字胶囊。点大窗进当前 Agent 的资料页（与点头像一致）。
                     if (page == "home" && mascotDisplaySize == MascotDisplaySize.Max) {
                         Surface(
-                            onClick = { page = "profile" },
+                            onClick = { openProfile(currentAgentName) },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                                .semantics { contentDescription = "主助手资料" },
+                                .semantics {
+                                    contentDescription = if (currentAgentName == null) "主助手资料"
+                                        else "$currentAgentName 资料"
+                                },
                             shape = RoundedCornerShape(24.dp),
                             color = Card2,
                             border = BorderStroke(1.dp, Line),
@@ -2551,9 +2665,9 @@ fun NestroApp(initialPage: String = "home") {
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 MascotAvatar(
-                                    mascot = "capybara",
-                                    avatar = "✦",
-                                    name = assistantDisplayName,
+                                    mascot = currentAgentProfile.mascot,
+                                    avatar = currentAgentProfile.avatar,
+                                    name = currentAgentName ?: assistantDisplayName,
                                     size = 150.dp,
                                     state = mascotState,
                                     customImage = customMascotBitmap,
@@ -2564,7 +2678,7 @@ fun NestroApp(initialPage: String = "home") {
                     }
 
                     // 改版第 f 步：虚拟形象全屏放大模式——同一只吉祥物、同一状态，点按任意处关闭；
-                    // 入口在设置 › 虚拟形象 › 全屏看看（第 ④ 步：主界面常态不再放悬浮小窗）。
+                    // 入口在该 Agent 资料页 › 吉祥物形象 › 全屏看看（第十轮第 3 项自设置搬入）。
                     if (showMascotFullscreen) {
                         Dialog(
                             onDismissRequest = { showMascotFullscreen = false },
@@ -2575,13 +2689,16 @@ fun NestroApp(initialPage: String = "home") {
                                 contentAlignment = Alignment.Center
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    val fullscreenProfile = mascotFullscreenTarget?.second ?: currentAgentProfile
                                     MascotAvatar(
-                                        mascot = "capybara",
-                                        avatar = "✦",
-                                        name = assistantDisplayName,
+                                        mascot = fullscreenProfile.mascot,
+                                        avatar = fullscreenProfile.avatar,
+                                        name = mascotFullscreenTarget?.first ?: currentAgentName ?: assistantDisplayName,
                                         size = 240.dp,
                                         state = mascotState,
-                                        customImage = customMascotBitmap,
+                                        customImage = remember(fullscreenProfile.customMascotPath) {
+                                            loadCustomMascotBitmap(fullscreenProfile.customMascotPath.ifBlank { null })
+                                        },
                                         elevated = true,
                                     )
                                     Spacer(Modifier.height(20.dp))
@@ -2967,52 +3084,99 @@ fun NestroApp(initialPage: String = "home") {
                                 PhoneAgentPreviewWindow(session, onExpand = { page = "phone-agent" })
                             }
                             // 改版第 ④ 步：主界面常态不再放悬浮小窗（2026-11-29 Adrian：缩小窗只在通话时出现；
-                            // 通话时的小窗视角在通话页里，点小窗互换大小，不受影响）。全屏入口改走设置 › 虚拟形象 › 全屏看看。
+                            // 通话时的小窗视角在通话页里，点小窗互换大小，不受影响）。全屏入口在该 Agent 资料页 › 吉祥物形象 › 全屏看看。
                             }
                         }
-                        // 改版第 c 步：资料页（设计图 03）——名字、模型与用量、Agent、技能、应用、电话、
-                        // 电脑（虚拟屏）、自动化、文件，外加最近对话/项目空间。
-                        // 真机回归第 2 轮：记忆、备份、设置是软件级的，全部归设置页，资料页里不放。
+                        // 第十轮第 3 项：资料页只剩单 Agent 项，主助手与每个自建 Agent 同构；
+                        // 全局功能全部在设置栏（见设置一级菜单八组），这里只留一个设置入口行。
                         "profile" -> {
-                            val activeUsage = modelUsage[activeModelProfileId]
-                            val modelSubtitle = when {
-                                config.model.isBlank() -> "还没配置模型"
-                                activeUsage != null && activeUsage.requests > 0 -> "${config.model} · 已请求 ${activeUsage.requests} 次"
-                                else -> config.model
+                            val targetName = profileAgentName?.takeIf { it in experts }
+                            val targetProfile = targetName?.let { expertProfiles[it] ?: ExpertProfile() }
+                                ?: mainAssistantProfile
+                            val modelOptions = modelRegistry.selectableModels().map { model ->
+                                val providerName = modelRegistry.providers
+                                    .firstOrNull { it.id == model.providerId }?.name.orEmpty()
+                                model.id to listOf(providerName, model.name.ifBlank { model.modelCode })
+                                    .filter { it.isNotBlank() }.joinToString(" · ")
                             }
-                            val connectedAppCount = remember(page) {
-                                appRuntime.mcpToolCenterRepository.listServers().count { it.enabled }
+                            val modelValueLabel = when {
+                                targetProfile.modelProfileId.isBlank() ->
+                                    if (config.model.isBlank()) "跟随全局（还没配置模型）"
+                                    else "跟随全局 · ${config.model}"
+                                else -> modelOptions.firstOrNull { it.first == targetProfile.modelProfileId }?.second
+                                    ?: "所选模型已不可用，跟随全局"
                             }
                             ProfilePage(
-                                assistantName = assistantDisplayName,
-                                mascot = "capybara",
-                                modelSubtitle = modelSubtitle,
-                                expertCount = experts.size,
-                                skillCount = skills.size,
-                                connectedAppCount = connectedAppCount,
-                                workflowCount = workflows.size,
-                                projectId = activeProjectId,
-                                // 第五轮补充五：资料页「自动备份」行进设置 › 记忆与备份第二层。
-                                onNavigate = { destination ->
-                                    when (destination) {
-                                        "settings-backup" -> { page = "settings"; settingsDetail = "backup" }
-                                        "settings" -> { settingsDetail = null; page = "settings" }
-                                        else -> page = destination
-                                    }
+                                agentName = targetName ?: assistantDisplayName,
+                                subtitle = if (targetName == null) "你的主助手 · 本机运行"
+                                    else listOf(targetProfile.group, targetProfile.description)
+                                        .filter { it.isNotBlank() }.joinToString(" · ")
+                                        .ifBlank { "Agent · 本机运行" },
+                                isMainAssistant = targetName == null,
+                                profile = targetProfile,
+                                rolePrompt = if (targetName == null) mainAssistantRolePrompt
+                                    else expertPrompts[targetName].orEmpty(),
+                                modelOptions = modelOptions,
+                                modelValueLabel = modelValueLabel,
+                                availableSkills = skills.keys.filter { skillName ->
+                                    !projectResourceScopesReadOnly &&
+                                        ProjectResourceScopeStore.isVisibleFromProjects(
+                                            projectResourceScopes, ProjectResourceKind.SKILL,
+                                            skillName, activeProjectId, readableProjectIds
+                                        )
                                 },
-                                // 真机回归第 2 轮：改名入口在资料页——名字写进 assistant_display_name_v1，顶栏胶囊同步变。
+                                disabledSkills = disabledSkills,
+                                customImage = remember(targetProfile.customMascotPath) {
+                                    loadCustomMascotBitmap(targetProfile.customMascotPath.ifBlank { null })
+                                },
                                 onRename = { newName ->
-                                    val clean = newName.trim()
-                                    if (clean.isNotEmpty()) {
-                                        prefs.edit().putString("assistant_display_name_v1", clean).apply()
-                                        assistantDisplayName = clean
-                                        status = "主助手已改名：$clean"
+                                    if (targetName == null) {
+                                        val clean = newName.trim()
+                                        if (clean.isNotEmpty()) {
+                                            prefs.edit().putString("assistant_display_name_v1", clean).apply()
+                                            assistantDisplayName = clean
+                                            status = "主助手已改名：$clean"
+                                        }
+                                    } else {
+                                        renameExpertFromProfile(targetName, newName)
                                     }
                                 },
-                                customImage = customMascotBitmap,
+                                onProfileChange = { updated ->
+                                    if (targetName != null &&
+                                        !canWriteProjectResource(ProjectResourceKind.EXPERT, targetName)
+                                    ) {
+                                        status = "当前项目没有该 Agent 的写入权限。"
+                                    } else {
+                                        updateAgentProfile(targetName, updated)
+                                        if (targetName != null && !updated.enabled && selectedExpert == targetName) {
+                                            selectedExpert = "通用助手"
+                                            prefs.edit().putString("selected_expert", selectedExpert).apply()
+                                        }
+                                    }
+                                },
+                                onRolePromptChange = { prompt ->
+                                    if (targetName == null) {
+                                        mainAssistantRolePrompt = prompt
+                                        prefs.edit().putString("main_assistant_role_prompt_v1", prompt).apply()
+                                    } else if (canWriteProjectResource(ProjectResourceKind.EXPERT, targetName)) {
+                                        expertPrompts = expertPrompts + (targetName to prompt)
+                                        prefs.edit()
+                                            .putString("expert_prompts", expertPromptsToJson(expertPrompts))
+                                            .apply()
+                                    }
+                                },
+                                onUploadMascotImage = {
+                                    mascotUploadTarget = targetName
+                                    mascotImagePickerLauncher.launch("image/*")
+                                },
+                                onFullscreenMascot = {
+                                    mascotFullscreenTarget =
+                                        (targetName ?: assistantDisplayName) to targetProfile
+                                    showMascotFullscreen = true
+                                },
+                                onOpenSettings = { settingsDetail = null; page = "settings" }
                             )
                         }
-                        "tools" -> ToolsDirectoryPage(onNavigate = { destination -> page = destination })
                         "comparison" -> ModelComparisonPage(
                             registry = modelRegistry,
                             repository = modelRepository,
@@ -3196,7 +3360,7 @@ fun NestroApp(initialPage: String = "home") {
                                 } else status = "该模型没有可用的 API Key，无法启用"
                             },
                             onTestConnection = { candidate -> appRuntime.modelConnectionService.test(candidate) },
-                            onTestEndpoint = { baseUrl, apiKey, path -> appRuntime.modelConnectionService.testEndpoint(baseUrl, apiKey, path) },
+                            onTestEndpoint = { baseUrl, apiKey, path, headers -> appRuntime.modelConnectionService.testEndpoint(baseUrl, apiKey, path, headers) },
                             onDiscoverModels = { provider, apiKey ->
                                 app.nestro.model.ModelDiscoveryService().discover(provider, apiKey)
                             },
@@ -3427,7 +3591,7 @@ fun NestroApp(initialPage: String = "home") {
                                                              return withContext(Dispatchers.IO) {
                                                                  if (discovery == null) {
                                                                      appRuntime.chatExecutionService.completeWithFallback(
-                                                                         requestModelConfigs,
+                                                                         modelConfigsForAgent(expertOptions),
                                                                          listOf(ChatMessage(UUID.randomUUID().toString(), "user", stepPrompt)),
                                                                          systemContext,
                                                                          temperature = expertOptions?.temperature,
@@ -3447,7 +3611,7 @@ fun NestroApp(initialPage: String = "home") {
                                                                              prompt = stepPrompt,
                                                                              startedAt = startedAt,
                                                                              history = listOf(ChatMessage(UUID.randomUUID().toString(), "user", stepPrompt)),
-                                                                             modelConfigs = requestModelConfigs,
+                                                                             modelConfigs = modelConfigsForAgent(expertOptions),
                                                                              baseSystemContext = systemContext,
                                                                              taskModeEnabled = true,
                                                                              expertTeamEnabled = false,
@@ -3757,6 +3921,8 @@ fun NestroApp(initialPage: String = "home") {
                                                 }
                                                 Text(expertPrompts[name]?.take(100)?.takeIf { it.isNotBlank() } ?: ExpertTeamDefaults.rolePrompt(name).ifBlank { "尚未设置角色指令" }.take(100), color = Muted, style = MaterialTheme.typography.bodySmall)
                                             }
+                                            // 第十轮第 3 项：每个 Agent 都有自己的资料页（与主助手同构）。
+                                            TextButton(onClick = { openProfile(name) }) { Text("资料", color = Mint) }
                                             TextButton(onClick = {
                                                 if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
                                                 editingExpertName = name
@@ -3963,30 +4129,116 @@ fun NestroApp(initialPage: String = "home") {
                             Column(Modifier.weight(1f).fillMaxWidth().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
                                 Text("设置", color = Ink, style = NestroTypeScale.screenTitle)
                                 Text("免注册、本地优先。模型 API 由你自行配置；不需要 Nestro 账号。", color = Muted, style = NestroTypeScale.secondary)
-                                // 改版第 c 步（设计意见底稿第 5 条）：设置只分两层，第一层是卡片式 4 组 7 行日常项；
-                                // 模型与已连接的服务走已有页面，手机控制/记忆与备份/外观与语言/虚拟形象/关于在本页展开第二层。
+                                // 第十轮第 3 项：设置是唯一的全局总目录——吸收原「工具与扩展」页 15 条
+                                // 与资料页搬出的 12 行，按意思分八组；工具目录页已退役，
+                                // 资料页只剩单 Agent 项。手机控制/记忆与备份/外观/关于在本页展开第二层。
                                 if (settingsDetail != null) {
                                     TextButton(onClick = { settingsDetail = null }) { Text("‹ 返回设置", color = Mint) }
                                 }
                                 when (settingsDetail) {
                                     null -> {
-                                        // 第五轮第 7 项：首层右值按效果图 1000060079 短名对齐——
-                                        // 只写当前模型名（不写 Key 状态）、MCP、授权状态、本地备份、纯白/卡皮巴拉、版本号。
+                                        val activeUsage = modelUsage[activeModelProfileId]
+                                        val connectedMcpCount = remember(page) {
+                                            appRuntime.mcpToolCenterRepository.listServers().count { it.enabled }
+                                        }
                                         SettingsGroupLabel("模型")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Psychology,
                                                 "模型",
-                                                if (config.model.isBlank()) "还没配置模型" else config.model
+                                                when {
+                                                    config.model.isBlank() -> "还没配置模型"
+                                                    activeUsage != null && activeUsage.requests > 0 ->
+                                                        "${config.model} · 已请求 ${activeUsage.requests} 次"
+                                                    else -> config.model
+                                                }
                                             ) { page = "models" }
                                             SettingsGroupDivider()
                                             SettingsGroupRow(
-                                                Icons.Outlined.Extension,
-                                                "已连接的服务",
-                                                "MCP"
-                                            ) { page = "tools" }
+                                                Icons.Outlined.Tune,
+                                                "双模型比较",
+                                                null
+                                            ) { page = "comparison" }
                                         }
-                                        SettingsGroupLabel("手机")
+                                        SettingsGroupLabel("连接与扩展")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Extension,
+                                                "MCP",
+                                                if (connectedMcpCount > 0) "已连接 $connectedMcpCount 个" else "尚未连接"
+                                            ) { page = "mcp" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Extension,
+                                                "插件",
+                                                null
+                                            ) { page = "plugins" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Key,
+                                                "能力与授权",
+                                                null
+                                            ) { page = "capabilities" }
+                                        }
+                                        SettingsGroupLabel("Agent 与能力")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Group,
+                                                "Agent 与群聊",
+                                                "${experts.size} 位"
+                                            ) { page = "experts" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Extension,
+                                                "技能",
+                                                "${skills.size} 个"
+                                            ) { page = "skills" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Schedule,
+                                                "自动化",
+                                                "${workflows.size} 个"
+                                            ) { page = "workflows" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Check,
+                                                "任务中心",
+                                                null
+                                            ) { page = "tasks" }
+                                        }
+                                        SettingsGroupLabel("数据")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Storage,
+                                                "记忆与备份",
+                                                "本地备份"
+                                            ) { settingsDetail = "backup" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Description,
+                                                "知识库",
+                                                null
+                                            ) { page = "knowledge" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Folder,
+                                                "生成的文件",
+                                                null
+                                            ) { page = "artifacts" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.GridView,
+                                                "项目空间",
+                                                null
+                                            ) { page = "spaces" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.History,
+                                                "最近对话",
+                                                null
+                                            ) { page = "conversations" }
+                                        }
+                                        SettingsGroupLabel("设备")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Computer,
@@ -3995,25 +4247,46 @@ fun NestroApp(initialPage: String = "home") {
                                             ) { settingsDetail = "phone" }
                                             SettingsGroupDivider()
                                             SettingsGroupRow(
+                                                Icons.Outlined.Monitor,
+                                                "电脑（虚拟屏）",
+                                                null
+                                            ) { page = "phone-agent" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Call,
+                                                "电话与语音",
+                                                "AI 语音通话"
+                                            ) { page = "voice" }
+                                        }
+                                        SettingsGroupLabel("创作与开发")
+                                        SettingsGroupCard {
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Movie,
+                                                "媒体工作区",
+                                                null
+                                            ) { page = "media-editor" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
+                                                Icons.Outlined.Edit,
+                                                "代码工作区",
+                                                null
+                                            ) { page = "coworkbench" }
+                                            SettingsGroupDivider()
+                                            SettingsGroupRow(
                                                 Icons.Outlined.Storage,
-                                                "记忆与备份",
-                                                "本地备份"
-                                            ) { settingsDetail = "backup" }
+                                                "Git 工作区",
+                                                null
+                                            ) { page = "git" }
                                         }
                                         SettingsGroupLabel("外观")
                                         SettingsGroupCard {
+                                            // 原「外观与语言」无语言选项，改名「外观」不名不副实（第十轮第 3 项）；
+                                            // 「虚拟形象」已搬去各 Agent 资料页，此组只剩一行。
                                             SettingsGroupRow(
                                                 Icons.Outlined.Palette,
-                                                "外观与语言",
+                                                "外观",
                                                 when (appearanceMode) { "light" -> "纯白"; "dark" -> "纯黑"; "custom" -> "自定义"; else -> "跟随系统" }
                                             ) { settingsDetail = "appearance" }
-                                            SettingsGroupDivider()
-                                            // 改版第 f 步：虚拟形象 › 显示大小（设计图 13），五档只列文字选项。
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Pets,
-                                                "虚拟形象",
-                                                if (customMascotPath != null) "已上传造型" else "卡皮巴拉"
-                                            ) { settingsDetail = "mascot" }
                                         }
                                         SettingsGroupLabel("关于")
                                         SettingsGroupCard {
@@ -4131,39 +4404,6 @@ fun NestroApp(initialPage: String = "home") {
                                                         )
                                                     }
                                                 }
-                                            }
-                                        }
-                                    }
-                                    "mascot" -> {
-                                        // 改版第 f 步（设计图 13）：虚拟形象 › 显示大小——只列文字选项，不放图或名字预览；
-                                        // 形象默认卡皮巴拉，可上传自己的造型图（只存本机，不上传云端）。
-                                        Text("虚拟形象", color = Ink, style = NestroTypeScale.rowTitle)
-                                        Text("卡皮巴拉住在顶栏中间的圆框里，这里只选大小。", color = Muted, style = NestroTypeScale.secondary)
-                                        Text("显示大小", color = Ink, style = NestroTypeScale.rowTitle)
-                                        MascotDisplaySize.values().forEach { option ->
-                                            SettingsRow(
-                                                option.title,
-                                                option.description + if (mascotDisplaySize == option) "（已选）" else ""
-                                            ) {
-                                                saveMascotDisplaySize(prefs, option)
-                                                mascotDisplaySize = option
-                                            }
-                                        }
-                                        Text("选「最大」后回主聊天页看：卡皮巴拉住在顶栏下方的大窗里。", color = Muted, style = NestroTypeScale.secondary)
-                                        Text("形象", color = Ink, style = NestroTypeScale.rowTitle)
-                                        SettingsRow("卡皮巴拉", "毛绒拟真 3D，默认形象" + if (customMascotPath == null) "（已选）" else "") {
-                                            saveCustomMascotPath(prefs, null)
-                                            customMascotPath = null
-                                        }
-                                        SettingsRow("上传自己的造型图", "用你自己的图当形象，享受同套状态动作；只存本机") {
-                                            mascotImagePickerLauncher.launch("image/*")
-                                        }
-                                        // 改版第 ④ 步：全屏入口搬到这里——主界面常态不再放悬浮小窗，
-                                        // 想放大看吉祥物从设置 › 虚拟形象 › 全屏看看进（通话时的小窗视角在通话页里，不受影响）。
-                                        SettingsRow("全屏看看", "把虚拟形象放大到全屏，点按任意处关闭") { showMascotFullscreen = true }
-                                        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text("框是圆的，边框淡淡的、带一点暖色阴影，它在框里眨眼、聆听、敲键盘，像养在窗台上的一只小宠物。", color = Muted, style = NestroTypeScale.secondary)
                                             }
                                         }
                                     }
@@ -5015,7 +5255,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         "tasks" -> AgentTaskCenterPage(appRuntime, activeProjectId)
                         "capabilities" -> CapabilityDirectoryPage(activeProjectId)
-                        "mcp" -> McpToolCenterPage(appRuntime)
+                        "mcp" -> McpToolCenterPage(appRuntime, activeProjectId)
                         "plugins" -> GeneratedPluginCenterPage(
                             application = appRuntime,
                             configs = requestModelConfigs,
@@ -5138,7 +5378,7 @@ fun NestroApp(initialPage: String = "home") {
                     }
                     }
                     // 改版新 a 步（设计图 01）：底部双板块（对话框 / 工作台）已删——主界面只剩顶栏、对话流、输入框；
-                    // 工作台（工具目录及下属页）改走左侧抽屉「工具与扩展」，对话框即首页。
+                    // 全局功能全在设置栏（抽屉底部「设置」），对话框即首页（第十轮第 3 项）。
                 }
                 }
                 // 第四轮 P1-C（接开头的 Row）：手机抽屉悬浮层——遮罩点按关抽屉，抽屉自适应宽，
@@ -5163,7 +5403,7 @@ fun NestroApp(initialPage: String = "home") {
                         NavigationDrawerContent(
                             modifier = Modifier.width(adaptiveDrawerWidth).fillMaxHeight(),
                             assistantName = assistantDisplayName,
-                            customImage = customMascotBitmap,
+                            customImage = mainCustomMascotBitmap,
                             experts = experts,
                             expertProfiles = expertProfiles,
                             expertTeams = expertTeams,
@@ -6338,7 +6578,11 @@ fun NestroApp(initialPage: String = "home") {
                         maxTokens = maxTokens,
                         description = expertDescriptionDraft.trim(),
                         version = expertProfiles[oldName]?.version ?: "1.0.0",
-                        source = expertProfiles[oldName]?.source ?: "Nestro 本地 Agent"
+                        source = expertProfiles[oldName]?.source ?: "Nestro 本地 Agent",
+                        // 第十轮第 3 项：模型/吉祥物大小/造型图在资料页里改，弹窗保存不许冲掉。
+                        modelProfileId = expertProfiles[oldName]?.modelProfileId.orEmpty(),
+                        mascotSize = expertProfiles[oldName]?.mascotSize.orEmpty(),
+                        customMascotPath = expertProfiles[oldName]?.customMascotPath.orEmpty()
                     )
                     val profileError = ExpertProfileCodec.validate(profile, skills.keys)
                     if (profileError != null) {
@@ -6387,7 +6631,9 @@ fun NestroApp(initialPage: String = "home") {
                     expertDraft = ""
                     expertPromptDraft = ""
                     showExpertDialog = false
-                    page = "experts"
+                    // 第十轮第 3 项：新建 Agent 落到它自己的资料页补齐（与主助手同构）；
+                    // 编辑已有 Agent 仍回 Agent 列表。
+                    if (oldName.isBlank()) openProfile(name) else page = "experts"
                 }) { Text("保存 Agent", color = Mint) }
             },
             dismissButton = { TextButton(onClick = { showExpertDialog = false; expertDialogError = "" }) { Text("取消") } }

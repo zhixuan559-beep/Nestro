@@ -99,7 +99,6 @@ fun CapabilityDirectoryPage(projectId: String) {
     var registeredCapabilities by remember { mutableStateOf(emptyList<CapabilityDescriptor>()) }
     var capabilityAudit by remember { mutableStateOf(emptyList<CapabilityAuditRecord>()) }
     var toolAudit by remember { mutableStateOf(emptyList<CapabilityToolAuditRecord>()) }
-    var mcpTools by remember { mutableStateOf(emptyList<app.nestro.mcp.McpToolDescriptor>()) }
     var showCapabilityAudit by remember { mutableStateOf(false) }
     val appRuntime = remember(context) { context.applicationContext as? NestroApplication }
     LaunchedEffect(projectId, capabilityRefresh) {
@@ -107,7 +106,6 @@ fun CapabilityDirectoryPage(projectId: String) {
         registeredCapabilities = CapabilityRegistryStore.list(prefs)
         capabilityAudit = CapabilityRegistryStore.recentAudit(prefs, projectId, 50)
         toolAudit = CapabilityRegistryStore.recentToolAudit(prefs, projectId, 50)
-        mcpTools = appRuntime?.mcpToolCenterRepository?.listTools().orEmpty()
     }
     fun refreshSignedCatalog(url: String, key: String) {
         loading=true
@@ -155,34 +153,9 @@ fun CapabilityDirectoryPage(projectId: String) {
                 }
             }
         }
-        if (mcpTools.isNotEmpty()) {
-            Text("MCP 工具项目授权",style=MaterialTheme.typography.titleMedium)
-            Text("这里的开关只控制当前项目；MCP 工具仍必须先在 MCP 工具中心获得全局启用授权。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            mcpTools.forEach { tool ->
-                val globallyGranted = appRuntime?.mcpToolCenterRepository?.isToolGranted(tool.id) == true
-                val projectGranted = CapabilityRegistryStore.isToolGranted(
-                    prefs,projectId,tool.serverId,tool.name,defaultGranted=globallyGranted
-                )
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                            Text(tool.name,style=MaterialTheme.typography.titleSmall)
-                            Text(tool.serverName+" · "+if(globallyGranted) "全局已授权" else "全局未授权",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(tool.description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Switch(
-                            checked=projectGranted,
-                            enabled=globallyGranted,
-                            onCheckedChange={ enabled ->
-                                runCatching { CapabilityRegistryStore.setToolGranted(prefs,projectId,tool.serverId,tool.name,enabled) }
-                                    .onSuccess { capabilityRefresh++ }
-                                    .onFailure { status="MCP 项目授权更新失败："+(it.message ?: "未知错误") }
-                            }
-                        )
-                    }
-                }
-            }
-        }
+        // 第十轮第 3 项：MCP 工具项目授权已并入 MCP 页「工具授权与调用」组，
+        // 与全局授权同组呈现；这里只留指路，功能仍可达（设置 › 连接与扩展 › MCP）。
+        Text("MCP 项目授权已移到 MCP › 工具授权与调用",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Row(verticalAlignment=Alignment.CenterVertically) {
             Text("项目授权与调用审计",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
             TextButton(onClick={showCapabilityAudit=!showCapabilityAudit}) { Text(if(showCapabilityAudit) "收起" else "查看") }

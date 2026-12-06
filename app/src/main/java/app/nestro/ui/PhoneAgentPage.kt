@@ -86,6 +86,12 @@ internal fun PhoneAgentPage(
      */
     requestNotificationPermission: ((onResult: (Boolean) -> Unit) -> Unit)? = null,
     openPairingPage: (() -> Unit)? = null,
+    /**
+     * 第 10 轮：通知是否已授权的可注入点——CI 模拟器是 API 30，
+     * POST_NOTIFICATIONS（Android 13+）在该系统上不存在、默认视为已授权，
+     * 测试靠注入 false 才能在低版本模拟器上断言「未授权先申请」。
+     */
+    notificationsEnabledOverride: (() -> Boolean)? = null,
 ) {
     val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -148,7 +154,8 @@ internal fun PhoneAgentPage(
     // 配对端口只在系统设置配对弹窗开着时广播，那时应用已退后台，UI 层发不出通知。
     // 页面只读状态显示；服务在点「打开配对页」那一刻（应用在前台）启动。
     val notificationsAllowed = remember(notificationTick) {
-        AdbPairingNotification.notificationsEnabled(context)
+        notificationsEnabledOverride?.invoke()
+            ?: AdbPairingNotification.notificationsEnabled(context)
     }
     // 已直达输码步（无线调试早已开着）且页面在前台时，也把看门服务起来守着。
     LaunchedEffect(pairingProgress?.currentStep, notificationsAllowed) {
@@ -173,7 +180,9 @@ internal fun PhoneAgentPage(
         }
     }
     fun openPairing() {
-        if (AdbPairingNotification.notificationsEnabled(context)) {
+        val allowed = notificationsEnabledOverride?.invoke()
+            ?: AdbPairingNotification.notificationsEnabled(context)
+        if (allowed) {
             AdbPairingWatchdogService.start(context)
             (openPairingPage ?: { openDeveloperOptions(context) })()
         } else if (requestNotificationPermission != null) {

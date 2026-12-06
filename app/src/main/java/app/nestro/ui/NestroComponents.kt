@@ -427,19 +427,9 @@ private fun DrawerChatRow(avatar: @Composable () -> Unit, label: String, onClick
     }
 }
 
-@Composable
-private fun DrawerSectionTitle(text: String) {
-    Text(
-        text,
-        color = Muted,
-        style = NestroTypeScale.groupLabel,
-        modifier = Modifier.padding(start = 4.dp, top = 22.dp, bottom = 9.dp)
-    )
-}
-
 /**
  * 改版第 b 步：抽屉照设计图 02 重排——顶部搜索＋「＋」圆钮，「＋」只有创建 Agent、创建群聊两项；
- * 列表 = 主助手＋Agent/群聊（各自独立会话，点行进会话）；底部连接入口。
+ * 列表 = 主助手＋Agent/群聊（各自独立会话，点行进会话）；底部只留设置入口（第十轮第 3 项）。
  * 抽屉里列出用户自己创建的 Agent 与群聊；主助手固定置顶（第四轮第 3 项：「我的 Agent」分组已删，不留分组标题）。
  */
 @Composable
@@ -468,7 +458,7 @@ internal fun NavigationDrawerContent(
     // ① 顶部吃系统状态栏 insets（第 6 项顶栏同款做法）：搜索/新建圆钮不撞状态栏与挖孔；
     // ② 去掉外层 Column 的 spacedBy(4.dp)：它在每处显式间距之外又各加 4dp，整列看着松散，
     //    间距只按设计图给——顶行下 14dp、分组标题上 22dp/下 9dp、行内 10dp；
-    // ③ 底部区（连接＋设置）钉在抽屉底部，不随 Agent 列表滚动、不被折到屏外（设计图 02 底部绝对定位），
+    // ③ 底部区（设置）钉在抽屉底部，不随 Agent 列表滚动、不被折到屏外（设计图 02 底部绝对定位），
     //    底部留手势条高度＋16dp；④ 删掉设计图 02 没有的「本地优先 · 免注册」尾巴（同款文案仍在设置页顶部）。
     Column(
         modifier.background(Bg).padding(horizontal = 14.dp).statusBarsPadding().padding(top = 12.dp),
@@ -535,7 +525,7 @@ internal fun NavigationDrawerContent(
             shownExperts.forEach { name ->
                 val profile = expertProfiles[name]
                 DrawerChatRow(
-                    avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp, animated = false) },
+                    avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp, animated = false, customImage = remember(profile?.customMascotPath) { loadCustomMascotBitmap(profile?.customMascotPath) }) },
                     label = name,
                     onClick = { onOpenExpertChat(name) }
                 )
@@ -556,28 +546,8 @@ internal fun NavigationDrawerContent(
         Column(
             Modifier.navigationBarsPadding().padding(bottom = 16.dp)
         ) {
-            DrawerSectionTitle("连接")
-            DrawerChatRow(
-                avatar = {
-                    Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Link, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                    }
-                },
-                label = "连接你的应用",
-                onClick = { onNavigate("tools") }
-            )
-            DrawerChatRow(
-                avatar = {
-                    Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Call, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                    }
-                },
-                label = "通讯应用",
-                onClick = { onNavigate("phone-agent") }
-            )
-            // 真机回归第 8 项（2026-11-29 Adrian）：抽屉底部明摆一个「设置」入口，与点头像进设置并存，两处都可达；
-            // 点它直接进设置总页（第一层），进子页再从设置页里点。
-            Spacer(Modifier.height(8.dp))
+            // 第十轮第 3 项：抽屉回归对话列表本职——「连接你的应用」「通讯应用」两行与
+            // 设置「连接与扩展/设备」重复，已删；全局功能只在设置栏出现一份，底部只留设置。
             DrawerChatRow(
                 avatar = {
                     Box(Modifier.size(40.dp).background(Card2, CircleShape), contentAlignment = Alignment.Center) {
@@ -589,7 +559,7 @@ internal fun NavigationDrawerContent(
             )
         }
         // 改版第 c 步：过渡组已撤——最近对话/项目空间改走资料页（点顶栏名字胶囊进），
-        // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、Agent 与群聊、连接，底部再加一个设置入口。
+        // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、Agent 与群聊，底部只留设置入口（全局功能全在设置栏）。
     }
 }
 
