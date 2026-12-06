@@ -1,0 +1,140 @@
+package app.nestro.phone
+
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.content.ContextCompat
+import app.nestro.NestroApplication
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * 第 10 轮：配对看门前台服务（2026-12-07 真机回归第 9 轮，命门）。
+ *
+ * 病根：第 9 轮把「发现配对端口 + 发输码通知」写在手机控制页 UI 层；配对端口只在
+ * 用户身处系统设置、配对弹窗开着时才广播，那时应用已退后台，UI 循环停跑，通知
+ * 永远发不出来。Shizuku 原设计是两段服务，第 9 轮只搬了收到码的后半段
+ * （AdbPairingService），漏了发现 + 发通知的前半段——本服务补上这一段。
+ *
+ * 启动时机：用户在应用内点「打开配对页」那一刻（应用还在前台，合规启动）。
+ * 服务在后台持续 mDNS 发现 _adb-tls-pairing，一发现端口立刻由服务发输码通知；
+ * 配对完成、约 5 分钟超时或用户取消后自停。守约 5 分钟超过 shortService 的
+ * 3 分钟上限，故用 specialUse；AdbPairingService 保持 shortService 不动。
+ */
+class AdbPairingWatchdogService : Service() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var watchJob: Job? = null
+    private var paired = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        isRunning = true
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 启动后 5 秒内必须 startForeground，先挂「正在等配对页」常驻通知。
+        val searching = AdbPairingNotification.buildSearchingNotification(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                AdbPairingNotification.NOTIFICATION_ID_SEARCHING, searching,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            startForeground(AdbPairingNotification.NOTIFICATION_ID_SEARCHING, searching)
+        }
+        // 重复 start 只更新状态，不另开第二遍发现循环。
+        if (watchJob?.isActive != true) {
+            watchJob = serviceScope.launch { watchLoop() }
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun watchLoop() {
+        val controller = (applicationContext as NestroApplication).mikaVirtualDisplayController
+        val deadline = System.currentTimeMillis() + WATCH_TIMEOUT_MS
+        var postedPort: Int? = null
+        while (serviceScope.isActive && System.currentTimeMillis() < deadline) {
+            if (controller.helperConnected) {
+                paired = true
+                break
+            }
+            val ports = runCatching {
+                testPortFinder?.invoke() ?: controller.findPairingPorts(3_000L)
+            }.getOrDefault(emptyList())
+            val port = ports.firstOrNull()
+            if (port != null && port != postedPort) {
+                // 输码通知只由服务发（应用退后台也发得出来），端口变了同 id 覆盖重发。
+                if (AdbPairingNotification.postCodeEntryNotification(this, port)) {
+                    postedPort = port
+                }
+            }
+            if (controller.helperConnected) {
+                paired = true
+                break
+            }
+            delay(SCAN_INTERVAL_MS)
+        }
+        // 未配对成功就撤掉输码通知，不留僵尸通知；配对成功由 AdbPairingService 撤。
+        if (!paired) AdbPairingNotification.cancelCodeEntry(this)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    companion object {
+        private const val WATCH_TIMEOUT_MS = 5 * 60 * 1_000L
+        private const val SCAN_INTERVAL_MS = 1_000L
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /** 测试钩子：非 null 时用它代替真实 mDNS 发现，喂假端口断言通知发出。 */
+        @Volatile
+        var testPortFinder: (suspend () -> List<Int>)? = null
+
+        /**
+         * 在应用前台时启动看门服务。Android 12+ 后台启动前台服务会抛
+         * ForegroundServiceStartNotAllowedException，按 Shizuku 做法 fallback
+         * 到普通 startService，绝不崩溃。
+         */
+        fun start(context: Context) {
+            val app = context.applicationContext
+            val intent = Intent(app, AdbPairingWatchdogService::class.java)
+            runCatching { ContextCompat.startForegroundService(app, intent) }
+                .onFailure { failure ->
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        failure is ForegroundServiceStartNotAllowedException
+                    ) {
+                        runCatching { app.startService(intent) }
+                    }
+                }
+        }
+
+        fun stop(context: Context) {
+            runCatching {
+                context.applicationContext.stopService(
+                    Intent(context.applicationContext, AdbPairingWatchdogService::class.java)
+                )
+            }
+        }
+    }
+}

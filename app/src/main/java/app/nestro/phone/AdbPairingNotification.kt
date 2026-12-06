@@ -46,6 +46,7 @@ object AdbPairingNotification {
     const val EXTRA_PORT = "pairing_port"
     const val REMOTE_INPUT_KEY = "pairing_code"
 
+    const val NOTIFICATION_ID_SEARCHING = 4100
     const val NOTIFICATION_ID_ENTRY = 4101
     const val NOTIFICATION_ID_PROGRESS = 4102
     const val NOTIFICATION_ID_RESULT = 4103
@@ -159,6 +160,26 @@ object AdbPairingNotification {
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(app).notify(NOTIFICATION_ID_RESULT, notification)
+    }
+
+    /**
+     * 第 10 轮：看门服务的前台通知——点「打开配对页」时先挂上，告诉用户去开配对页；
+     * 发现端口后服务再发带 RemoteInput 的输码通知（NOTIFICATION_ID_ENTRY）。
+     */
+    fun buildSearchingNotification(context: Context): Notification {
+        val app = context.applicationContext
+        ensureChannel(app)
+        return NotificationCompat.Builder(app, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_menu_info_details)
+            .setContentTitle("正在等配对页…")
+            .setContentText("去无线调试点「使用配对码配对设备」，保持那个页面开着，输码通知马上就来")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("去无线调试点「使用配对码配对设备」，保持那个页面开着别关；找到配对页后这里会发一条能输码的通知，下拉通知栏输六位码就行，不用切回 Nestro。"))
+            .setContentIntent(openAppPendingIntent(app))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .build()
     }
 
     internal fun buildProgressNotification(context: Context): Notification {
