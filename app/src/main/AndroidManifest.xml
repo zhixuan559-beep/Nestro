@@ -44,6 +44,10 @@
         <receiver android:name=".phone.PhoneAgentNotificationReceiver" android:exported="false" />
         <!-- 第 9 轮：通知栏配对码的后台配对服务（短时前台服务，码到才启动，配完自停）。 -->
         <service android:name=".phone.AdbPairingService" android:exported="false" android:foregroundServiceType="shortService" />
+        <!-- 第 10 轮：配对看门服务——点「打开配对页」时前台启动，后台发现配对端口并发输码通知，守约 5 分钟故用 specialUse。 -->
+        <service android:name=".phone.AdbPairingWatchdogService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Waiting for wireless debugging pairing page to post the code-entry notification" />
+        </service>
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="specialUse|mediaProcessing" tools:node="merge">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated phone automation task" />
         </service>
