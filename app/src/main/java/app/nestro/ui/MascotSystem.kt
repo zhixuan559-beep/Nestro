@@ -46,7 +46,7 @@ import kotlin.math.sin
  * 聆听/干活姿态图构图不同、用户上传图位置未知，都只享受整体动作，不叠加脸部层。
  */
 
-/** 吉祥物状态：常态眨眼呼吸、聆听、思考、干活、说话、完成开心、闲置打盹。 */
+/** 吉祥物状态：常态待机静止（第九轮：待机不动，只在状态变化时动）、聆听、思考、干活、说话、完成开心、闲置打盹。 */
 enum class MascotState(val label: String) {
     Idle("待机中"),
     Listening("聆听中"),
@@ -292,7 +292,12 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         animationSpec = motionSpring,
         label = "mascot-doze",
     )
-    val scale = (if (animated) breathScale else 1f) *
+    // （第九轮第 3 项：常态待机静止不动——呼吸缩放、上下浮动、慢摇头、敲键盘、
+    // 眨眼都只在非待机态跑；Idle 时不读无限过渡的值（不读就不触发重组），
+    // 画面逐帧完全相同。状态切换的弹簧（倾斜/弹跳/变暗）仍保留，
+    // Idle 的目标值本就是静止值（0/1/1），不会因此动起来。）
+    val still = !animated || state == MascotState.Idle
+    val scale = (if (still) 1f else breathScale) *
         (if (animated) stateScale else 1f)
     val swayAmplitude = when (state) {
         MascotState.Idle -> 3f
@@ -303,11 +308,11 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         scale = scale,
         rotation = if (animated) rotation else 0f,
         alpha = if (animated) alpha else 1f,
-        translationY = if (animated) {
+        translationY = if (still) 0f else {
             -bobPhase * bobPx +
                 if (state == MascotState.Working) (0.65f * typingFast + 0.35f * typingSlow) * typingPx else 0f
-        } else 0f,
-        sway = if (animated) (swayPhase * 2f - 1f) * swayAmplitude else 0f,
+        },
+        sway = if (still) 0f else (swayPhase * 2f - 1f) * swayAmplitude,
     )
 }
 
@@ -360,7 +365,10 @@ internal fun MascotFaceOverlays(
     modifier: Modifier = Modifier,
 ) {
     if (!faceOverlaysVisible(state, hasCustomImage)) return
-    val (blinkPhase, mouthPhase) = rememberMascotFacePhase(animated)
+    // （第九轮第 3 项：待机态不眨眼。animated=false 时 rememberMascotFacePhase
+    // 不读过渡值、相位恒为 0（眼睛全睁），这里把 Idle 也当作不读——
+    // 眨眼周期 3.4s 内画面逐帧相同，待机才算真的静止。）
+    val (blinkPhase, mouthPhase) = rememberMascotFacePhase(animated && state != MascotState.Idle)
     val openness = if (state == MascotState.Dozing) 0.12f else
         blinkOpenness((blinkPhase * BLINK_CYCLE_MILLIS).toLong())
     val mouth = if (state == MascotState.Speaking) mouthOpenness((mouthPhase * MOUTH_CYCLE_MILLIS).toLong()) else 0f
