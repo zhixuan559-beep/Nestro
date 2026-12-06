@@ -19,6 +19,7 @@ import app.nestro.media.MediaIntelligenceRegistry
 import app.nestro.media.OpenAiCompatibleMediaIntelligenceProvider
 import app.nestro.media.VideoProviderAdapter
 import app.nestro.media.VideoProviderPresetCatalog
+import app.nestro.speech.SpeechPresetAdapter
 import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfig
 import app.nestro.speech.SpeechProviderConfigStore
@@ -893,7 +894,7 @@ private fun LanguageCategoryPage(
 
 /**
  * 第八轮第 2 项：语音模型分类页（第三层）——ASR 与 TTS 分开选、全局生效。
- * 每类只列能在现有 OpenAI 兼容客户端上真跑的预置厂家；手动配置收进底部的「手动配置」行。
+ * 每类只列已接通客户端的预置厂家（OpenAI 兼容一路与百炼原生分支）；手动配置收进底部的「手动配置」行。
  */
 @Composable
 private fun VoiceCategoryPage(
@@ -1073,7 +1074,7 @@ private fun VoicePresetKeyPage(
             store.saveSlot(
                 preset.kind,
                 SpeechProviderConfig(
-                    providerId = "openai-compatible",
+                    providerId = if (preset.adapter == SpeechPresetAdapter.DASHSCOPE_NATIVE) "dashscope-native" else "openai-compatible",
                     baseUrl = preset.baseUrl,
                     apiKey = key,
                     model = "",
@@ -1177,7 +1178,11 @@ private fun VoicePresetKeyPage(
                             testing = true
                             testResult = "测试中…"
                             scope.launch {
-                                testResult = onTestEndpoint(preset.baseUrl, savedKey, "models")
+                                testResult = onTestEndpoint(
+                                    preset.baseUrl,
+                                    savedKey,
+                                    SpeechProviderPresetCatalog.probePath(preset.adapter)
+                                )
                                 testing = false
                             }
                         },

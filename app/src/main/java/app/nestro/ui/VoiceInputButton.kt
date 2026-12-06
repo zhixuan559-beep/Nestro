@@ -9,7 +9,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
 import app.nestro.speech.AndroidSpeechRecognitionController
-import app.nestro.speech.OpenAiCompatibleSpeechInputProvider
+import app.nestro.speech.SpeechProviderFactory
 import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfigStore
 import app.nestro.speech.SpeechRecordingController
@@ -171,7 +171,7 @@ fun VoiceInputButton(
             try {
                 val wav = withContext(Dispatchers.IO) { recorder.stopAndGetWav() }
                 val config = providerStore.readFor(SpeechPresetKind.ASR) ?: error("请先保存远程语音服务配置")
-                val transcript = OpenAiCompatibleSpeechInputProvider()
+                val transcript = SpeechProviderFactory.inputProvider(config)
                     .transcribe(wav, "audio/wav", config)
                 val text = transcript.text.trim()
                 if (text.isBlank()) {
