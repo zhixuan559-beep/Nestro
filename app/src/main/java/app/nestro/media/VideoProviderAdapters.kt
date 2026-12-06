@@ -304,7 +304,9 @@ class ArkSeedanceVideoAdapter(
                 .toString()
             val created = submitVideoTask(transport, "$base/contents/generations/tasks", headers, body)
             val taskId = created.optString("id").trim()
-            require(taskId.matches(Regex("[A-Za-z0-9._~-]{1,240}"))) { "视频服务没有返回有效任务 ID" }
+            if (!taskId.matches(Regex("[A-Za-z0-9._~-]{1,240}"))) {
+                throw IllegalStateException("视频服务没有返回有效任务 ID")
+            }
             val videoUrl = pollVideoResult(
                 transport,
                 "$base/contents/generations/tasks/${encodePathSegment(taskId)}",
@@ -369,7 +371,9 @@ class DashscopeWanxiangVideoAdapter(
                 body
             )
             val taskId = created.optJSONObject("output")?.optString("task_id").orEmpty().trim()
-            require(taskId.matches(Regex("[A-Za-z0-9._~-]{1,240}"))) { "视频服务没有返回有效任务 ID" }
+            if (!taskId.matches(Regex("[A-Za-z0-9._~-]{1,240}"))) {
+                throw IllegalStateException("视频服务没有返回有效任务 ID")
+            }
             val videoUrl = pollVideoResult(
                 transport,
                 "$base/api/v1/tasks/${encodePathSegment(taskId)}",
