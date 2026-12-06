@@ -33,6 +33,9 @@ import java.util.concurrent.ConcurrentHashMap
  * 所以两家各走专用适配器；通用客户端只留给自定义 OpenAI 兼容配置。
  * 失败只说人话：状态码与异常一律走 ModelConnectionService 的人话映射，
  * 绝不把原始错误码、状态码、异常原文带给用户。
+ * 第十轮第 2 项新增三家（2026-12-07 直读官方文档，口径见 VideoProviderPresetCatalog 注释）：
+ * MiniMax 海螺 content[] 提交 + task.content.url；Runway text_to_video + 版本头 + output[0]；
+ * 硅基流动（平台托管）video/submit + POST video/status + results.videos[0].url。
  * GitHub 现成实现核查（2026-12-06）：官方只有 Python SDK（volcenginesdkarkruntime、
  * dashscope），无 Kotlin/Android 原生客户端可借；故按官方 HTTP 契约手写本文件。
  */
@@ -175,6 +178,9 @@ object VideoGenerationAdapterFactory {
         when (VideoProviderPresetCatalog.byId(config.providerId)?.adapter) {
             VideoProviderAdapter.ARK_SEEDANCE -> ArkSeedanceVideoAdapter(config, transport)
             VideoProviderAdapter.DASHSCOPE_WANXIANG -> DashscopeWanxiangVideoAdapter(config, transport)
+            VideoProviderAdapter.MINIMAX_HAILUO -> MiniMaxHailuoVideoAdapter(config, transport)
+            VideoProviderAdapter.RUNWAY -> RunwayVideoAdapter(config, transport)
+            VideoProviderAdapter.SILICONFLOW_WAN -> SiliconFlowWanVideoAdapter(config, transport)
             null -> null
         }
 }
@@ -219,10 +225,12 @@ private suspend fun pollVideoResult(
     pollUrl: String,
     headers: Map<String, String>,
     onProgress: (Int) -> Unit,
+    method: String = "GET",
+    body: String? = null,
     interpret: (JSONObject) -> VideoPollResult
 ): String {
     for (attempt in 0 until MAX_STATUS_POLLS) {
-        val response = runCatching { transport.request("GET", pollUrl, headers, null, 25_000) }
+        val response = runCatching { transport.request(method, pollUrl, headers, body, 25_000) }
             .getOrElse { throw humanizeTransportError(it) }
         if (response.status !in 200..299) {
             throw IllegalStateException(ModelConnectionService.humanizeHttpStatus(response.status))
@@ -391,6 +399,177 @@ class DashscopeWanxiangVideoAdapter(
                     }
                     "FAILED", "CANCELED" -> VideoPollResult.Failed("视频生成失败，请换个提示词再试")
                     "UNKNOWN" -> VideoPollResult.Failed("视频任务找不到了，请重新生成")
+                    else -> VideoPollResult.Pending
+                }
+            }
+            val output = downloadVideoResult(transport, videoUrl, config)
+            onProgress(100)
+            output
+        }
+
+    override fun cancel() {
+        transport.cancel()
+    }
+}
+
+/**
+ * 第十轮第 2 项：MiniMax 海螺原生适配（官方 Create/Query Task 页，2026-12-07 直读）。
+ * 文生视频只发 content:[{type:"text", text}] 一项；768P / 16:9 / 5 秒是预置默认值
+ * （文生视频 ratio 必填且不能 adaptive）。提交返回 task_id，轮询 task.status，
+ * 成品 task.content.url；响应也兼容 flat 形态（字段在顶层）。
+ */
+class MiniMaxHailuoVideoAdapter(
+    private val config: MediaProviderConfig,
+    private val transport: VideoHttpTransport = HttpUrlConnectionVideoTransport()
+) : VideoGenerationAdapter {
+    override suspend fun generate(prompt: String, onProgress: (Int) -> Unit): File =
+        withContext(Dispatchers.IO) {
+            requireValidVideoTask(config, prompt)
+            onProgress(3)
+            val base = config.baseUrl.trimEnd('/')
+            val headers = mapOf(config.videoAuthHeader to config.videoAuthPrefix + config.apiKey)
+            val body = JSONObject()
+                .put("model", config.videoGenerationModel)
+                .put(
+                    "content",
+                    JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
+                )
+                .put("resolution", "768P")
+                .put("duration", 5)
+                .put("ratio", "16:9")
+                .toString()
+            val created = submitVideoTask(transport, "$base/v2/video_generation", headers, body)
+            val taskId = created.optString("task_id").trim()
+                .ifBlank { created.optJSONObject("task")?.optString("id").orEmpty().trim() }
+            if (!taskId.matches(Regex("[A-Za-z0-9._~-]{1,240}"))) {
+                throw IllegalStateException("视频服务没有返回有效任务 ID")
+            }
+            val videoUrl = pollVideoResult(
+                transport,
+                "$base/v2/query/video_generation/${encodePathSegment(taskId)}",
+                headers,
+                onProgress
+            ) { json ->
+                val task = json.optJSONObject("task") ?: json
+                when (task.optString("status").lowercase()) {
+                    "succeeded" -> {
+                        val url = task.optJSONObject("content")?.optString("url").orEmpty()
+                        if (url.isNotBlank()) VideoPollResult.Succeeded(url)
+                        else VideoPollResult.Failed("视频生成失败，请换个提示词再试")
+                    }
+                    "failed", "cancelled" -> VideoPollResult.Failed("视频生成失败，请换个提示词再试")
+                    else -> VideoPollResult.Pending
+                }
+            }
+            val output = downloadVideoResult(transport, videoUrl, config)
+            onProgress(100)
+            output
+        }
+
+    override fun cancel() {
+        transport.cancel()
+    }
+}
+
+/**
+ * 第十轮第 2 项：Runway 原生适配（官方 Using the API / Models 页，2026-12-07 直读）。
+ * 文生视频 POST {base}/text_to_video {model, promptText, ratio, duration}，
+ * 每请求带 X-Runway-Version 头；轮询 GET {base}/tasks/{id}，
+ * status SUCCEEDED 时成品 output[0]。1280:720 / 5 秒是预置默认值。
+ */
+class RunwayVideoAdapter(
+    private val config: MediaProviderConfig,
+    private val transport: VideoHttpTransport = HttpUrlConnectionVideoTransport()
+) : VideoGenerationAdapter {
+    override suspend fun generate(prompt: String, onProgress: (Int) -> Unit): File =
+        withContext(Dispatchers.IO) {
+            requireValidVideoTask(config, prompt)
+            onProgress(3)
+            val base = config.baseUrl.trimEnd('/')
+            val headers = mapOf(
+                config.videoAuthHeader to config.videoAuthPrefix + config.apiKey,
+                "X-Runway-Version" to VideoProviderPresetCatalog.RUNWAY_API_VERSION
+            )
+            val body = JSONObject()
+                .put("model", config.videoGenerationModel)
+                .put("promptText", prompt)
+                .put("ratio", "1280:720")
+                .put("duration", 5)
+                .toString()
+            val created = submitVideoTask(transport, "$base/text_to_video", headers, body)
+            val taskId = created.optString("id").trim()
+            if (!taskId.matches(Regex("[A-Za-z0-9._~-]{1,240}"))) {
+                throw IllegalStateException("视频服务没有返回有效任务 ID")
+            }
+            val videoUrl = pollVideoResult(
+                transport,
+                "$base/tasks/${encodePathSegment(taskId)}",
+                headers,
+                onProgress
+            ) { json ->
+                when (json.optString("status").uppercase()) {
+                    "SUCCEEDED" -> {
+                        val url = json.optJSONArray("output")?.optString(0).orEmpty()
+                        if (url.isNotBlank()) VideoPollResult.Succeeded(url)
+                        else VideoPollResult.Failed("视频生成失败，请换个提示词再试")
+                    }
+                    "FAILED", "CANCELLED" -> VideoPollResult.Failed("视频生成失败，请换个提示词再试")
+                    else -> VideoPollResult.Pending
+                }
+            }
+            val output = downloadVideoResult(transport, videoUrl, config)
+            onProgress(100)
+            output
+        }
+
+    override fun cancel() {
+        transport.cancel()
+    }
+}
+
+/**
+ * 第十轮第 2 项：硅基流动（平台托管）万相适配（官方 OpenAPI，2026-12-07 直读）。
+ * POST {base}/video/submit {model, prompt, image_size} 返回 requestId；
+ * 状态用 POST {base}/video/status {requestId} 轮询（与别家 GET 不同），
+ * status Succeed 时成品 results.videos[0].url（链接 1 小时有效）。
+ */
+class SiliconFlowWanVideoAdapter(
+    private val config: MediaProviderConfig,
+    private val transport: VideoHttpTransport = HttpUrlConnectionVideoTransport()
+) : VideoGenerationAdapter {
+    override suspend fun generate(prompt: String, onProgress: (Int) -> Unit): File =
+        withContext(Dispatchers.IO) {
+            requireValidVideoTask(config, prompt)
+            onProgress(3)
+            val base = config.baseUrl.trimEnd('/')
+            val headers = mapOf(config.videoAuthHeader to config.videoAuthPrefix + config.apiKey)
+            val body = JSONObject()
+                .put("model", config.videoGenerationModel)
+                .put("prompt", prompt)
+                .put("image_size", "1280x720")
+                .toString()
+            val created = submitVideoTask(transport, "$base/video/submit", headers, body)
+            val requestId = created.optString("requestId").trim()
+            if (!requestId.matches(Regex("[A-Za-z0-9._~-]{1,240}"))) {
+                throw IllegalStateException("视频服务没有返回有效任务 ID")
+            }
+            val statusBody = JSONObject().put("requestId", requestId).toString()
+            val videoUrl = pollVideoResult(
+                transport,
+                "$base/video/status",
+                headers,
+                onProgress,
+                method = "POST",
+                body = statusBody
+            ) { json ->
+                when (json.optString("status")) {
+                    "Succeed" -> {
+                        val url = json.optJSONObject("results")
+                            ?.optJSONArray("videos")?.optJSONObject(0)?.optString("url").orEmpty()
+                        if (url.isNotBlank()) VideoPollResult.Succeeded(url)
+                        else VideoPollResult.Failed("视频生成失败，请换个提示词再试")
+                    }
+                    "Failed" -> VideoPollResult.Failed("视频生成失败，请换个提示词再试")
                     else -> VideoPollResult.Pending
                 }
             }
