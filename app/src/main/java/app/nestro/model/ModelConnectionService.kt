@@ -46,7 +46,12 @@ class ModelConnectionService {
      * 视频百炼 GET api/v1/deployments/models 列表。
      * 成功（2xx）返回「连接成功」；其余一律返回人话原因，不带原始错误码。
      */
-    internal suspend fun testEndpoint(baseUrl: String, apiKey: String, path: String): String {
+    internal suspend fun testEndpoint(
+        baseUrl: String,
+        apiKey: String,
+        path: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): String {
         if (!baseUrl.startsWith("https://", ignoreCase = true) || apiKey.isBlank()) {
             return "请先填写 API Key"
         }
@@ -59,6 +64,7 @@ class ModelConnectionService {
                     connectTimeout = 15_000
                     readTimeout = 30_000
                     setRequestProperty("Authorization", "Bearer $apiKey")
+                    extraHeaders.forEach { (name, value) -> setRequestProperty(name, value) }
                     setRequestProperty("Accept", "application/json")
                 }
                 try {
