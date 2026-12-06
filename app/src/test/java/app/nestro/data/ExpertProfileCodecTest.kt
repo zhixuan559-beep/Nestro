@@ -37,6 +37,23 @@ class ExpertProfileCodecTest {
         assertNull(ExpertProfileCodec.validate(ExpertProfile(skillNames=listOf("检索"), temperature=0.8, maxTokens=2048), setOf("检索")))
     }
 
+    @Test fun roundTripsPerAgentModelMascotSizeAndCustomImage() {
+        // 第十轮第 3 项：该 Agent 的模型/吉祥物大小/造型图随资料存取；旧数据缺省为空。
+        val profile = ExpertProfile(
+            modelProfileId = "legacy-model-abc", mascotSize = "large",
+            customMascotPath = "/data/mascot_custom.jpg"
+        )
+        val decoded = ExpertProfileCodec.decode(ExpertProfileCodec.encode(mapOf("助手" to profile))).getValue("助手")
+        assertEquals(profile, decoded)
+        val legacy = ExpertProfileCodec.decode("{\"旧 Agent\":{}}").getValue("旧 Agent")
+        assertEquals("", legacy.modelProfileId)
+        assertEquals("", legacy.mascotSize)
+        assertEquals("", legacy.customMascotPath)
+        assertNotNull(ExpertProfileCodec.validate(ExpertProfile(mascotSize = "huge"), emptySet()))
+        assertNull(ExpertProfileCodec.validate(ExpertProfile(mascotSize = "off"), emptySet()))
+        assertNull(ExpertProfileCodec.validate(ExpertProfile(modelProfileId = "m1"), emptySet()))
+    }
+
     @Test fun roundTripsMascotSelectionAndRejectsUnknownMascot() {
         // 改版第 b 步：吉祥物形象随 Agent 配置一起存取；旧数据缺省为卡皮巴拉。
         val profile = ExpertProfile(mascot = "")
