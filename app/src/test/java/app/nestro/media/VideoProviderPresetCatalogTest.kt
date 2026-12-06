@@ -6,8 +6,8 @@ import org.junit.Test
 
 /**
  * 第八轮第 2 项：视频预置目录断言。两家都走原生适配分支（官方文档核对，2026-12-06）；
- * 通用视频客户端表达不了 Ark 的 content[] 请求体，也读不到百炼 output.task_id / results 数组，
- * 所以预置必须带 adapter 字段、不得冒充通用兼容。
+ * 通用视频客户端表达不了 Ark 的 content[] 请求体，也读不到百炼 output.task_id / output.video_url
+ * 嵌套路径，所以预置必须带 adapter 字段、不得冒充通用兼容。
  */
 class VideoProviderPresetCatalogTest {
 
