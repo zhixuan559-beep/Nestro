@@ -28,21 +28,23 @@ class SkillLibraryInteractionTest {
         composeRule.activityRule.scenario.recreate()
         composeRule.waitForIdle()
 
+        // 第十轮第 3 项：技能在设置 › Agent 与能力 › 技能。
         composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 改版第 b 步：抽屉里不再有“工具与扩展”行，工具目录改走底部「连接你的应用」。
-        // 真机回归第 9 项（#1861）：底部区已钉死、不随列表滚动，performScrollTo 要求可滚动祖先，
-        // 在钉死行上抛「Semantic Node has no parent layout with a Scroll SemanticsAction」；直接点。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        // 先等工具目录页真正落位再点 “Skills”：抽屉关闭有 160ms 真实延时（LaunchedEffect delay），
-        // 目录页未挂载时点入口会落空；“模型管理”只在目录页出现，可作落位信号。
         composeRule.waitUntil(timeoutMillis = 10_000) {
-            composeRule.onAllNodesWithText("模型管理").fetchSemanticsNodes().isNotEmpty()
+            composeRule.onAllNodesWithText("设置", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("Skills").performScrollTo().performClick()
+        composeRule.onNodeWithText("设置", substring = false).performClick()
+        // 先等设置页真正落位再点「技能」：抽屉关闭有 160ms 真实延时，
+        // “连接与扩展”只在设置页出现，可作落位信号。
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("连接与扩展").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("技能", substring = false).performScrollTo().performClick()
         // #1749：performScrollTo() 本身要求节点已在语义树里；切页过渡未完成时节点还不存在，
         // 直接滚会抛“could not find any node”（:39）。先等节点出现，再滚、再等可见。
         // #1750：标题 10 秒未出现——切页点击偶发被吞（布局未稳时点中行间空隙），不是标题不存在；
-        // 标题未出现且 “Skills” 入口仍在时重点击，最多 3 次；三次都等不到才让后继断言报失败。
+        // 标题未出现且「技能」入口仍在时重点击，最多 3 次；三次都等不到才让后继断言报失败。
         var titleSeen = false
         var attempts = 0
         while (!titleSeen && attempts < 3) {
@@ -53,8 +55,8 @@ class SkillLibraryInteractionTest {
                 }
                 true
             }.getOrDefault(false)
-            if (!titleSeen && composeRule.onAllNodesWithText("Skills").fetchSemanticsNodes().isNotEmpty()) {
-                composeRule.onNodeWithText("Skills").performScrollTo().performClick()
+            if (!titleSeen && composeRule.onAllNodesWithText("技能", substring = false).fetchSemanticsNodes().isNotEmpty()) {
+                composeRule.onNodeWithText("技能", substring = false).performScrollTo().performClick()
             }
         }
         composeRule.onNodeWithText("本地技能库").performScrollTo()

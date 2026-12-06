@@ -49,6 +49,28 @@ class NestroAppSmokeTest {
         }
     }
 
+    /** 第十轮第 3 项：全局功能全在设置栏——抽屉底部「设置」进，等抽屉卸载再往下点。 */
+    private fun openSettings() {
+        composeRule.onNodeWithContentDescription("菜单").performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("设置", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("设置", substring = false).performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty() &&
+                composeRule.onAllNodesWithText("连接与扩展", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    /** 设置 › 模型行（组标签与行同名，行是第二个节点）。 */
+    private fun openModelSettings() {
+        openSettings()
+        composeRule.onAllNodesWithText("模型", substring = false)[1].performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("语言模型", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     @Test
     fun mainScreenRendersApplicationHeader() {
         // 改版新 a 步：顶栏标题「Nestro」已撤，顶栏只剩抽屉圆钮、助手胶囊、电话圆钮。
@@ -56,9 +78,9 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithContentDescription("电话").assertIsDisplayed()
     }
     @Test
-    fun opensConversationHistoryFromProfilePage() {
-        // 改版第 c 步：抽屉「更多」组已撤，最近对话改走资料页（顶栏名字胶囊进）。
-        composeRule.onNodeWithContentDescription("打开资料页").performClick()
+    fun opensConversationHistoryFromSettings() {
+        // 第十轮第 3 项：最近对话在设置 › 数据。
+        openSettings()
         composeRule.onNodeWithText("最近对话", substring = true).performScrollTo().performClick()
 
         composeRule.onNodeWithText("搜索会话标题与内容").assertIsDisplayed()
@@ -67,15 +89,10 @@ class NestroAppSmokeTest {
 
     @Test
     fun systemBackReturnsFromToolPageToChat() {
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        // 真机回归第 9 项（#1861）：底部区已钉死、不随列表滚动，performScrollTo 要求可滚动祖先，
-        // 在钉死行上抛「Semantic Node has no parent layout with a Scroll SemanticsAction」；直接点。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        composeRule.onNodeWithText("工具与扩展", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("模型管理").performClick()
-        // 第三轮第 5 项（效果图 15）：模型列表页标题改成「模型」。
-        composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
+        // 第十轮第 3 项：设置 › 连接与扩展 › MCP 直达 MCP 工具中心（不再经工具目录）。
+        openSettings()
+        composeRule.onNodeWithText("MCP", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("MCP 工具中心", substring = false).assertIsDisplayed()
 
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.onBackPressedDispatcher.onBackPressed()
@@ -109,23 +126,26 @@ class NestroAppSmokeTest {
     }
 
     @Test
-    fun toolsDirectoryListsEveryManagementDestination() {
-        // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-
+    fun settingsListsEveryManagementDestination() {
+        // 第十轮第 3 项：原工具目录 15 条 + 资料页搬出项全部收进设置八组。
+        openSettings()
         listOf(
-            "模型管理",
             "双模型比较",
-            "语音",
-            "Skills",
-            "工作流",
-            "插件",
             "MCP",
+            "插件",
             "能力与授权",
-            "记忆管理",
+            "Agent 与群聊",
+            "技能",
+            "自动化",
+            "任务中心",
+            "记忆与备份",
             "知识库",
-            "产物库",
+            "生成的文件",
+            "项目空间",
+            "最近对话",
+            "手机控制",
+            "电脑（虚拟屏）",
+            "电话与语音",
             "媒体工作区",
             "代码工作区",
             "Git 工作区"
@@ -134,23 +154,23 @@ class NestroAppSmokeTest {
                 .performScrollTo()
                 .assertIsDisplayed()
         }
+        composeRule.onAllNodesWithText("工具与扩展", substring = false).assertCountEquals(0)
     }
 
     @Test
-    fun opensProjectSpacesFromProfilePage() {
-        // 改版第 c 步：抽屉「更多」组已撤，项目空间改走资料页（顶栏名字胶囊进）。
-        composeRule.onNodeWithContentDescription("打开资料页").performClick()
+    fun opensProjectSpacesFromSettings() {
+        // 第十轮第 3 项：项目空间在设置 › 数据。
+        openSettings()
         composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().performClick()
 
         composeRule.onNodeWithText("每个空间拥有独立会话与项目指令。", substring = true).assertIsDisplayed()
     }
 
     @Test
-    fun opensVoiceInputGuidanceFromToolsDirectory() {
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        composeRule.onNodeWithText("语音", substring = false).performClick()
+    fun opensVoiceInputGuidanceFromSettings() {
+        // 第十轮第 3 项：电话与语音在设置 › 设备。
+        openSettings()
+        composeRule.onNodeWithText("电话与语音", substring = false).performScrollTo().performClick()
 
         composeRule.onNodeWithText("语音输入与输出").assertIsDisplayed()
         composeRule.onNodeWithText(
@@ -167,12 +187,8 @@ class NestroAppSmokeTest {
         // 堆栈里无测试方法帧）。偶发、与测试代码行号无关：每次点按前等帧时钟空闲，
         // 降低按压交互撞上重组帧的概率。生产代码未动——真机主线程自带 Looper，不会崩。
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        // “知识库”是工具页第 11 个入口，手机屏下在折叠线以下：直接点按会把触摸注到屏外坐标、被静默丢弃，
-        // 页面切不过去（#1645 即因此在 :118 找不到“本地知识库”节点）。先滚到可见再点（同文件 :85/:93 既有模式）。
+        // 第十轮第 3 项：知识库在设置 › 数据，手机屏下在折叠线以下，先滚到可见再点。
+        openSettings()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("知识库", substring = false).performScrollTo().performClick()
 
@@ -191,10 +207,9 @@ class NestroAppSmokeTest {
 
     @Test
     fun opensWorkflowAndSettingsDestinations() {
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        composeRule.onNodeWithText("工作流", substring = false).performClick()
+        // 第十轮第 3 项：自动化（工作流）在设置 › Agent 与能力。
+        openSettings()
+        composeRule.onNodeWithText("自动化", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("工作流").assertIsDisplayed()
         composeRule.onNodeWithText("自动调度").performClick()
         composeRule.onNodeWithText("本机保存 · 支持重复日程与后台提醒").assertIsDisplayed()
@@ -203,21 +218,15 @@ class NestroAppSmokeTest {
 
         // 第四轮 P1-B：工作流是子页、无主界面顶栏，回主界面走系统返回，不再点「菜单」。
         backToChat()
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 真机回归第 2 轮：设置只走抽屉底部，不再从资料页进。
-        composeRule.onNodeWithText("设置", substring = false).performClick()
-        composeRule.onNodeWithText("设置", substring = false).assertIsDisplayed()
+        openSettings()
         composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("本地数据备份").assertIsDisplayed()
     }
 
     @Test
     fun modelSettingsCanBeOpenedFromToolsDirectory() {
-        // 改版第 b 步：模型管理改走抽屉底部「连接你的应用」→ 工具目录。
-        // 第三轮第 5 项（效果图 15）：模型页第一层标题是「模型」。
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        composeRule.onNodeWithText("模型管理").performClick()
+        // 第十轮第 3 项：模型在设置 › 模型。
+        openModelSettings()
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
     }
 
@@ -225,9 +234,7 @@ class NestroAppSmokeTest {
     fun modelFirstLayerShowsProvidersKeyUsageAndAdvanced() {
         // 第八轮第 2 项（三层结构）：模型页第一层只剩三个大类＋自定义服务商；
         // 预置厂家在第三层（点「语言模型」进），Key、用量、高级设置、测试入口随服务商 Key 页走。
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        composeRule.onNodeWithText("模型管理").performClick()
+        openModelSettings()
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("语言模型", substring = false).assertIsDisplayed()
         // 第一层是整页滚动的 Column，下面的行可能在折叠线下——先滚到可见再断言（#1910）。
@@ -289,28 +296,8 @@ class NestroAppSmokeTest {
         // 节点未合成时 waitUntil 里的 performScrollTo 永远找不到它，盲重发也救不回来；
         // 先开一个全新空会话再发送，提示就是列表里唯二的消息之一，不依赖滚动也能直接显示。
         // 注意抽屉里的「新建对话」只回首页不建会话，要去「最近对话」页点「＋ 新建对话」按钮才建空会话。
-        // 改版第 c 步：抽屉「更多」组已撤，最近对话改走资料页——先点主助手行收起抽屉回对话页，
-        // 再点顶栏名字胶囊进资料页（窄屏下抽屉开着时主内容已卸载，胶囊不在树里）。
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        // 第三轮第 3 项：预置 Agent 已删，Agent 为空时「我的 Agent」标题不再出现，改等主助手行。
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithContentDescription("主助手对话").assertIsDisplayed()
-            }.isSuccess
-        }
-        // 第三轮第 3 项：行文案就是「小轩」，与顶栏名字胶囊撞车，改按行的 contentDescription 定位。
-        composeRule.onNodeWithContentDescription("主助手对话").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithContentDescription("打开资料页").assertIsDisplayed()
-            }.isSuccess
-        }
-        composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithText("模型与用量", substring = false).assertIsDisplayed()
-            }.isSuccess
-        }
+        // 第十轮第 3 项：最近对话在设置 › 数据。
+        openSettings()
         composeRule.onNodeWithText("最近对话", substring = true).performScrollTo().performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
@@ -571,10 +558,8 @@ class NestroAppSmokeTest {
 
     @Test
     fun modelConfigurationFormShowsValidationInsteadOfSavingIncompleteData() {
-        // 改版第 b 步：模型管理改走抽屉底部「连接你的应用」→ 工具目录。
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        composeRule.onNodeWithText("模型管理").performClick()
+        // 第十轮第 3 项：模型在设置 › 模型。
+        openModelSettings()
         composeRule.onNodeWithText("模型", substring = false).assertIsDisplayed()
         // 第三轮第 5 项（效果图 15/16）：保存配置表单沉到服务商 Key 页里的「高级设置」。
         // 第八轮第 2 项：DeepSeek 在第三层，先点「语言模型」分类。
@@ -589,11 +574,8 @@ class NestroAppSmokeTest {
 
     @Test
     fun modelConnectionTestStaysDisabledUntilRequiredFieldsAreProvided() {
-        // 改版第 b 步：模型管理改走抽屉底部「连接你的应用」→ 工具目录。
-        // 第三轮第 5 项（效果图 15/16）：连接测试沉到服务商 Key 页里的「高级设置」。
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
-        composeRule.onNodeWithText("模型管理").performClick()
+        // 第十轮第 3 项：模型在设置 › 模型。
+        openModelSettings()
         // 第八轮第 2 项：DeepSeek 在第三层，先点「语言模型」分类。
         composeRule.onNodeWithText("语言模型", substring = false).performClick()
         composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
@@ -610,9 +592,9 @@ class NestroAppSmokeTest {
             composeRule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             composeRule.waitForIdle()
 
-            // 改版第 c 步：抽屉「更多」组已撤，项目空间改走资料页（顶栏名字胶囊进）。
-            composeRule.onNodeWithContentDescription("打开资料页").performClick()
-            // 资料页经 Crossfade 异步切换，横屏重组后内容可能晚于点击返回；
+            // 第十轮第 3 项：项目空间在设置 › 数据。
+            openSettings()
+            // 设置页经 Crossfade 异步切换，横屏重组后内容可能晚于点击返回；
             // 先等「项目空间」真正出现再滚到可见并点击，避免时序抖动。
             // #1963 attempt 2 教训（此前 #1709/#1921/#1923 同款 30 秒超时）：
             // 旧写法把 performScrollTo 包进 waitUntil 轮询——页未打开或滚动祖先
@@ -629,7 +611,9 @@ class NestroAppSmokeTest {
                 true
             }.getOrDefault(false)
             if (!rowAppeared) {
-                composeRule.onNodeWithContentDescription("打开资料页").performClick()
+                // 行未出现说明设置页没落位：回对话页重进一次设置。
+                backToChat()
+                openSettings()
                 composeRule.waitUntil(timeoutMillis = 30_000) {
                     runCatching {
                         composeRule.onNodeWithText("项目空间", substring = true).assertExists()
@@ -666,9 +650,9 @@ class NestroAppSmokeTest {
     fun expertTemplateLibraryStartsEmptyWithoutBuiltIns() {
         // 第四轮第 3 项（2026-12-02）：不预置任何 Agent，内置模板已清；模板库默认是空的，
         // 计数 0 个、空态文案可见，搜不到任何内置项。
-        // 改版第 c 步：Agent 页改走顶栏名字胶囊 → 资料页 →「Agent」行。
-        composeRule.onNodeWithContentDescription("打开资料页").performClick()
-        composeRule.onNodeWithText("Agent", substring = false).performScrollTo().performClick()
+        // 第十轮第 3 项：Agent 页在设置 › Agent 与能力 › Agent 与群聊。
+        openSettings()
+        composeRule.onNodeWithText("Agent 与群聊", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("模板库").performClick()
 
         // 计数行在弹窗可滚动列内，可能位于折叠线以下；先滚到可见再断言。
@@ -688,9 +672,15 @@ class NestroAppSmokeTest {
     fun phoneAgentIsNotExposedAsPrimaryNavigationDestination() {
         composeRule.onNodeWithContentDescription("菜单").performClick()
         composeRule.onAllNodesWithText("手机自动化").assertCountEquals(0)
-        // 改版第 b 步：工具目录改走抽屉底部「连接你的应用」。
-        composeRule.onNodeWithText("连接你的应用", substring = true).performClick()
+        // 第十轮第 3 项：抽屉只留设置，设置里也没有「手机自动化」一级入口。
+        composeRule.onAllNodesWithText("连接你的应用", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("通讯应用", substring = false).assertCountEquals(0)
+        composeRule.onNodeWithText("设置", substring = false).performClick()
+        composeRule.waitUntil(timeoutMillis = 30_000) {
+            composeRule.onAllNodesWithText("连接与扩展", substring = false).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onAllNodesWithText("手机自动化").assertCountEquals(0)
+        composeRule.onAllNodesWithText("工具与扩展", substring = false).assertCountEquals(0)
     }
 
 }

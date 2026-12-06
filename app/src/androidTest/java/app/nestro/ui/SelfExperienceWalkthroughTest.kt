@@ -159,10 +159,10 @@ class SelfExperienceWalkthroughTest {
         // 注意：不要用 contentDescription「主助手资料」等资料页打开——顶栏头像（NestroApp.kt:2447）
         // 与资料页卡片（ProfilePage.kt:127）共用这个描述，资料页打开时树里有 2 个节点，
         // onNodeWithContentDescription 会因「恰好一个」抛错、waitUntil 一直等到 30 秒超时（#1919）。
-        // 第五轮 P2：「名字」卡片已删，改以「模型与用量」等资料页打开（只在资料页出现）。
-        waitForText("模型与用量")
-        composeRule.onNodeWithText("模型与用量", substring = false).assertIsDisplayed()
-        // 第五轮补充五：资料页数据组补回「设置」入口行，树里只剩这一处「设置」。
+        // 第十轮第 3 项：资料页只剩单 Agent 项，以「该 Agent 的模型」等资料页打开。
+        waitForText("该 Agent 的模型")
+        composeRule.onNodeWithText("该 Agent 的模型", substring = false).assertIsDisplayed()
+        // 资料页只留一个「设置」入口行，树里只剩这一处「设置」。
         composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(1)
         screenshot("02-profile")
 
@@ -181,21 +181,21 @@ class SelfExperienceWalkthroughTest {
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty()
         }
-        // 第五轮 P2：设置分组标签已改效果图短名——「模型」标签与「模型」行同名，树里共 2 个节点；
-        // 等「已连接的服务」证明设置页已打开，再以计数 2 锁定标签＋行都在。
-        waitForText("已连接的服务")
+        // 第十轮第 3 项：设置八组——「模型」标签与「模型」行同名，树里共 2 个节点；
+        // 等「连接与扩展」证明设置页已打开，再以计数 2 锁定标签＋行都在。
+        waitForText("连接与扩展")
         composeRule.onAllNodesWithText("模型", substring = false).assertCountEquals(2)
         // 第四轮 P1-A：持久状态「尚未配置模型」不许再走悬浮条盖住列表行（旧版 03 图盖住了「记忆与备份」行）。
         composeRule.onAllNodesWithText("尚未配置模型", substring = false).assertCountEquals(0)
         // 第四轮 P1-B：子页整页化——设置页不许再有主界面顶栏（旧版 03 图顶栏仍在、电话键也在）。
         composeRule.onAllNodesWithContentDescription("菜单").assertCountEquals(0)
         screenshot("03-settings")
-        // 设置首层只有 7 行：记忆与备份在第二组；首层不许有 Key 直填区。
+        // 设置首层八组：记忆与备份在数据组；首层不许有 Key 直填区。
         composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("API Key", substring = false).assertCountEquals(0)
 
         // d. 设置 → 模型列表 → DeepSeek Key 页，填假 Key 保存。
-        // 上一步滚到过「记忆与备份」，「模型」行可能已在折叠线外：先滚回可见再点。
+        // 上一步滚到过「记忆与备份」，「模型」行右值可能已在折叠线外：先滚回可见再点。
         // 第五轮 P2：「模型」标签与行同名，点行改走右值「还没配置模型」（全新用户、未配模型时的行值）。
         composeRule.onNodeWithText("还没配置模型", substring = false).performScrollTo().performClick()
         waitForText("语言模型")

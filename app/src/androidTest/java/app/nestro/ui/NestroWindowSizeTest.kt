@@ -105,28 +105,36 @@ class NestroWindowSizeTest {
         }
 
         val destinations = listOf(
-            // 改版第 c 步：抽屉「更多」组已撤，最近对话/项目空间改走资料页（第三个分量 true）；
-            // 主助手行与连接入口仍走抽屉。真机回归第 2 轮：设置只走抽屉底部，不再从资料页进。
+            // 第十轮第 3 项：最近对话/项目空间/MCP 改走设置（第三个分量 true = 经设置）；
+            // 主助手行与设置入口走抽屉（抽屉底部只留设置）。
             // 输入框占位文案只在对话页出现，用它判定已进对话页，不受残留消息影响。
             Triple("小轩", "长按说话，轻触输入", false),
             Triple("最近对话", "对话历史", true),
             Triple("项目空间", "项目空间", true),
-            Triple("连接你的应用", "工具与扩展", false),
+            Triple("MCP", "MCP 工具中心", true),
             Triple("设置", "设置", false)
         )
 
         windowSizes.forEach { size ->
             composeRule.runOnIdle { windowSize.value = size }
             composeRule.waitForIdle()
-            destinations.forEach { (navigationLabel, pageTitle, viaProfile) ->
-                if (viaProfile) {
-                    waitForNodeWithContentDescription("打开资料页")
-                    composeRule.onNodeWithContentDescription("打开资料页").performClick()
+            destinations.forEach { (navigationLabel, pageTitle, viaSettings) ->
+                if (viaSettings) {
+                    waitForNodeWithContentDescription("菜单")
+                    composeRule.onNodeWithContentDescription("菜单").performClick()
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText("设置").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    composeRule.onNodeWithText("设置", substring = false).performClick()
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty() &&
+                            composeRule.onAllNodesWithText("连接与扩展").fetchSemanticsNodes().isNotEmpty()
+                    }
                 } else {
                     waitForNodeWithContentDescription("菜单")
                     composeRule.onNodeWithContentDescription("菜单").performClick()
                 }
-                // 真机回归第 9 项（#1861）：「连接你的应用」与「设置」已钉在抽屉底部、不随列表滚动，
+                // 真机回归第 9 项（#1861）：「设置」已钉在抽屉底部、不随列表滚动，
                 // performScrollTo 要求可滚动祖先，在钉死行上抛错；钉死行直接点，其余行仍先滚后点。
                 if (navigationLabel == "小轩") {
                     // 第三轮第 3 项：主助手行不再带「（主助手）」后缀，行文案就是名字本身；
@@ -134,7 +142,7 @@ class NestroWindowSizeTest {
                     composeRule.onNodeWithContentDescription("主助手对话")
                         .performScrollTo()
                         .performClick()
-                } else if (navigationLabel == "连接你的应用" || navigationLabel == "设置") {
+                } else if (navigationLabel == "设置") {
                     composeRule.onNodeWithText(navigationLabel, substring = true).performClick()
                 } else {
                     composeRule.onNodeWithText(navigationLabel, substring = true)
@@ -153,11 +161,18 @@ class NestroWindowSizeTest {
                 // 第四轮 P1-B：每站看完都回主界面，下一站才能从顶栏（菜单/名字胶囊）出发。
                 backToChat()
             }
-            // Agent 页改走顶栏名字胶囊 → 资料页 →「Agent」行（第 c 步）。
-            // 名字胶囊也在主内容里，同样要等抽屉关后的重新挂载。
-            waitForNodeWithContentDescription("打开资料页")
-            composeRule.onNodeWithContentDescription("打开资料页").performClick()
-            composeRule.onNodeWithText("Agent", substring = false).performScrollTo().performClick()
+            // Agent 页在设置 › Agent 与能力 › Agent 与群聊（第十轮第 3 项）。
+            waitForNodeWithContentDescription("菜单")
+            composeRule.onNodeWithContentDescription("菜单").performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithText("设置").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("设置", substring = false).performClick()
+            composeRule.waitUntil(timeoutMillis = 30_000) {
+                composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty() &&
+                    composeRule.onAllNodesWithText("连接与扩展").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("Agent 与群聊", substring = false).performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 runCatching {
@@ -187,11 +202,13 @@ class NestroWindowSizeTest {
             composeRule.onNodeWithContentDescription("菜单").performClick()
             composeRule.onAllNodesWithText("手机自动化").assertCountEquals(0)
             composeRule.onAllNodesWithText("日历").assertCountEquals(0)
-            // 改版第 b 步：抽屉里不再有「工具与扩展」行，工具目录改走「连接你的应用」；
+            // 第十轮第 3 项：抽屉底部只留「设置」，没有「连接你的应用/通讯应用/工具与扩展」行；
             // 抽屉打开时窄屏主内容已卸载，「菜单」圆钮不在树里、点它收不起来（#1758 失败根因）。
             // 真用户收抽屉靠返回键或点一行进对话——这里点主助手行回对话页收起。
             // 第三轮第 3 项：行文案就是「小轩」，与顶栏名字胶囊撞车，改按行的 contentDescription 定位。
-            composeRule.onNodeWithText("连接你的应用", substring = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText("连接你的应用", substring = false).assertCountEquals(0)
+            composeRule.onAllNodesWithText("通讯应用", substring = false).assertCountEquals(0)
+            composeRule.onNodeWithText("设置", substring = false).assertIsDisplayed()
             composeRule.onNodeWithContentDescription("主助手对话")
                 .performScrollTo()
                 .performClick()
@@ -274,9 +291,10 @@ class NestroWindowSizeTest {
             "抽屉搜索钮 top=${searchTopPx}px 应不小于状态栏高 ${statusBarPx}px（允差 ${tolerancePx}px）",
             searchTopPx + tolerancePx >= statusBarPx,
         )
-        // 底部区钉在抽屉底部：设置行不经 performScrollTo 即直接可见，且贴近窗口底部。
+        // 底部区钉在抽屉底部：设置行不经 performScrollTo 即直接可见，且贴近窗口底部；
+        // 第十轮第 3 项后底部只剩设置一行。
         composeRule.onNodeWithText("设置", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("连接你的应用", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText("连接你的应用", substring = false).assertCountEquals(0)
         val windowHeightPx = statusBarPx + (contentView?.height ?: 0)
         assertTrue("测试环境应有内容高度，否则钉底断言无法验证", (contentView?.height ?: 0) > 0)
         val settingsBottomPx = composeRule.onAllNodesWithText("设置")

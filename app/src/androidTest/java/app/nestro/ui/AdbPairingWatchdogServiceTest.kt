@@ -3,6 +3,7 @@ package app.nestro.ui
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -31,6 +32,25 @@ class AdbPairingWatchdogServiceTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val uiAutomation get() = InstrumentationRegistry.getInstrumentation().uiAutomation
 
+    // POST_NOTIFICATIONS 是 Android 13+ 运行时权限；CI 模拟器 API 30 上该权限不存在，
+    // grant/revoke 会抛 SecurityException: Unknown permission，低版本直接跳过
+    // （该系统通知默认可发，与生产 notificationsEnabled 的 SDK<33 分支一致）。
+    private fun grantNotificationsIfSupported() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            uiAutomation.grantRuntimePermission(
+                context.packageName, Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+    }
+
+    private fun revokeNotificationsIfSupported() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            uiAutomation.revokeRuntimePermission(
+                context.packageName, Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
+    }
+
     @After
     fun tearDown() {
         AdbPairingWatchdogService.testPortFinder = null
@@ -40,7 +60,7 @@ class AdbPairingWatchdogServiceTest {
 
     @Test(timeout = 120_000)
     fun watchdogDiscoversPortInBackgroundAndPostsCodeEntryNotification() {
-        uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        grantNotificationsIfSupported()
         // 喂一个假配对端口，模拟用户在系统设置里开着配对弹窗（应用已退后台的场景）。
         AdbPairingWatchdogService.testPortFinder = { listOf(23456) }
 
@@ -61,7 +81,7 @@ class AdbPairingWatchdogServiceTest {
 
     @Test(timeout = 120_000)
     fun openPairingPageRequestsNotificationPermissionBeforeJumping() {
-        uiAutomation.revokeRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        revokeNotificationsIfSupported()
         var permissionCallback: ((Boolean) -> Unit)? = null
         var jumped = false
         composeRule.setContent {
@@ -77,6 +97,8 @@ class AdbPairingWatchdogServiceTest {
                 },
                 requestNotificationPermission = { onResult -> permissionCallback = onResult },
                 openPairingPage = { jumped = true },
+                // API 30 模拟器上通知默认已授权，注入未授权状态断言先申请不跳转。
+                notificationsEnabledOverride = { false },
             )
         }
         composeRule.waitForIdle()
@@ -95,7 +117,7 @@ class AdbPairingWatchdogServiceTest {
         // 再次点击并授权：启动看门服务并跳转。
         composeRule.onNodeWithText("打开配对页").performClick()
         composeRule.waitForIdle()
-        uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        grantNotificationsIfSupported()
         permissionCallback?.invoke(true)
         composeRule.waitForIdle()
         assertTrue("授权后应跳转", jumped)
