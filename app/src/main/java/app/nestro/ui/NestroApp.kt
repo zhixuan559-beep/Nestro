@@ -1513,8 +1513,8 @@ fun NestroApp(initialPage: String = "home") {
             experts = loadExperts(prefs)
             applyConversationContext(activeConversationId, activeProjectId)
             expertPrompts = loadExpertPrompts(prefs)
-            val recoveryConversationId = activeConversationId
         }
+        val recoveryConversationId = activeConversationId
         val recoveredChat = withContext(Dispatchers.IO) {
             appRuntime.chatRequestRecoveryCoordinator.recover(
                 preferences = prefs,
