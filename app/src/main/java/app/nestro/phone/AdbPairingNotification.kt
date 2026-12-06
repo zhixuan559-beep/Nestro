@@ -122,7 +122,14 @@ object AdbPairingNotification {
 
     /** 发（或更新）配对输码通知；通知没权限时返回 false，页面改走开权限引导。 */
     fun postCodeEntryNotification(context: Context, pairingPort: Int): Boolean {
-        if (!notificationsEnabled(context)) return false
+        // POST_NOTIFICATIONS 是 Android 13+ 的运行时权限；lint 只认同方法内的显式检查，
+        // 跨方法的 notificationsEnabled() 守卫它看不到，故这里 inline 再查一次
+        //（CalendarReminderScheduler 同款写法）。
+        val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context.applicationContext, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!canNotify) return false
         NotificationManagerCompat.from(context.applicationContext)
             .notify(NOTIFICATION_ID_ENTRY, buildCodeEntryNotification(context, pairingPort))
         return true
@@ -134,7 +141,12 @@ object AdbPairingNotification {
 
     /** 配对结果通知：成功/失败都说人话，不含错误码。 */
     fun postResultNotification(context: Context, success: Boolean, message: String) {
-        if (!notificationsEnabled(context)) return
+        // 同 postCodeEntryNotification：notify() 前同方法内显式查权限，lint 才认。
+        val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                context.applicationContext, Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!canNotify) return
         val app = context.applicationContext
         ensureChannel(app)
         val notification = NotificationCompat.Builder(app, CHANNEL_ID)
@@ -189,7 +201,9 @@ class AdbPairingService : Service() {
         val hintedPort = intent.getIntExtra(AdbPairingNotification.EXTRA_PORT, -1)
             .takeIf { it in 1..65535 }
         val progress = AdbPairingNotification.buildProgressNotification(this)
-        if (Build.VERSION.SDK_INT >= 29) {
+        // FOREGROUND_SERVICE_TYPE_SHORT_SERVICE 是 API 34 才有的类型；29 只够三参
+        // startForeground 本身，34 以下传这个类型位是错的，走两参旧版。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
                 AdbPairingNotification.NOTIFICATION_ID_PROGRESS, progress,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
