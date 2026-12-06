@@ -54,7 +54,9 @@ class ArtifactLibraryWindowSizeTest {
         composeRule.onNodeWithText("预览").performClick()
         // “预览”读文件是异步协程（Dispatchers.IO 读完才置 preview 态弹对话框），
         // 按钮在断言瞬间可能尚未完成显示；等它真正显示出来再断言，避免时序抖动。
-        composeRule.waitUntil(timeoutMillis = 10_000) {
+        // #2108：API 30 模拟器上 10 秒内对话框没出现（ComposeTimeoutException），
+        // 不是断言错——放宽到 30 秒给慢模拟器留余量。
+        composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
                 composeRule.onNodeWithText("恢复为新版本").assertIsDisplayed()
             }.isSuccess
@@ -64,7 +66,8 @@ class ArtifactLibraryWindowSizeTest {
         // 恢复是异步协程（Dispatchers.IO 保存，refresh 后 LaunchedEffect 再异步重读），
         // waitForIdle 不覆盖这类协程；等新版本真正落盘再断言，避免时序抖动。
         // #1948：裸 waitForIdle 后立即断言，存盘未完成时 list 只有 2 条而失败。
-        composeRule.waitUntil(timeoutMillis = 10_000) {
+        // #2108 同测第一处等待已证实 10 秒不够，同步放宽到 30 秒。
+        composeRule.waitUntil(timeoutMillis = 30_000) {
             ArtifactStore.list(context, "artifact-ui-project").size == 3
         }
 
