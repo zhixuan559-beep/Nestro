@@ -1,6 +1,7 @@
 package app.nestro.ui
 
 import app.nestro.NestroApplication
+import app.nestro.phone.AdbPairingNotification
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentGrantStore
 import app.nestro.phone.PairingDeviceState
@@ -8,6 +9,7 @@ import app.nestro.phone.PairingStep
 import app.nestro.phone.openDeveloperOptions
 import app.nestro.phone.resolvePairingProgress
 import android.content.Context
+import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -53,7 +55,12 @@ private fun PairingStepRow(
  * 主按钮；配对端口自动发现、助手重连、虚拟屏创建、授权发放全部由系统自动执行，
  * 不再让用户在页面上点技术控件、填端口、开关授权、翻任务日志。
  * 任务的查看与取消在任务中心；引导顺序照 Mika setup-guide 与 Adrian 的描述：
- * 一键授权 → 自动跳开发者选项 → 引导开无线调试 → 应用内输一次六位码 → 自动连上并返回对话页。
+ * 一键授权 → 自动跳开发者选项 → 引导开无线调试 → 通知里输一次六位码（配对页不关）→ 自动连上并返回对话页。
+ *
+ * 第 9 轮：输码不离开系统配对页（2026-12-06 真机回归第 8 轮问题 1，命门）——
+ * 第 3 步不再是应用内输码框：配对页开着时，页面发一条带 RemoteInput 的配对通知，
+ * 用户下拉通知栏输码，配对在 AdbPairingService 后台完成，全程不用切回应用。
+ * 通知没权限或没收到时，兜底是分屏手动输入（展开后才露输码框）。
  *
  * 第 8 轮：引导流进门先查真实状态（见 detectPairingDeviceState），已满足的步骤
  * 整步跳过，把人落在第一个真正需要他动手的步骤上；无线调试已开就直达输配对码
@@ -79,6 +86,9 @@ internal fun PhoneAgentPage(
     var deviceState by remember { mutableStateOf<PairingDeviceState?>(null) }
     var detectionTick by remember { mutableStateOf(0) }
     var pairingCode by remember { mutableStateOf("") }
+    var manualEntryExpanded by remember { mutableStateOf(false) }
+    var postedPort by remember { mutableStateOf<Int?>(null) }
+    var notificationTick by remember { mutableStateOf(0) }
     var virtualSession by remember { mutableStateOf(displayController.currentSession()) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -90,7 +100,10 @@ internal fun PhoneAgentPage(
     DisposableEffect(lifecycleOwner) {
         if (lifecycleOwner == null) return@DisposableEffect onDispose {}
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) detectionTick++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                detectionTick++
+                notificationTick++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -119,6 +132,20 @@ internal fun PhoneAgentPage(
         if (session != null) {
             virtualSession = session
             if (PhoneAgentExecutionEnvironmentProvider.active == null) displayController.activatePhoneAgent()
+        }
+    }
+
+    // 第 9 轮：配对页开着时就把输码通知发到通知栏（端口一变就重发一条，旧的被同 id 覆盖）。
+    // 通知权限没给时不发——页面改走「去开通知权限」引导，不静默失败。
+    val notificationsAllowed = remember(notificationTick) {
+        AdbPairingNotification.notificationsEnabled(context)
+    }
+    LaunchedEffect(pairingProgress?.currentStep, pairingPorts.firstOrNull(), notificationsAllowed) {
+        if (pairingProgress?.currentStep != PairingStep.ENTER_CODE) return@LaunchedEffect
+        if (!notificationsAllowed) return@LaunchedEffect
+        val port = pairingPorts.firstOrNull() ?: return@LaunchedEffect
+        if (postedPort != port && AdbPairingNotification.postCodeEntryNotification(context, port)) {
+            postedPort = port
         }
     }
 
@@ -221,8 +248,8 @@ internal fun PhoneAgentPage(
                         PairingStepRow(
                             done = pairingProgress.pairedDone,
                             current = pairingProgress.currentStep == PairingStep.ENTER_CODE,
-                            title = "第 3 步：输一次六位配对码",
-                            description = "系统配对页上显示的六位码，输在这里就行，端口不用你管。",
+                            title = "第 3 步：在通知里输六位配对码",
+                            description = "配对页保持开着别关，下拉通知栏，在「Nestro 配对」通知里输入六位码，不用切回这里；配对在后台自己完成。",
                         ) {
                             if (pairingPorts.isEmpty()) {
                                 Text("还没找到配对页：去无线调试里点「使用配对码配对设备」，保持那个页面开着。", color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -231,20 +258,60 @@ internal fun PhoneAgentPage(
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("打开配对页") }
+                            } else if (!notificationsAllowed) {
+                                Text("通知没开，收不到配对通知：点一下去开，回来这里会自动发一条配对通知。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Button(
+                                    onClick = {
+                                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                                ) { Text("去开通知权限") }
+                                TextButton(
+                                    onClick = { manualEntryExpanded = !manualEntryExpanded },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("不想开通知？用分屏手动输入", color = Muted) }
+                            } else {
+                                if (postedPort == pairingPorts.firstOrNull()) {
+                                    Text("配对通知已发到通知栏，下拉就能输码。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    Text("配对页已找到，正在发配对通知…", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                }
+                                Button(
+                                    onClick = {
+                                        val port = pairingPorts.firstOrNull() ?: return@Button
+                                        if (AdbPairingNotification.postCodeEntryNotification(context, port)) {
+                                            postedPort = port
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                                ) { Text("重新发一条配对通知") }
+                                TextButton(
+                                    onClick = { manualEntryExpanded = !manualEntryExpanded },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("通知没收到？用分屏手动输入", color = Muted) }
                             }
-                            OutlinedTextField(
-                                value = pairingCode,
-                                onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
-                                label = { Text("六位配对码") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Button(
-                                onClick = { pairAndConnect() },
-                                enabled = !busy && pairingCode.length == 6 && pairingPorts.isNotEmpty(),
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                            ) { Text(if (busy) "正在配对…" else "配对并连接") }
+                            if (manualEntryExpanded) {
+                                Text("把设置和 Nestro 分屏并排，配对页保持开着，在这里输码。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                OutlinedTextField(
+                                    value = pairingCode,
+                                    onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
+                                    label = { Text("六位配对码") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Button(
+                                    onClick = { pairAndConnect() },
+                                    enabled = !busy && pairingCode.length == 6 && pairingPorts.isNotEmpty(),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                                ) { Text(if (busy) "正在配对…" else "配对并连接") }
+                            }
                         }
                     }
                 }
