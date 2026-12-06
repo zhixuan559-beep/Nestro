@@ -69,7 +69,7 @@ fun resolvePhoneAgentDispatchGate(
     else -> PhoneAgentDispatchGate.READY
 }
 
-/** 配对引导的三步：开发者选项 → 无线调试配对页 → 应用内填端口 + 配对码。 */
+/** 配对引导的三步：开发者选项 → 无线调试配对页 → 通知里输配对码（分屏手动输入为兜底）。 */
 enum class PairingStep {
     DEV_OPTIONS,
     WIRELESS_DEBUG,
