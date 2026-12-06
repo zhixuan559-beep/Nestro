@@ -21,10 +21,17 @@ import java.util.concurrent.ConcurrentHashMap
  * an API credential. Provider APIs that use a different request/response contract need
  * a dedicated adapter rather than silently guessing.
  */
-class MediaVideoGenerationClient(private val config: MediaProviderConfig) {
+class MediaVideoGenerationClient(
+    private val config: MediaProviderConfig,
+    private val transport: VideoHttpTransport = HttpUrlConnectionVideoTransport()
+) {
     private val active = ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
+    @Volatile
+    private var nativeAdapter: VideoGenerationAdapter? = null
+
     fun cancel() {
+        nativeAdapter?.cancel()
         active.forEach { runCatching { it.disconnect() } }
     }
 
@@ -32,6 +39,17 @@ class MediaVideoGenerationClient(private val config: MediaProviderConfig) {
         prompt: String,
         onProgress: (Int) -> Unit = {}
     ): File = withContext(Dispatchers.IO) {
+        // 第八轮第 2 项第 ④ 步：预置厂家（Ark Seedance / 百炼万相）走原生适配分支，
+        // 通用字段驱动的客户端表达不了它们的请求体与嵌套响应路径；自定义兼容配置仍走老路。
+        val native = VideoGenerationAdapterFactory.adapterFor(config, transport)
+        if (native != null) {
+            nativeAdapter = native
+            try {
+                return@withContext native.generate(prompt, onProgress)
+            } finally {
+                nativeAdapter = null
+            }
+        }
         config.validate()
         require(config.videoGenerationModel.isNotBlank()) { "当前服务商尚未配置视频生成模型 ID" }
         require(prompt.isNotBlank() && prompt.length <= 12_000) { "视频提示词为空或超过 12,000 字" }
