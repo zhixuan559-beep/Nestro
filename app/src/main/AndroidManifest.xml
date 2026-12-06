@@ -42,6 +42,8 @@
             android:exported="true"
             android:grantUriPermissions="false" />
         <receiver android:name=".phone.PhoneAgentNotificationReceiver" android:exported="false" />
+        <!-- 第 9 轮：通知栏配对码的后台配对服务（短时前台服务，码到才启动，配完自停）。 -->
+        <service android:name=".phone.AdbPairingService" android:exported="false" android:foregroundServiceType="shortService" />
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="specialUse|mediaProcessing" tools:node="merge">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated phone automation task" />
         </service>
