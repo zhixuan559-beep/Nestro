@@ -1,0 +1,71 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- P0 #2：视频通话自拍预览用前置摄像头；required=false，无摄像头设备也能装。 -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 改版第 e 步：通话页免提（AudioManager.setSpeakerphoneOn / 通话音频模式）所需普通权限，安装即授予。 -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <!-- 第 6 轮：胶囊悬浮窗改挂普通悬浮窗（TYPE_APPLICATION_OVERLAY），需用户授予悬浮窗权限。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+    <application
+        android:name=".NestroApplication"
+        android:allowBackup="false"
+        android:label="Nestro"
+        android:icon="@drawable/nestro_logo_capybara_blue"
+        android:roundIcon="@drawable/nestro_logo_capybara_blue"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <provider
+            android:name=".phone.virtualdisplay.mika.MikaHelperHandoffProvider"
+            android:authorities="${applicationId}.helper"
+            android:exported="true"
+            android:grantUriPermissions="false" />
+        <receiver android:name=".phone.PhoneAgentNotificationReceiver" android:exported="false" />
+        <!-- 第 9 轮：通知栏配对码的后台配对服务（短时前台服务，码到才启动，配完自停）。 -->
+        <service android:name=".phone.AdbPairingService" android:exported="false" android:foregroundServiceType="shortService" />
+        <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="specialUse|mediaProcessing" tools:node="merge">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated phone automation task" />
+        </service>
+        <activity
+            android:name=".MainActivity"
+            android:launchMode="singleTop"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nestro" android:host="oauth" android:path="/modelscope" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
