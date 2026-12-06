@@ -1,6 +1,7 @@
 package app.nestro.ui
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import app.nestro.R
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,8 +34,14 @@ class MascotAnimationFrameDiffTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    /**
+     * 第九轮第 3 项：常态待机静止不动——验收是连续帧核对，不是看代码。
+     * 采样覆盖一个完整眨眼周期（3.4s）加呼吸周期（2.4s）：900ms 一采连采 5 帧，
+     * 每一步帧差都必须严格为 0（待机态不读无限过渡的值，组合不重组，画面逐帧相同）。
+     * 与第三轮旧断言（待机 900ms 内帧差 > 0.005）正面冲突，旧断言随本轮规则作废。
+     */
     @Test
-    fun idleAvatarChangesPixelsOverRealTime() {
+    fun idleAvatarStaysStillOverRealTime() {
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -46,13 +55,95 @@ class MascotAnimationFrameDiffTest {
             }
         }
         composeRule.waitForIdle()
-        val first = composeRule.onRoot().captureToImage().asAndroidBitmap()
-        // 呼吸周期 2.4 秒：900ms 内缩放与浮动都走到约一半，帧差必须肉眼级。
-        composeRule.mainClock.advanceTimeBy(900)
-        composeRule.waitForIdle()
-        val second = composeRule.onRoot().captureToImage().asAndroidBitmap()
-        val diff = centerDifferingPixelFraction(first, second)
-        assertTrue("常态吉祥物 900ms 内画面应有可见变化，中心区帧差=$diff", diff > 0.005f)
+        val frames = mutableListOf(captureFrame())
+        repeat(4) {
+            composeRule.mainClock.advanceTimeBy(900)
+            frames += captureFrame()
+        }
+        val steps = consecutiveDiffs(frames)
+        assertTrue("待机态 3.6s 内画面应完全静止，步进帧差=$steps", steps.all { it == 0f })
+    }
+
+    /**
+     * 第九轮第 3 项：卡皮巴拉眼睛改回黑色（深色），不许黄眼。
+     * 三张 webp 的虹膜环已由棕黄改成近黑（只改虹膜环，瞳孔/高光/巩膜不动）；
+     * 本用例按实测量出的虹膜椭圆逐眼核对：环内（除瞳孔）棕黄色像素占比 < 0.12。
+     * 原图该值 0.24–0.70，改后 0.02–0.08，阈值取中间，两边都有余量。
+     * 椭圆参数与改图脚本（recolor6.py）同源：中心/半轴/瞳孔中心/瞳孔半径均为
+     * 1600×1600 原图上的实测值，drawable-nodpi 不缩放，可直接用像素坐标。
+     */
+    @Test
+    fun mascotEyesAreDarkNotAmber() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val cases = listOf(
+            R.drawable.mascot_capybara to listOf(
+                EyeEllipse(620, 391, 41, 48, 619, 400, 24),
+                EyeEllipse(970, 367, 40, 44, 968, 366, 22),
+            ),
+            R.drawable.mascot_capybara_listen to listOf(
+                EyeEllipse(670, 388, 45, 48, 668, 388, 20),
+                EyeEllipse(975, 262, 20, 18, 975, 262, 8),
+            ),
+            R.drawable.mascot_capybara_work to listOf(
+                EyeEllipse(810, 550, 45, 46, 807, 551, 25),
+                EyeEllipse(464, 561, 12, 22, 464, 561, 6),
+            ),
+        )
+        for ((res, eyes) in cases) {
+            val bitmap = BitmapFactory.decodeResource(
+                context.resources,
+                res,
+                BitmapFactory.Options().apply { inScaled = false },
+            ) ?: error("解不出 drawable $res")
+            for (eye in eyes) {
+                val amberFraction = amberFractionInIrisRing(bitmap, eye)
+                assertTrue(
+                    "眼睛应为深色：drawable=$res 虹膜环棕黄占比=$amberFraction（应 < 0.12）",
+                    amberFraction < 0.12f,
+                )
+            }
+            bitmap.recycle()
+        }
+    }
+
+    /** 虹膜椭圆：中心/半轴＋瞳孔中心/半径（1600×1600 原图像素坐标）。 */
+    private data class EyeEllipse(
+        val cx: Int,
+        val cy: Int,
+        val rx: Int,
+        val ry: Int,
+        val pupilCx: Int,
+        val pupilCy: Int,
+        val pupilR: Int,
+    )
+
+    /** 虹膜环（椭圆内、瞳孔外）里棕黄色像素的占比：棕黄 = R 偏高且 R>G>B 的暖棕。 */
+    private fun amberFractionInIrisRing(bitmap: Bitmap, eye: EyeEllipse): Float {
+        var amber = 0
+        var total = 0
+        var x = eye.cx - eye.rx
+        while (x < eye.cx + eye.rx) {
+            var y = eye.cy - eye.ry
+            while (y < eye.cy + eye.ry) {
+                val dx = (x - eye.cx).toFloat() / eye.rx
+                val dy = (y - eye.cy).toFloat() / eye.ry
+                val dp = kotlin.math.sqrt(
+                    (x - eye.pupilCx).toFloat() * (x - eye.pupilCx) +
+                        (y - eye.pupilCy).toFloat() * (y - eye.pupilCy),
+                )
+                if (dx * dx + dy * dy < 1f && dp > eye.pupilR) {
+                    val px = bitmap.getPixel(x, y)
+                    val r = android.graphics.Color.red(px)
+                    val g = android.graphics.Color.green(px)
+                    val b = android.graphics.Color.blue(px)
+                    if (r in 45..205 && r - g >= 22 && g - b >= 10 && r - b >= 35) amber++
+                    total++
+                }
+                y += 2
+            }
+            x += 2
+        }
+        return if (total == 0) 0f else amber.toFloat() / total
     }
 
     @Test
