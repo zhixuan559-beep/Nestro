@@ -212,7 +212,9 @@ class ModelManagerThreeLayerTest {
             composeRule.onNodeWithText("连接成功", substring = true).performScrollTo().assertIsDisplayed()
             assertEquals("models", probedPath)
             // 第九轮第 2 项：ASR/TTS 各 ≥3 家，新增厂家行都在列表里（每家在两组各一行）。
-            composeRule.onNodeWithText("‹ 返回语音模型").performClick()
+            // Key 页已滚到「测试连接」处，返回按钮在顶部已滚出屏：先滚回可见再点，
+            // 否则点击落空、页面没回去（同 #2095/#2098 的教训，本用例 #2123 就是这么红的）。
+            composeRule.onNodeWithText("‹ 返回语音模型").performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onAllNodesWithText("火山引擎 Ark").assertCountEquals(2)
             composeRule.onAllNodesWithText("阿里云百炼").assertCountEquals(2)
@@ -231,7 +233,8 @@ class ModelManagerThreeLayerTest {
                 )
             )
             probedPath = null
-            composeRule.onAllNodesWithText("阿里云百炼")[0].performClick()
+            // 同上：先滚到可见再点，防列表行在折叠线下点按落空。
+            composeRule.onAllNodesWithText("阿里云百炼")[0].performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("https://dashscope.aliyuncs.com").assertIsDisplayed()
             composeRule.onNodeWithText("qwen3-asr-flash").assertIsDisplayed()
