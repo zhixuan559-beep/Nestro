@@ -2,15 +2,19 @@ package app.nestro.ui
 
 import app.nestro.NestroApplication
 import app.nestro.phone.AdbPairingNotification
+import app.nestro.phone.AdbPairingWatchdogService
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentGrantStore
 import app.nestro.phone.PairingDeviceState
 import app.nestro.phone.PairingStep
 import app.nestro.phone.openDeveloperOptions
 import app.nestro.phone.resolvePairingProgress
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +80,12 @@ internal fun PhoneAgentPage(
      * 只验「状态 → 界面步骤」的推导，不依赖模拟器里开发者选项的真实开关。
      */
     detectState: (suspend () -> PairingDeviceState)? = null,
+    /**
+     * 第 10 轮：通知权限申请与跳转的可注入点——仪器化测试注入假实现，
+     * 断言「未授权先申请、不跳转」；默认走系统权限弹窗与开发者选项跳转。
+     */
+    requestNotificationPermission: ((onResult: (Boolean) -> Unit) -> Unit)? = null,
+    openPairingPage: (() -> Unit)? = null,
 ) {
     val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -87,7 +97,6 @@ internal fun PhoneAgentPage(
     var detectionTick by remember { mutableStateOf(0) }
     var pairingCode by remember { mutableStateOf("") }
     var manualEntryExpanded by remember { mutableStateOf(false) }
-    var postedPort by remember { mutableStateOf<Int?>(null) }
     var notificationTick by remember { mutableStateOf(0) }
     var virtualSession by remember { mutableStateOf(displayController.currentSession()) }
     var message by remember { mutableStateOf("") }
@@ -135,17 +144,50 @@ internal fun PhoneAgentPage(
         }
     }
 
-    // 第 9 轮：配对页开着时就把输码通知发到通知栏（端口一变就重发一条，旧的被同 id 覆盖）。
-    // 通知权限没给时不发——页面改走「去开通知权限」引导，不静默失败。
+    // 第 10 轮：发输码通知的职责整体移到看门前台服务（AdbPairingWatchdogService）——
+    // 配对端口只在系统设置配对弹窗开着时广播，那时应用已退后台，UI 层发不出通知。
+    // 页面只读状态显示；服务在点「打开配对页」那一刻（应用在前台）启动。
     val notificationsAllowed = remember(notificationTick) {
         AdbPairingNotification.notificationsEnabled(context)
     }
-    LaunchedEffect(pairingProgress?.currentStep, pairingPorts.firstOrNull(), notificationsAllowed) {
-        if (pairingProgress?.currentStep != PairingStep.ENTER_CODE) return@LaunchedEffect
-        if (!notificationsAllowed) return@LaunchedEffect
-        val port = pairingPorts.firstOrNull() ?: return@LaunchedEffect
-        if (postedPort != port && AdbPairingNotification.postCodeEntryNotification(context, port)) {
-            postedPort = port
+    // 已直达输码步（无线调试早已开着）且页面在前台时，也把看门服务起来守着。
+    LaunchedEffect(pairingProgress?.currentStep, notificationsAllowed) {
+        if (pairingProgress?.currentStep == PairingStep.ENTER_CODE &&
+            notificationsAllowed && !AdbPairingWatchdogService.isRunning
+        ) {
+            AdbPairingWatchdogService.start(context)
+        }
+    }
+
+    // 跳转前先要通知权限：没授权先在应用内申请，给了才启动看门服务并跳设置；
+    // 不给就人话说明，不静默跳走（跳走了通知也发不出来）。
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationTick++
+        if (granted) {
+            AdbPairingWatchdogService.start(context)
+            (openPairingPage ?: { openDeveloperOptions(context) })()
+        } else {
+            message = "通知没开就收不到输码通知：开一下通知，再点「打开配对页」。"
+        }
+    }
+    fun openPairing() {
+        if (AdbPairingNotification.notificationsEnabled(context)) {
+            AdbPairingWatchdogService.start(context)
+            (openPairingPage ?: { openDeveloperOptions(context) })()
+        } else if (requestNotificationPermission != null) {
+            requestNotificationPermission { granted ->
+                notificationTick++
+                if (granted) {
+                    AdbPairingWatchdogService.start(context)
+                    (openPairingPage ?: { openDeveloperOptions(context) })()
+                } else {
+                    message = "通知没开就收不到输码通知：开一下通知，再点「打开配对页」。"
+                }
+            }
+        } else {
+            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -254,7 +296,7 @@ internal fun PhoneAgentPage(
                             if (pairingPorts.isEmpty()) {
                                 Text("还没找到配对页：去无线调试里点「使用配对码配对设备」，保持那个页面开着。", color = Muted, style = MaterialTheme.typography.bodySmall)
                                 Button(
-                                    onClick = { openDeveloperOptions(context) },
+                                    onClick = { openPairing() },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("打开配对页") }
@@ -276,21 +318,11 @@ internal fun PhoneAgentPage(
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("不想开通知？用分屏手动输入", color = Muted) }
                             } else {
-                                if (postedPort == pairingPorts.firstOrNull()) {
-                                    Text("配对通知已发到通知栏，下拉就能输码。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                } else {
-                                    Text("配对页已找到，正在发配对通知…", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                }
-                                Button(
-                                    onClick = {
-                                        val port = pairingPorts.firstOrNull() ?: return@Button
-                                        if (AdbPairingNotification.postCodeEntryNotification(context, port)) {
-                                            postedPort = port
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                                ) { Text("重新发一条配对通知") }
+                                Text("配对页保持开着，下拉通知栏，在配对通知里输六位码就行。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                TextButton(
+                                    onClick = { AdbPairingWatchdogService.stop(context) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("不用了，取消配对", color = Muted) }
                                 TextButton(
                                     onClick = { manualEntryExpanded = !manualEntryExpanded },
                                     modifier = Modifier.fillMaxWidth()
