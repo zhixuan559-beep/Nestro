@@ -1268,11 +1268,9 @@ private fun VideoPresetKeyPage(
         return
     }
 
-    // 测试探针（只读，不创建任务）：Ark 查任务列表；百炼查可部署模型列表。
-    val probePath = when (preset.adapter) {
-        VideoProviderAdapter.ARK_SEEDANCE -> "contents/generations/tasks?page_num=1&page_size=1"
-        VideoProviderAdapter.DASHSCOPE_WANXIANG -> "api/v1/deployments/models?page_no=1&page_size=1"
-    }
+    // 测试探针（只读，不创建任务）：Ark 查模型列表（Ark 没有任务列表接口）；
+    // 百炼查可部署模型列表。路径见 VideoProviderPresetCatalog.probePath。
+    val probePath = VideoProviderPresetCatalog.probePath(preset.adapter)
 
     fun saveVideoPresetKey() {
         if (!editingKey) {
@@ -1291,16 +1289,19 @@ private fun VideoPresetKeyPage(
             message = "请先选一个视频模型"
             return
         }
+        // 通用客户端走不了这两家（第 ④ 步原生适配分支接管），这里只存真实的字段路径作元数据：
+        // Ark 任务对象取 .id / .status，成品在 content.video_url；
+        // 百炼取 output.task_id / output.task_status，成品在 output.video_url（官方 Wan2.7-T2V 文档）。
         val (submitPath, statusPath, jobIdField, statusField, resultUrlField) = when (preset.adapter) {
             VideoProviderAdapter.ARK_SEEDANCE -> listOf(
                 "contents/generations/tasks",
                 "contents/generations/tasks/{job_id}",
-                "id", "status", "video_url"
+                "id", "status", "content.video_url"
             )
             VideoProviderAdapter.DASHSCOPE_WANXIANG -> listOf(
                 "api/v1/services/aigc/video-generation/video-synthesis",
                 "api/v1/tasks/{job_id}",
-                "task_id", "task_status", "url"
+                "output.task_id", "output.task_status", "output.video_url"
             )
         }
         val config = (store.read() ?: MediaProviderConfig(
