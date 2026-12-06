@@ -19,9 +19,11 @@ import app.nestro.model.ModelDefinition
 import app.nestro.model.ModelProvider
 import app.nestro.model.ModelProviderPresetCatalog
 import app.nestro.model.ModelRegistry
+import app.nestro.speech.SpeechPresetAdapter
 import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfig
 import app.nestro.speech.SpeechProviderConfigStore
+import app.nestro.speech.SpeechProviderPresetCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -209,6 +211,37 @@ class ModelManagerThreeLayerTest {
             // 结果文案在按钮下方、点完才出现、落在折叠线下：先滚到可见再断言（#2098）。
             composeRule.onNodeWithText("连接成功", substring = true).performScrollTo().assertIsDisplayed()
             assertEquals("models", probedPath)
+            // 第九轮第 2 项：ASR/TTS 各 ≥3 家，新增厂家行都在列表里（每家在两组各一行）。
+            composeRule.onNodeWithText("‹ 返回语音模型").performClick()
+            composeRule.waitForIdle()
+            composeRule.onAllNodesWithText("火山引擎 Ark").assertCountEquals(2)
+            composeRule.onAllNodesWithText("阿里云百炼").assertCountEquals(2)
+            composeRule.onAllNodesWithText("Groq").assertCountEquals(2)
+            // 百炼 ASR 行走原生探针路径：预存该预置的 Key，点进 Key 页，测试入口应探部署模型列表。
+            store.saveSlot(
+                SpeechPresetKind.ASR,
+                SpeechProviderConfig(
+                    providerId = "dashscope-native",
+                    baseUrl = "https://dashscope.aliyuncs.com",
+                    apiKey = "sk-test-dashscope",
+                    model = "",
+                    inputModel = "qwen3-asr-flash",
+                    outputModel = "qwen3-asr-flash",
+                    presetId = "dashscope-asr"
+                )
+            )
+            probedPath = null
+            composeRule.onAllNodesWithText("阿里云百炼")[0].performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("https://dashscope.aliyuncs.com").assertIsDisplayed()
+            composeRule.onNodeWithText("qwen3-asr-flash").assertIsDisplayed()
+            composeRule.onNodeWithText("测试连接").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("测试连接").performClick()
+            composeRule.waitUntil(10_000) {
+                composeRule.onAllNodesWithText("连接成功", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("连接成功", substring = true).performScrollTo().assertIsDisplayed()
+            assertEquals(SpeechProviderPresetCatalog.probePath(SpeechPresetAdapter.DASHSCOPE_NATIVE), probedPath)
         } finally {
             runCatching { store.deleteSlot(SpeechPresetKind.ASR) }
             runCatching { store.deleteSlot(SpeechPresetKind.TTS) }
