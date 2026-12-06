@@ -146,19 +146,23 @@ class HttpUrlConnectionDashscopeSpeechTransport : DashscopeSpeechTransport {
 object SpeechProviderFactory {
     fun inputProvider(
         config: SpeechProviderConfig,
-        transport: DashscopeSpeechTransport = HttpUrlConnectionDashscopeSpeechTransport()
+        transport: DashscopeSpeechTransport = HttpUrlConnectionDashscopeSpeechTransport(),
+        deepSeekTransport: DeepSeekSpeechTransport = HttpUrlConnectionDeepSeekSpeechTransport()
     ): SpeechInputProvider =
         when (SpeechProviderPresetCatalog.byId(config.presetId)?.adapter) {
             SpeechPresetAdapter.DASHSCOPE_NATIVE -> DashscopeSpeechInputProvider(transport = transport)
+            SpeechPresetAdapter.DEEPSEEK_NATIVE -> DeepSeekSpeechInputProvider(transport = deepSeekTransport)
             else -> OpenAiCompatibleSpeechInputProvider()
         }
 
     fun outputProvider(
         config: SpeechProviderConfig,
-        transport: DashscopeSpeechTransport = HttpUrlConnectionDashscopeSpeechTransport()
+        transport: DashscopeSpeechTransport = HttpUrlConnectionDashscopeSpeechTransport(),
+        deepSeekTransport: DeepSeekSpeechTransport = HttpUrlConnectionDeepSeekSpeechTransport()
     ): SpeechOutputProvider =
         when (SpeechProviderPresetCatalog.byId(config.presetId)?.adapter) {
             SpeechPresetAdapter.DASHSCOPE_NATIVE -> DashscopeSpeechOutputProvider(transport = transport)
+            SpeechPresetAdapter.DEEPSEEK_NATIVE -> DeepSeekSpeechOutputProvider(transport = deepSeekTransport)
             else -> OpenAiCompatibleSpeechOutputProvider()
         }
 }

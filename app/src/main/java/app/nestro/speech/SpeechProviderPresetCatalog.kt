@@ -17,10 +17,14 @@ package app.nestro.speech
  *   兼容模式只支持 /chat/completions 与 /embeddings，语音一律走原生（help.aliyun.com Qwen-ASR/Qwen-TTS 页核对）。
  * - Groq：ASR whisper-large-v3-turbo、TTS playai-tts（音色 Fritz-PlayAI），走 OpenAI 兼容端点。
  * - AssemblyAI TTS：assemblyai-tts-en，走 OpenAI 兼容 /audio/speech（第八轮已在）。
+ * - DeepSeek 官方（第十轮第 2 项，2026-12-07 直读 api-docs.deepseek.com/guides/asr 与 /guides/tts）：
+ *   ASR POST /v1/tools/asr（multipart file，21 种语言自动识别）；TTS POST /v1/tools/tts
+ *   （voice_id stella 女声默认 / tide 男声，format wav）。与语言类同一个 Key、同一 base。
+ * - 硅基流动 TTS（平台托管）：FunAudioLLM/CosyVoice2-0.5B，音色带模型前缀，走 OpenAI 兼容 /audio/speech。
  */
 enum class SpeechPresetKind { ASR, TTS }
 
-enum class SpeechPresetAdapter { OPENAI_COMPATIBLE, DASHSCOPE_NATIVE }
+enum class SpeechPresetAdapter { OPENAI_COMPATIBLE, DASHSCOPE_NATIVE, DEEPSEEK_NATIVE }
 
 data class SpeechProviderPreset(
     val id: String,
@@ -49,6 +53,11 @@ object SpeechProviderPresetCatalog {
             description = "百炼语音识别；原生同步调用，录音 Base64 直传，最长 5 分钟"
         ),
         SpeechProviderPreset(
+            "deepseek-asr", SpeechPresetKind.ASR, "DeepSeek", "https://api.deepseek.com",
+            "deepseek-asr", adapter = SpeechPresetAdapter.DEEPSEEK_NATIVE,
+            description = "DeepSeek 官方语音识别；21 种语言自动识别，与语言模型同一个 Key"
+        ),
+        SpeechProviderPreset(
             "groq-asr", SpeechPresetKind.ASR, "Groq", "https://api.groq.com/openai/v1",
             "whisper-large-v3-turbo", description = "Groq 语音识别；OpenAI 兼容 /audio/transcriptions"
         )
@@ -71,6 +80,16 @@ object SpeechProviderPresetCatalog {
             description = "百炼语音合成；原生调用，成品为音频链接，一次最多读 600 字"
         ),
         SpeechProviderPreset(
+            "deepseek-tts", SpeechPresetKind.TTS, "DeepSeek", "https://api.deepseek.com",
+            "deepseek-tts", voice = "stella", adapter = SpeechPresetAdapter.DEEPSEEK_NATIVE,
+            description = "DeepSeek 官方语音合成；音色 stella（女声）/ tide（男声），与语言模型同一个 Key"
+        ),
+        SpeechProviderPreset(
+            "siliconflow-tts", SpeechPresetKind.TTS, "硅基流动（平台托管）", "https://api.siliconflow.cn/v1",
+            "FunAudioLLM/CosyVoice2-0.5B", voice = "FunAudioLLM/CosyVoice2-0.5B:anna",
+            description = "硅基流动平台托管的 CosyVoice2 语音合成；OpenAI 兼容 /audio/speech"
+        ),
+        SpeechProviderPreset(
             "groq-tts", SpeechPresetKind.TTS, "Groq", "https://api.groq.com/openai/v1",
             "playai-tts", voice = "Fritz-PlayAI",
             description = "Groq 语音合成；OpenAI 兼容 /audio/speech"
@@ -90,5 +109,7 @@ object SpeechProviderPresetCatalog {
     fun probePath(adapter: SpeechPresetAdapter): String = when (adapter) {
         SpeechPresetAdapter.OPENAI_COMPATIBLE -> "models"
         SpeechPresetAdapter.DASHSCOPE_NATIVE -> "api/v1/deployments/models?page_no=1&page_size=1"
+        // DeepSeek 没有只读探针端点：测试走真实最小请求（见 ModelManagerPage 分流），此路径仅占位。
+        SpeechPresetAdapter.DEEPSEEK_NATIVE -> "v1/tools/asr"
     }
 }
