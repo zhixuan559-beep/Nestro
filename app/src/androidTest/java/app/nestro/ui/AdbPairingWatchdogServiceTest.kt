@@ -1,0 +1,113 @@
+package app.nestro.ui
+
+import android.Manifest
+import android.app.NotificationManager
+import android.content.Context
+import android.os.SystemClock
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import app.nestro.phone.AdbPairingNotification
+import app.nestro.phone.AdbPairingWatchdogService
+import app.nestro.phone.PairingDeviceState
+import org.junit.After
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/**
+ * 第 10 轮：配对看门服务仪器化断言（2026-12-07 真机回归第 9 轮，命门）。
+ * 第 9 轮全绿却真机发不出通知，是因为测试注入假状态绕过了真实发现路径；
+ * 本类断言真实链路：服务启动 → 后台发现端口 → 服务发输码通知；
+ * 以及跳转前先要通知权限、未授权不跳转。
+ */
+class AdbPairingWatchdogServiceTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val uiAutomation get() = InstrumentationRegistry.getInstrumentation().uiAutomation
+
+    @After
+    fun tearDown() {
+        AdbPairingWatchdogService.testPortFinder = null
+        AdbPairingWatchdogService.stop(context)
+        AdbPairingNotification.cancelCodeEntry(context)
+    }
+
+    @Test(timeout = 120_000)
+    fun watchdogDiscoversPortInBackgroundAndPostsCodeEntryNotification() {
+        uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        // 喂一个假配对端口，模拟用户在系统设置里开着配对弹窗（应用已退后台的场景）。
+        AdbPairingWatchdogService.testPortFinder = { listOf(23456) }
+
+        AdbPairingWatchdogService.start(context)
+
+        // 服务在跳转前已启动（页面点「打开配对页」那一刻调用 start）。
+        waitUntil("看门服务应已启动") { AdbPairingWatchdogService.isRunning }
+        // 输码通知由服务发出（通知栏里出现带 RemoteInput 的那条，id=4101）。
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        waitUntil("服务应发出输码通知") {
+            manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_ENTRY }
+        }
+        // 正在等配对页的前台通知也在（id=4100）。
+        assertTrue(
+            manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_SEARCHING }
+        )
+    }
+
+    @Test(timeout = 120_000)
+    fun openPairingPageRequestsNotificationPermissionBeforeJumping() {
+        uiAutomation.revokeRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        var permissionCallback: ((Boolean) -> Unit)? = null
+        var jumped = false
+        composeRule.setContent {
+            PhoneAgentPage(
+                context,
+                {},
+                detectState = {
+                    PairingDeviceState(
+                        developerOptionsEnabled = true,
+                        wirelessDebuggingEnabled = true,
+                        pairingPorts = emptyList(),
+                    )
+                },
+                requestNotificationPermission = { onResult -> permissionCallback = onResult },
+                openPairingPage = { jumped = true },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("打开配对页").performClick()
+        composeRule.waitForIdle()
+
+        // 未授权：先申请，不跳转。
+        assertTrue("应先申请通知权限", permissionCallback != null)
+        assertFalse("未授权不得跳转", jumped)
+
+        // 用户拒绝：仍不跳转。
+        permissionCallback?.invoke(false)
+        composeRule.waitForIdle()
+        assertFalse("拒绝后不得跳转", jumped)
+
+        // 再次点击并授权：启动看门服务并跳转。
+        composeRule.onNodeWithText("打开配对页").performClick()
+        composeRule.waitForIdle()
+        uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        permissionCallback?.invoke(true)
+        composeRule.waitForIdle()
+        assertTrue("授权后应跳转", jumped)
+        waitUntil("授权后看门服务应已启动") { AdbPairingWatchdogService.isRunning }
+    }
+
+    private fun waitUntil(message: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 30_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (condition()) return
+            SystemClock.sleep(250)
+        }
+        assertTrue(message, condition())
+    }
+}
