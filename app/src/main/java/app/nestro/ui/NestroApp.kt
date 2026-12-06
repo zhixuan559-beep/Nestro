@@ -1476,42 +1476,45 @@ fun NestroApp(initialPage: String = "home") {
         }
         modelUiState.initialize()
         val startup = appRuntime.conversationStartupCoordinator.restore(prefs)
-        // 恢复快照取自恢复开始前：恢复期间新建的会话不在快照里，直接覆盖会把它从列表抹掉。
-        val conversationsBeforeRestore = conversations
-        conversations = startup.conversations
-        projects = startup.projects
-        projectStorageReadOnly = startup.projectStorageReadOnly
-        activeProjectId = startup.activeProjectId
-        automaticMemoryEnabled = ProjectMemorySettingsStore.isEnabled(prefs, activeProjectId)
-        // 恢复完成前会话已变（用户/测试新建了对话）时，不再用恢复的旧 id 覆盖当前会话。
-        val switchedDuringRestore = activeConversationId != conversationIdAtEffectStart
-        if (!switchedDuringRestore) {
-            activeConversationId = startup.activeConversationId
+        // #2124：restore() 挂起后可能续在 IO 工作线程上置态，测试帧时钟会把重组也带到该线程，首次组合 LazyColumn 时 Choreographer 无 Looper 而崩；置态收敛到主线程（生产上本就主线程，无行为变化）。
+        withContext(Dispatchers.Main.immediate) {
+            // 恢复快照取自恢复开始前：恢复期间新建的会话不在快照里，直接覆盖会把它从列表抹掉。
+            val conversationsBeforeRestore = conversations
+            conversations = startup.conversations
+            projects = startup.projects
+            projectStorageReadOnly = startup.projectStorageReadOnly
+            activeProjectId = startup.activeProjectId
+            automaticMemoryEnabled = ProjectMemorySettingsStore.isEnabled(prefs, activeProjectId)
+            // 恢复完成前会话已变（用户/测试新建了对话）时，不再用恢复的旧 id 覆盖当前会话。
+            val switchedDuringRestore = activeConversationId != conversationIdAtEffectStart
+            if (!switchedDuringRestore) {
+                activeConversationId = startup.activeConversationId
+                applyConversationContext(activeConversationId, activeProjectId)
+            } else {
+                // 恢复期间新建的会话接回列表首部（新建记录在前，与新建时 prepend 的顺序一致），
+                // 否则新会话只剩 id 在内存里、记录却不在列表中，后续保存与展示都会错位。
+                val snapshotIds = startup.conversations.map { it.id }.toSet()
+                val createdDuringRestore = conversationsBeforeRestore.filter { it.id !in snapshotIds }
+                if (createdDuringRestore.isNotEmpty()) conversations = createdDuringRestore + conversations
+            }
+            // 启动恢复是异步的：若用户在恢复完成前已发送消息，恢复结果不得用旧消息覆盖当前会话，否则首条消息会闪没。
+            // 会话已变时同样不得注入旧会话的消息——新会话视图里会凭空出现旧会话的长列表，发送追加到底部、气泡屏外不可见。
+            // 续诊（#2031）：内存里的 switchedDuringRestore 只认 effect 启动时记下的会话 id 一道信号；
+            // 新建/切换会话的处理是同步写 prefs 的，应用前再以 prefs 当前活动会话 id 复核一次——
+            // 两道信号任一说会话已变，就不注入恢复的旧消息。正常路径两值一致，行为不变。
+            val prefsActiveIdAtApply = prefs.getString("active_conversation_id", "").orEmpty()
+            if (messages.isEmpty() && !switchedDuringRestore && prefsActiveIdAtApply == startup.activeConversationId) messages = startup.messages
+            persistedConversationVersions.clear()
+            persistedConversationVersions.putAll(startup.persistedConversationVersions)
+            databaseReady = startup.databaseReady
+            startup.statusMessage?.let { status = it }
+            globalMemory = prefs.getString("global_memory_v1", "") ?: ""
+            memoryDraft = globalMemory
+            experts = loadExperts(prefs)
             applyConversationContext(activeConversationId, activeProjectId)
-        } else {
-            // 恢复期间新建的会话接回列表首部（新建记录在前，与新建时 prepend 的顺序一致），
-            // 否则新会话只剩 id 在内存里、记录却不在列表中，后续保存与展示都会错位。
-            val snapshotIds = startup.conversations.map { it.id }.toSet()
-            val createdDuringRestore = conversationsBeforeRestore.filter { it.id !in snapshotIds }
-            if (createdDuringRestore.isNotEmpty()) conversations = createdDuringRestore + conversations
+            expertPrompts = loadExpertPrompts(prefs)
+            val recoveryConversationId = activeConversationId
         }
-        // 启动恢复是异步的：若用户在恢复完成前已发送消息，恢复结果不得用旧消息覆盖当前会话，否则首条消息会闪没。
-        // 会话已变时同样不得注入旧会话的消息——新会话视图里会凭空出现旧会话的长列表，发送追加到底部、气泡屏外不可见。
-        // 续诊（#2031）：内存里的 switchedDuringRestore 只认 effect 启动时记下的会话 id 一道信号；
-        // 新建/切换会话的处理是同步写 prefs 的，应用前再以 prefs 当前活动会话 id 复核一次——
-        // 两道信号任一说会话已变，就不注入恢复的旧消息。正常路径两值一致，行为不变。
-        val prefsActiveIdAtApply = prefs.getString("active_conversation_id", "").orEmpty()
-        if (messages.isEmpty() && !switchedDuringRestore && prefsActiveIdAtApply == startup.activeConversationId) messages = startup.messages
-        persistedConversationVersions.clear()
-        persistedConversationVersions.putAll(startup.persistedConversationVersions)
-        databaseReady = startup.databaseReady
-        startup.statusMessage?.let { status = it }
-        globalMemory = prefs.getString("global_memory_v1", "") ?: ""
-        memoryDraft = globalMemory
-        experts = loadExperts(prefs)
-        applyConversationContext(activeConversationId, activeProjectId)
-        expertPrompts = loadExpertPrompts(prefs)
-        val recoveryConversationId = activeConversationId
         val recoveredChat = withContext(Dispatchers.IO) {
             appRuntime.chatRequestRecoveryCoordinator.recover(
                 preferences = prefs,
@@ -1520,33 +1523,36 @@ fun NestroApp(initialPage: String = "home") {
                 activeConversationId = recoveryConversationId
             )
         }
-        // recover() 是挂起点：恢复期间用户仍可能新建/切换会话，前面算出的 switchedDuringRestore
-        // 只覆盖到 restore() 结束，须按 recover() 返回时的会话 id 重算，否则恢复结果会把
-        // 恢复期间新建的会话记录从列表抹掉、把旧会话消息与草稿盖回当前视图，发送再次静默落空。
-        val switchedDuringRecovery = activeConversationId != conversationIdAtEffectStart
-        // 恢复协调器返回的列表同样可能不含恢复期间新建的会话：会话已变时把当前列表里多出的记录接回。
-        val conversationsBeforeRecovery = conversations
-        conversations = recoveredChat.conversations
-        if (switchedDuringRecovery) {
-            val recoveredIds = recoveredChat.conversations.map { it.id }.toSet()
-            val keptDuringRecovery = conversationsBeforeRecovery.filter { it.id !in recoveredIds }
-            if (keptDuringRecovery.isNotEmpty()) conversations = keptDuringRecovery + conversations
-        }
-        if (!switchedDuringRecovery) {
-            // 续诊（#2031）：恢复的旧消息只属于 recover() 调用时那个会话；调用后挂起期间用户仍可能
-            // 新建/切换会话，应用前以当前内存会话 id 与 prefs 活动会话 id 双重核对——任一对不上
-            // 就不把旧消息与草稿盖回当前视图。正常路径三值一致，行为不变。
-            val prefsActiveIdAtRecoveryApply = prefs.getString("active_conversation_id", "").orEmpty()
-            if (prefsActiveIdAtRecoveryApply == recoveryConversationId && activeConversationId == recoveryConversationId) {
-                recoveredChat.activeMessages?.let { messages = it }
-                recoveredChat.restoredPrompt?.let { draft = it }
+        // #2124：recover() 挂起后可能续在 IO 工作线程上置态，测试帧时钟会把重组也带到该线程，首次组合 LazyColumn 时 Choreographer 无 Looper 而崩；置态收敛到主线程。
+        withContext(Dispatchers.Main.immediate) {
+            // recover() 是挂起点：恢复期间用户仍可能新建/切换会话，前面算出的 switchedDuringRestore
+            // 只覆盖到 restore() 结束，须按 recover() 返回时的会话 id 重算，否则恢复结果会把
+            // 恢复期间新建的会话记录从列表抹掉、把旧会话消息与草稿盖回当前视图，发送再次静默落空。
+            val switchedDuringRecovery = activeConversationId != conversationIdAtEffectStart
+            // 恢复协调器返回的列表同样可能不含恢复期间新建的会话：会话已变时把当前列表里多出的记录接回。
+            val conversationsBeforeRecovery = conversations
+            conversations = recoveredChat.conversations
+            if (switchedDuringRecovery) {
+                val recoveredIds = recoveredChat.conversations.map { it.id }.toSet()
+                val keptDuringRecovery = conversationsBeforeRecovery.filter { it.id !in recoveredIds }
+                if (keptDuringRecovery.isNotEmpty()) conversations = keptDuringRecovery + conversations
             }
+            if (!switchedDuringRecovery) {
+                // 续诊（#2031）：恢复的旧消息只属于 recover() 调用时那个会话；调用后挂起期间用户仍可能
+                // 新建/切换会话，应用前以当前内存会话 id 与 prefs 活动会话 id 双重核对——任一对不上
+                // 就不把旧消息与草稿盖回当前视图。正常路径三值一致，行为不变。
+                val prefsActiveIdAtRecoveryApply = prefs.getString("active_conversation_id", "").orEmpty()
+                if (prefsActiveIdAtRecoveryApply == recoveryConversationId && activeConversationId == recoveryConversationId) {
+                    recoveredChat.activeMessages?.let { messages = it }
+                    recoveredChat.restoredPrompt?.let { draft = it }
+                }
+            }
+            if (recoveredChat.interrupted) {
+                status = "上次请求中断，已恢复输入和已接收内容，可重新发送"
+            }
+            // Process-level AgentTaskCoordinator recovery is owned by NestroApplication.onCreate().
+            if (config.apiKey.isNotBlank() && config.model.isNotBlank() && status == "尚未配置模型") status = "模型已就绪"
         }
-        if (recoveredChat.interrupted) {
-            status = "上次请求中断，已恢复输入和已接收内容，可重新发送"
-        }
-        // Process-level AgentTaskCoordinator recovery is owned by NestroApplication.onCreate().
-        if (config.apiKey.isNotBlank() && config.model.isNotBlank() && status == "尚未配置模型") status = "模型已就绪"
     }
 
     ConversationSnapshotPersistenceEffect(
