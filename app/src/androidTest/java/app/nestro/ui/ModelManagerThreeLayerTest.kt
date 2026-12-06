@@ -12,6 +12,8 @@ import androidx.test.core.app.ApplicationProvider
 import app.nestro.data.ModelConfig
 import app.nestro.media.MediaProviderConfig
 import app.nestro.media.MediaProviderConfigStore
+import app.nestro.media.VideoProviderAdapter
+import app.nestro.media.VideoProviderPresetCatalog
 import app.nestro.model.ModelApiKey
 import app.nestro.model.ModelDefinition
 import app.nestro.model.ModelProvider
@@ -254,7 +256,7 @@ class ModelManagerThreeLayerTest {
             }
             // 结果文案在按钮下方、点完才出现、落在折叠线下：先滚到可见再断言（#2098）。
             composeRule.onNodeWithText("连接成功", substring = true).performScrollTo().assertIsDisplayed()
-            assertTrue(probedPath?.startsWith("contents/generations/tasks") == true)
+            assertTrue(probedPath == VideoProviderPresetCatalog.probePath(VideoProviderAdapter.ARK_SEEDANCE))
         } finally {
             runCatching { store.delete("ark-seedance") }
         }
