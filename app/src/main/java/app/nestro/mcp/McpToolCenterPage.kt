@@ -1,6 +1,9 @@
 package app.nestro.mcp
 
 import app.nestro.NestroApplication
+import app.nestro.data.CapabilityRegistryStore
+import android.content.Context
+import androidx.compose.ui.platform.LocalContext
 import app.nestro.agent.AgentApprovalDecision
 import app.nestro.agent.AgentTaskState
 import app.nestro.agent.AgentTaskStatus
@@ -22,8 +25,13 @@ import java.util.UUID
 import java.text.DateFormat
 import java.util.Date
 
+/**
+ * 第十轮第 3 项：页内按相近意思分三组——连接管理 / 工具授权与调用 / 记录与恢复；
+ * 原散在「能力与授权」页的 MCP 工具项目授权并入「工具授权与调用」组，
+ * 与全局授权同组呈现（项目开关只控当前项目、仍依赖全局授权，规则不变）。
+ */
 @Composable
-fun McpToolCenterPage(app: NestroApplication) {
+fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
     val repository = remember(app) { app.mcpToolCenterRepository }
     val service = remember(app) { app.mcpToolCenterService }
     val scope = rememberCoroutineScope()
@@ -41,6 +49,9 @@ fun McpToolCenterPage(app: NestroApplication) {
     var selectedTool by remember { mutableStateOf<McpToolDescriptor?>(null) }
     var argumentsJson by remember { mutableStateOf("{}") }
     var deleteServer by remember { mutableStateOf<McpServerRecord?>(null) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
+    var projectGrantRefresh by remember { mutableIntStateOf(0) }
 
     fun reload() {
         servers = repository.listServers()
@@ -86,6 +97,14 @@ fun McpToolCenterPage(app: NestroApplication) {
     }
 
     val enabledServerIds = remember(servers) { servers.filter { it.enabled }.map { it.id }.toSet() }
+    // 项目授权状态（第十轮第 3 项并入）：projectGrantRefresh 变化时重读。
+    val projectGrantStates = remember(tools, projectId, projectGrantRefresh) {
+        tools.associate { tool ->
+            tool.id to CapabilityRegistryStore.isToolGranted(
+                prefs, projectId, tool.serverId, tool.name, defaultGranted = tool.granted
+            )
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
@@ -97,6 +116,7 @@ fun McpToolCenterPage(app: NestroApplication) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        Text("连接管理", style = MaterialTheme.typography.titleLarge)
         Text("添加远程服务", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
             value = serverName, onValueChange = { serverName = it },
@@ -262,6 +282,8 @@ fun McpToolCenterPage(app: NestroApplication) {
         }
 
         HorizontalDivider()
+        Text("工具授权与调用", style = MaterialTheme.typography.titleLarge)
+        Text("全局授权", style = MaterialTheme.typography.titleMedium)
         Text("已发现工具（${tools.size}）", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
             value = toolSearch,
@@ -326,8 +348,48 @@ fun McpToolCenterPage(app: NestroApplication) {
                 }
             }
         }
+        // 项目授权（第十轮第 3 项自「能力与授权」页并入）：开关只控制当前项目，
+        // 工具仍必须先在上面的全局授权里获得启用授权，规则与搬家前一致。
+        Text("项目授权", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "这里的开关只控制当前项目；MCP 工具仍必须先获得上面的全局授权。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (tools.isEmpty()) {
+            Text("连接服务并发现工具后，项目授权会显示在这里。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        tools.forEach { tool ->
+            Card(Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(tool.name, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            tool.serverName + " · " + if (tool.granted) "全局已授权" else "全局未授权",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(tool.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = projectGrantStates[tool.id] == true,
+                        enabled = tool.granted,
+                        onCheckedChange = { enabled ->
+                            runCatching { CapabilityRegistryStore.setToolGranted(prefs, projectId, tool.serverId, tool.name, enabled) }
+                                .onSuccess { projectGrantRefresh++ }
+                                .onFailure { status = "MCP 项目授权更新失败：" + (it.message ?: "未知错误") }
+                        }
+                    )
+                }
+            }
+        }
+        HorizontalDivider()
+        Text("记录与恢复", style = MaterialTheme.typography.titleLarge)
         if (recoverableTasks.isNotEmpty()) {
-            HorizontalDivider()
             Text("待恢复的 MCP 调用（${recoverableTasks.size}）", style = MaterialTheme.typography.titleMedium)
             recoverableTasks.forEach { task ->
                 Card(Modifier.fillMaxWidth()) {
