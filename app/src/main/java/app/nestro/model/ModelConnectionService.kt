@@ -42,7 +42,7 @@ class ModelConnectionService {
     /**
      * 第八轮第 2 项：通用只读探针——对预置地址发一次最小 GET 请求，
      * 只验「服务通不通、Key 对不对」，不创建任何任务、不花钱、不发真实业务请求。
-     * 用途：语音预置 GET {baseUrl}/models；视频 Ark GET contents/generations/tasks 列表；
+     * 用途：语音预置 GET {baseUrl}/models；视频 Ark GET {baseUrl}/models（Ark 没有任务列表接口）；
      * 视频百炼 GET api/v1/deployments/models 列表。
      * 成功（2xx）返回「连接成功」；其余一律返回人话原因，不带原始错误码。
      */
