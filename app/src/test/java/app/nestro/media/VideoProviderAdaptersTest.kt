@@ -30,8 +30,8 @@ class VideoProviderAdaptersTest {
     }
 
     private class FakeVideoTransport(
-        private val handler: (method: String, url: String, headers: Map<String, String>, body: String?) -> VideoHttpResponse,
-        private val downloadBytes: ByteArray = "fake-mp4-bytes".toByteArray(Charsets.UTF_8)
+        private val downloadBytes: ByteArray = "fake-mp4-bytes".toByteArray(Charsets.UTF_8),
+        private val handler: (method: String, url: String, headers: Map<String, String>, body: String?) -> VideoHttpResponse
     ) : VideoHttpTransport {
         data class RecordedRequest(
             val method: String,
