@@ -61,9 +61,12 @@ class PhoneAgentPageMinimalTest {
      * 引导流却还把人跳去开发者选项页让「开启」。
      * 无线调试已开＋配对页正开着的状态下走引导流，全程不出现任何「去开启」
      * 开发者选项/无线调试的按钮，直接落到输配对码那步。
+     *
+     * 第 9 轮：输码那步改成通知栏 RemoteInput——应用内输码框默认不出现，
+     * 只有「通知没收到？用分屏手动输入」兜底入口；「去开启」按钮一个都不在。
      */
     @Test(timeout = 120_000)
-    fun wirelessDebuggingOnSkipsStraightToCodeEntry() {
+    fun wirelessDebuggingOnSkipsStraightToNotificationCodeEntry() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         composeRule.setContent {
             PhoneAgentPage(
@@ -82,9 +85,13 @@ class PhoneAgentPageMinimalTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("手机控制").assertIsDisplayed()
         composeRule.onNodeWithText("还没配对", substring = true).assertIsDisplayed()
-        // 直接落到第 3 步：配对码输入框在，两个「去开启」按钮一个都不在。
-        composeRule.onNodeWithText("六位配对码").assertIsDisplayed()
-        composeRule.onNodeWithText("配对并连接").assertIsDisplayed()
+        // 直接落到第 3 步：输码入口是通知栏 RemoteInput，不是应用内输码框。
+        composeRule.onNodeWithText("第 3 步：在通知里输六位配对码").assertIsDisplayed()
+        composeRule.onNodeWithText("分屏手动输入", substring = true).assertIsDisplayed()
+        // 应用内输码框默认不渲染（只在点开分屏手动输入兜底后才出现）。
+        composeRule.onAllNodesWithText("六位配对码", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("配对并连接", substring = false).assertCountEquals(0)
+        // 两个「去开启」按钮一个都不在。
         composeRule.onAllNodesWithText("打开开发者选项", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("打开开发者选项去开无线调试", substring = false)
             .assertCountEquals(0)
