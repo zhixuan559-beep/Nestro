@@ -243,6 +243,9 @@ class VideoProviderAdaptersTest {
         val transport = FakeVideoTransport { _, _, _, _ -> VideoHttpResponse(200, "{}", "application/json") }
         assertTrue(VideoGenerationAdapterFactory.adapterFor(arkConfig(), transport) is ArkSeedanceVideoAdapter)
         assertTrue(VideoGenerationAdapterFactory.adapterFor(wanxiangConfig(), transport) is DashscopeWanxiangVideoAdapter)
+        assertTrue(VideoGenerationAdapterFactory.adapterFor(presetConfig("minimax-hailuo"), transport) is MiniMaxHailuoVideoAdapter)
+        assertTrue(VideoGenerationAdapterFactory.adapterFor(presetConfig("runway"), transport) is RunwayVideoAdapter)
+        assertTrue(VideoGenerationAdapterFactory.adapterFor(presetConfig("siliconflow-wan"), transport) is SiliconFlowWanVideoAdapter)
         assertNull(VideoGenerationAdapterFactory.adapterFor(genericConfig(), transport))
         assertNull(VideoGenerationAdapterFactory.adapterFor(genericConfig().copy(providerId = "some-unknown-preset"), transport))
     }
@@ -271,6 +274,108 @@ class VideoProviderAdaptersTest {
         }
     }
 
+    private fun presetConfig(presetId: String): MediaProviderConfig {
+        val preset = VideoProviderPresetCatalog.byId(presetId)!!
+        return MediaProviderConfig(
+            providerId = preset.id,
+            displayName = preset.displayName,
+            baseUrl = preset.baseUrl,
+            apiKey = "test-key",
+            videoGenerationModel = preset.suggestedModels.first()
+        )
+    }
+
+    @Test
+    fun minimaxSubmitUsesContentArrayAndPollsTaskContentUrl() = runBlocking {
+        val transport = FakeVideoTransport { method, url, _, _ ->
+            when {
+                method == "POST" && url.endsWith("v2/video_generation") ->
+                    VideoHttpResponse(200, """{"task_id":"424010985738629"}""", "application/json")
+                method == "GET" && url.endsWith("v2/query/video_generation/424010985738629") ->
+                    VideoHttpResponse(
+                        200,
+                        """{"task":{"id":"424010985738629","status":"succeeded","content":{"url":"https://example.invalid/h3.mp4"}}}""",
+                        "application/json"
+                    )
+                else -> VideoHttpResponse(404, "{}", "application/json")
+            }
+        }
+        val output = MiniMaxHailuoVideoAdapter(presetConfig("minimax-hailuo"), transport).generate("一只猫")
+        try {
+            assertEquals("fake-mp4-bytes", output.readText(Charsets.UTF_8))
+            val submitJson = JSONObject(transport.requests.first().body!!)
+            assertEquals("MiniMax-H3", submitJson.getString("model"))
+            assertEquals("text", submitJson.getJSONArray("content").getJSONObject(0).getString("type"))
+            assertEquals("768P", submitJson.getString("resolution"))
+            assertEquals("16:9", submitJson.getString("ratio"))
+            assertEquals("https://example.invalid/h3.mp4", transport.downloads.single().first)
+        } finally {
+            output.delete()
+        }
+    }
+
+    @Test
+    fun runwaySubmitSendsVersionHeaderAndReadsOutputArray() = runBlocking {
+        val transport = FakeVideoTransport { method, url, _, _ ->
+            when {
+                method == "POST" && url.endsWith("text_to_video") ->
+                    VideoHttpResponse(200, """{"id":"task-runway-1"}""", "application/json")
+                method == "GET" && url.endsWith("tasks/task-runway-1") ->
+                    VideoHttpResponse(
+                        200,
+                        """{"id":"task-runway-1","status":"SUCCEEDED","output":["https://example.invalid/gen45.mp4"]}""",
+                        "application/json"
+                    )
+                else -> VideoHttpResponse(404, "{}", "application/json")
+            }
+        }
+        val output = RunwayVideoAdapter(presetConfig("runway"), transport).generate("一只猫")
+        try {
+            assertEquals("fake-mp4-bytes", output.readText(Charsets.UTF_8))
+            val submit = transport.requests.first()
+            assertEquals("2024-11-06", submit.headers["X-Runway-Version"])
+            val submitJson = JSONObject(submit.body!!)
+            assertEquals("gen4.5", submitJson.getString("model"))
+            assertEquals("一只猫", submitJson.getString("promptText"))
+            assertEquals("1280:720", submitJson.getString("ratio"))
+            assertEquals("https://example.invalid/gen45.mp4", transport.downloads.single().first)
+        } finally {
+            output.delete()
+        }
+    }
+
+    @Test
+    fun siliconFlowSubmitAndPostStatusReadsResultsVideos() = runBlocking {
+        val transport = FakeVideoTransport { method, url, _, _ ->
+            when {
+                method == "POST" && url.endsWith("video/submit") ->
+                    VideoHttpResponse(200, """{"requestId":"req-123"}""", "application/json")
+                method == "POST" && url.endsWith("video/status") ->
+                    VideoHttpResponse(
+                        200,
+                        """{"status":"Succeed","results":{"videos":[{"url":"https://example.invalid/wan22.mp4"}]}}""",
+                        "application/json"
+                    )
+                else -> VideoHttpResponse(404, "{}", "application/json")
+            }
+        }
+        val output = SiliconFlowWanVideoAdapter(presetConfig("siliconflow-wan"), transport).generate("一只猫")
+        try {
+            assertEquals("fake-mp4-bytes", output.readText(Charsets.UTF_8))
+            val submitJson = JSONObject(transport.requests.first().body!!)
+            assertEquals("Wan-AI/Wan2.2-T2V-A14B", submitJson.getString("model"))
+            assertEquals("1280x720", submitJson.getString("image_size"))
+            // 状态轮询是 POST（与别家 GET 不同），body 带 requestId。
+            val statusRequest = transport.requests[1]
+            assertEquals("POST", statusRequest.method)
+            assertEquals("req-123", JSONObject(statusRequest.body!!).getString("requestId"))
+            assertEquals("https://example.invalid/wan22.mp4", transport.downloads.single().first)
+        } finally {
+            output.delete()
+        }
+    }
+
+
     @Test
     fun videoProbePathUsesRealListEndpoints() {
         // Ark 没有任务列表接口，探针改查 OpenAI 兼容的模型列表；百炼查可部署模型列表（官方在位）。
@@ -279,5 +384,16 @@ class VideoProviderAdaptersTest {
             "api/v1/deployments/models?page_no=1&page_size=1",
             VideoProviderPresetCatalog.probePath(VideoProviderAdapter.DASHSCOPE_WANXIANG)
         )
+        assertEquals(
+            "v2/query/video_generation?page_num=1&page_size=1",
+            VideoProviderPresetCatalog.probePath(VideoProviderAdapter.MINIMAX_HAILUO)
+        )
+        assertEquals("organization", VideoProviderPresetCatalog.probePath(VideoProviderAdapter.RUNWAY))
+        assertEquals(
+            mapOf("X-Runway-Version" to "2024-11-06"),
+            VideoProviderPresetCatalog.probeHeaders(VideoProviderAdapter.RUNWAY)
+        )
+        assertEquals("models", VideoProviderPresetCatalog.probePath(VideoProviderAdapter.SILICONFLOW_WAN))
+        assertTrue(VideoProviderPresetCatalog.probeHeaders(VideoProviderAdapter.ARK_SEEDANCE).isEmpty())
     }
 }

@@ -31,8 +31,27 @@ class VideoProviderPresetCatalogTest {
     }
 
     @Test
+    fun round10VendorsArePrefilled() {
+        val minimax = VideoProviderPresetCatalog.byId("minimax-hailuo")!!
+        assertEquals("https://api.minimax.io", minimax.baseUrl)
+        assertEquals(VideoProviderAdapter.MINIMAX_HAILUO, minimax.adapter)
+        assertEquals("MiniMax-H3", minimax.suggestedModels.first())
+
+        val runway = VideoProviderPresetCatalog.byId("runway")!!
+        assertEquals("https://api.dev.runwayml.com/v1", runway.baseUrl)
+        assertEquals(VideoProviderAdapter.RUNWAY, runway.adapter)
+        assertEquals(listOf("gen4.5"), runway.suggestedModels)
+
+        val siliconFlow = VideoProviderPresetCatalog.byId("siliconflow-wan")!!
+        assertEquals("https://api.siliconflow.cn/v1", siliconFlow.baseUrl)
+        assertEquals(VideoProviderAdapter.SILICONFLOW_WAN, siliconFlow.adapter)
+        assertTrue(siliconFlow.displayName.contains("平台托管"))
+        assertEquals("Wan-AI/Wan2.2-T2V-A14B", siliconFlow.suggestedModels.first())
+    }
+
+    @Test
     fun everyVideoPresetDeclaresANativeAdapter() {
-        assertTrue(VideoProviderPresetCatalog.all.isNotEmpty())
+        assertTrue(VideoProviderPresetCatalog.all.size >= 5)
         assertTrue(VideoProviderPresetCatalog.all.all { it.baseUrl.startsWith("https://") })
         assertTrue(VideoProviderPresetCatalog.all.all { it.suggestedModels.isNotEmpty() })
         assertTrue(VideoProviderPresetCatalog.all.all { it.displayName.isNotBlank() })
