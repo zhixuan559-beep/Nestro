@@ -67,7 +67,8 @@ class SkillLibraryInteractionTest {
         composeRule.onNodeWithText("本地技能库").assertIsDisplayed()
         // 第十一轮第 11 项：首开技能库就有开源模板默认技能，带来源标注、开箱可用。
         composeRule.onNodeWithText("小红书笔记").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("来源：改写自 langgptai/wonderful-prompts（MIT License）").performScrollTo().assertIsDisplayed()
+        // 同来源的默认技能有多条，来源行不唯一，取第一条断言（#2182）。
+        composeRule.onAllNodesWithText("来源：改写自 langgptai/wonderful-prompts（MIT License）")[0].performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithText("＋ 创建技能").performScrollTo().performClick()
         composeRule.onNodeWithText("技能名称").performTextInput("交互测试技能")

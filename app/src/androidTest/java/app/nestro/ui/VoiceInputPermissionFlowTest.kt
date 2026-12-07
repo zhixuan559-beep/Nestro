@@ -105,7 +105,9 @@ class VoiceInputPermissionFlowTest {
         }
         composeRule.waitUntil(timeoutMillis = 10_000) { fake.startCount.get() >= 1 }
         Thread.sleep(600)
-        composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
+        // 按下后按钮进入聆听态，contentDescription 已变为「正在录音，松开结束」，
+        // 松手必须按新描述找节点（#2182 两项失败根因）。
+        composeRule.onNodeWithContentDescription("正在录音，松开结束").performTouchInput {
             up()
         }
         composeRule.waitForIdle()
@@ -164,7 +166,9 @@ class VoiceInputPermissionFlowTest {
         }
         composeRule.waitUntil(timeoutMillis = 10_000) { !lastStatus.get().isNullOrBlank() }
         Thread.sleep(600)
-        composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
+        // 按下后按钮进入聆听态，contentDescription 已变为「正在录音，松开结束」，
+        // 松手必须按新描述找节点（#2182 两项失败根因）。
+        composeRule.onNodeWithContentDescription("正在录音，松开结束").performTouchInput {
             up()
         }
         composeRule.waitForIdle()
