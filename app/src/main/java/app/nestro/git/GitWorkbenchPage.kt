@@ -1,4 +1,9 @@
 package app.nestro.git
+import app.nestro.ui.Card2
+import app.nestro.ui.Muted
+import app.nestro.ui.ColorStop
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import android.content.Context
 import androidx.compose.foundation.clickable
@@ -109,12 +114,12 @@ fun GitWorkbenchPage(context: Context) {
     }
 
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Git 工作台", style = MaterialTheme.typography.headlineSmall)
-        Text("支持 GitHub、GitLab、Gitee。访问令牌使用 Android Keystore 加密；仓库保存在应用私有目录。", style = MaterialTheme.typography.bodySmall)
+        Text("Git 工作台", style = NestroTypeScale.pageTitle)
+        Text("支持 GitHub、GitLab、Gitee。访问令牌使用 Android Keystore 加密；仓库保存在应用私有目录。", style = NestroTypeScale.secondary)
 
         Card {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("账号授权", style = MaterialTheme.typography.titleMedium)
+                Text("账号授权", style = NestroTypeScale.rowTitle)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { providerMenu = true }) { Text(provider.name) }
                     DropdownMenu(providerMenu, { providerMenu = false }) {
@@ -123,7 +128,7 @@ fun GitWorkbenchPage(context: Context) {
                     OutlinedTextField(username, { username = it }, label = { Text("用户名") }, modifier = Modifier.weight(1f), singleLine = true)
                 }
                 OutlinedTextField(token, { token = it }, label = { Text("Personal Access Token") }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
-                Text("令牌需要具备仓库读取与写入权限；令牌不会写入仓库 URL，也不会以明文保存在本地。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("令牌需要具备仓库读取与写入权限；令牌不会写入仓库 URL，也不会以明文保存在本地。", style = NestroTypeScale.groupLabel, color = Muted)
                 Button(enabled = !loading && username.isNotBlank() && token.isNotBlank(), onClick = {
                     scope.launch {
                         loading = true
@@ -154,7 +159,7 @@ fun GitWorkbenchPage(context: Context) {
 
         Card {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("远程仓库", style = MaterialTheme.typography.titleMedium)
+                Text("远程仓库", style = NestroTypeScale.rowTitle)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { accountMenu = true }, enabled = accounts.isNotEmpty()) { Text(selectedAccount?.username ?: "选择账号") }
                     DropdownMenu(accountMenu, { accountMenu = false }) {
@@ -176,7 +181,7 @@ fun GitWorkbenchPage(context: Context) {
                         Column(Modifier.weight(1f)) {
                             Text(item.fullName)
                             val sizeLabel = if (item.sizeKb <= 0L) "大小未知" else if (item.sizeKb >= 1024L) (item.sizeKb / 1024L).toString() + " MB" else item.sizeKb.toString() + " KB"
-                            Text((if (item.isPrivate) "私有" else "公开") + " · " + item.defaultBranch + " · " + sizeLabel, style = MaterialTheme.typography.labelSmall)
+                            Text((if (item.isPrivate) "私有" else "公开") + " · " + item.defaultBranch + " · " + sizeLabel, style = NestroTypeScale.groupLabel)
                         }
                         TextButton(enabled = !loading && selectedAccount != null && (file.isBlank() || editor == originalEditor), onClick = {
                             if (item.sizeKb <= 0L || item.sizeKb >= 250L * 1024L) pendingClone = item
@@ -189,18 +194,18 @@ fun GitWorkbenchPage(context: Context) {
 
         Card {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("本地仓库", style = MaterialTheme.typography.titleMedium)
+                Text("本地仓库", style = NestroTypeScale.rowTitle)
                 locals.forEach { item ->
                     Surface(
-                        color = if (localId == item.id) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (localId == item.id) MaterialTheme.colorScheme.secondaryContainer else Card2,
                         modifier = Modifier.fillMaxWidth().clickable {
                             if (file.isNotBlank() && editor != originalEditor) status = "当前文件有未保存修改，请先保存后再切换仓库。"
                             else localId = item.id
                         }
-                    ) { Column(Modifier.padding(10.dp)) { Text(item.fullName); Text(item.localPath, style = MaterialTheme.typography.labelSmall) } }
+                    ) { Column(Modifier.padding(10.dp)) { Text(item.fullName); Text(item.localPath, style = NestroTypeScale.groupLabel) } }
                 }
                 if (selectedLocal != null) {
-                    Text("当前分支：" + currentBranch, style = MaterialTheme.typography.labelMedium)
+                    Text("当前分支：" + currentBranch, style = NestroTypeScale.groupLabel)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { branchMenu = true }) { Text("分支") }
                         DropdownMenu(branchMenu, { branchMenu = false }) {
@@ -262,10 +267,10 @@ fun GitWorkbenchPage(context: Context) {
                             }
                         }) { Text("创建") }
                     }
-                    Text("变更（" + changes.size + "）", style = MaterialTheme.typography.titleSmall)
+                    Text("变更（" + changes.size + "）", style = NestroTypeScale.rowTitle)
                     changes.forEach { change ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(change.changeType + " · " + change.path, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                            Text(change.changeType + " · " + change.path, style = NestroTypeScale.secondary, modifier = Modifier.weight(1f))
                             if (change.changeType == "冲突") TextButton(enabled = !loading, onClick = {
                                 scope.launch {
                                     loading = true
@@ -277,7 +282,7 @@ fun GitWorkbenchPage(context: Context) {
                             }) { Text("标记已解决") }
                         }
                     }
-                    Text("文件", style = MaterialTheme.typography.titleSmall)
+                    Text("文件", style = NestroTypeScale.rowTitle)
                     if (folder.isNotBlank()) TextButton(onClick = { folder = folder.substringBeforeLast('/', "") }) { Text("返回上级：" + folder) }
                     files.forEach { entry ->
                         TextButton(onClick = {
@@ -314,9 +319,9 @@ fun GitWorkbenchPage(context: Context) {
                         }) { Text("新建") }
                     }
                     if (file.isNotBlank()) {
-                        Text("编辑：" + file, style = MaterialTheme.typography.titleSmall)
+                        Text("编辑：" + file, style = NestroTypeScale.rowTitle)
                         OutlinedTextField(editor, { editor = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 420.dp), minLines = 8, maxLines = 24)
-                        if (editor != originalEditor) Text("存在未保存修改；保存前会限制切换分支、Pull、Commit 和回滚。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                        if (editor != originalEditor) Text("存在未保存修改；保存前会限制切换分支、Pull、Commit 和回滚。", style = NestroTypeScale.groupLabel, color = ColorStop)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(enabled = !loading, onClick = {
                                 scope.launch {
@@ -331,7 +336,7 @@ fun GitWorkbenchPage(context: Context) {
                         }
                     }
                     HorizontalDivider()
-                    Text("提交", style = MaterialTheme.typography.titleSmall)
+                    Text("提交", style = NestroTypeScale.rowTitle)
                     OutlinedTextField(author, { author = it }, label = { Text("提交者姓名") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(email, { email = it }, label = { Text("提交邮箱") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(message, { message = it }, label = { Text("提交说明") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
@@ -344,18 +349,18 @@ fun GitWorkbenchPage(context: Context) {
                             loading = false
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Commit") }
-                    Text("Diff 预览", style = MaterialTheme.typography.titleSmall)
-                    Text(patch.ifBlank { "当前没有已跟踪文件差异。" }, style = MaterialTheme.typography.bodySmall)
-                    Text("提交历史", style = MaterialTheme.typography.titleSmall)
+                    Text("Diff 预览", style = NestroTypeScale.rowTitle)
+                    Text(patch.ifBlank { "当前没有已跟踪文件差异。" }, style = NestroTypeScale.secondary)
+                    Text("提交历史", style = NestroTypeScale.rowTitle)
                     history.forEach { item ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                            Text(item.shortMessage, style = MaterialTheme.typography.bodySmall)
+                            Text(item.shortMessage, style = NestroTypeScale.secondary)
                             val dateLabel = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(item.timestamp))
-                            Text(item.id.take(10) + " · " + item.author + " · " + dateLabel, style = MaterialTheme.typography.labelSmall)
+                            Text(item.id.take(10) + " · " + item.author + " · " + dateLabel, style = NestroTypeScale.groupLabel)
                             if (item.parentCount == 1) {
                                 TextButton(enabled = file.isBlank() || editor == originalEditor, onClick = { revertTarget = item }) { Text("反向回滚") }
                             } else {
-                                Text("根提交或合并提交暂不支持自动回滚", style = MaterialTheme.typography.labelSmall)
+                                Text("根提交或合并提交暂不支持自动回滚", style = NestroTypeScale.groupLabel)
                             }
                         }
                     }
@@ -367,7 +372,7 @@ fun GitWorkbenchPage(context: Context) {
             }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+        if (status.isNotBlank()) Text(status, style = NestroTypeScale.secondary)
     }
 
     pendingClone?.let { item ->
