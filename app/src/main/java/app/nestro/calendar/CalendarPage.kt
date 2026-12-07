@@ -1,4 +1,11 @@
 package app.nestro.calendar
+import app.nestro.ui.Card
+import app.nestro.ui.Card2
+import app.nestro.ui.Mint
+import app.nestro.ui.Muted
+import app.nestro.ui.ColorStop
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import app.nestro.NestroApplication
 import app.nestro.agent.AgentTaskState
@@ -203,8 +210,8 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (onBack == null) "日历" else "自动调度", style = MaterialTheme.typography.headlineSmall)
-                Text("本机保存 · 支持重复日程与后台提醒", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (onBack == null) "日历" else "自动调度", style = NestroTypeScale.pageTitle)
+                Text("本机保存 · 支持重复日程与后台提醒", style = NestroTypeScale.secondary, color = Muted)
             }
             if (onBack != null) TextButton(onClick = onBack) { Text("返回工作流") }
             TextButton(onClick = {
@@ -214,7 +221,7 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
             Button(onClick = { editing = null; showEditor = true }) { Text("新建") }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(visibleMonth.format(DateTimeFormatter.ofPattern("yyyy年M月")), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            Text(visibleMonth.format(DateTimeFormatter.ofPattern("yyyy年M月")), modifier = Modifier.weight(1f), style = NestroTypeScale.pageTitle)
             TextButton(onClick = { calendarView = if (calendarView == "MONTH") "WEEK" else "MONTH" }) {
                 Text(if (calendarView == "MONTH") "周视图" else "月视图")
             }
@@ -244,21 +251,21 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
 
         if (pendingAutomationTasks.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("等待恢复的自动任务", style = MaterialTheme.typography.titleMedium)
+                Text("等待恢复的自动任务", style = NestroTypeScale.rowTitle)
                 pendingAutomationTasks.forEach { task ->
                     Card(Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(task.title.ifBlank { "日历自动任务" }, style = MaterialTheme.typography.titleSmall)
+                            Text(task.title.ifBlank { "日历自动任务" }, style = NestroTypeScale.rowTitle)
                             Text(
                                 when (task.status) {
                                     AgentTaskStatus.WAITING_FOR_USER -> "等待用户审批"
                                     AgentTaskStatus.WAITING_FOR_TASK -> "等待子任务完成"
                                     else -> "任务状态：${task.status}"
                                 },
-                                color = MaterialTheme.colorScheme.primary
+                                color = Mint
                             )
                             if (task.lastError.isNotBlank()) {
-                                Text(task.lastError.take(240), style = MaterialTheme.typography.bodySmall)
+                                Text(task.lastError.take(240), style = NestroTypeScale.secondary)
                             }
                             Button(onClick = {
                                 scope.launch {
@@ -318,7 +325,7 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
             listOf("一", "二", "三", "四", "五", "六", "日").forEach {
-                Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(it, style = NestroTypeScale.groupLabel, color = Muted)
             }
         }
         LazyVerticalGrid(
@@ -340,21 +347,21 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
                     modifier = Modifier.size(42.dp),
                     shape = RoundedCornerShape(10.dp),
                     color = when {
-                        date == null -> MaterialTheme.colorScheme.surface
-                        date == selectedDate -> MaterialTheme.colorScheme.primaryContainer
+                        date == null -> Card
+                        date == selectedDate -> MintContainer
                         date == LocalDate.now() -> MaterialTheme.colorScheme.secondaryContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant
+                        else -> Card2
                     }
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(date?.dayOfMonth?.toString().orEmpty(), style = MaterialTheme.typography.bodyMedium)
-                        if (count > 0) Text("•".repeat(count.coerceAtMost(3)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(date?.dayOfMonth?.toString().orEmpty(), style = NestroTypeScale.secondary)
+                        if (count > 0) Text("•".repeat(count.coerceAtMost(3)), style = NestroTypeScale.groupLabel, color = Mint)
                     }
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(selectedDate.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)), modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(selectedDate.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)), modifier = Modifier.weight(1f), style = NestroTypeScale.rowTitle)
             TextButton(onClick = { showCompleted = !showCompleted }) { Text(if (showCompleted) "查看未完成" else "已完成") }
             if (Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -368,15 +375,15 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
         val visibleOccurrences = if (showCompleted) completedForDay.map {
             CalendarRules.Occurrence(it, it.startAt, it.endAt)
         } else dayOccurrences
-        if (loading) Text("正在读取日程…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else if (visibleOccurrences.isEmpty()) Text(if (showCompleted) "这一天没有已完成日程" else "这一天没有安排", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (loading) Text("正在读取日程…", color = Muted)
+        else if (visibleOccurrences.isEmpty()) Text(if (showCompleted) "这一天没有已完成日程" else "这一天没有安排", color = Muted)
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(visibleOccurrences, key = { "${it.event.id}-${it.startAt}" }) { occurrence ->
                 val event = occurrence.event
                 Card(Modifier.fillMaxWidth().clickable { editing = event; showEditor = true }) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(event.title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Text(event.title, modifier = Modifier.weight(1f), style = NestroTypeScale.rowTitle)
                             TextButton(onClick = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) { repository.setCompleted(event.id, !event.completed) }
@@ -389,37 +396,37 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
                         val end = Instant.ofEpochMilli(occurrence.endAt).atZone(zone)
                         Text(
                             if (event.allDay) "全天" else "${start.format(calendarTimeFormat)} – ${end.format(calendarTimeFormat)}",
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.bodyMedium
+                            color = Mint,
+                            style = NestroTypeScale.secondary
                         )
-                        if (event.location.isNotBlank()) Text("地点：${event.location}", style = MaterialTheme.typography.bodySmall)
-                        if (event.description.isNotBlank()) Text(event.description, style = MaterialTheme.typography.bodySmall)
+                        if (event.location.isNotBlank()) Text("地点：${event.location}", style = NestroTypeScale.secondary)
+                        if (event.description.isNotBlank()) Text(event.description, style = NestroTypeScale.secondary)
                         if (event.automationPrompt.isNotBlank()) {
-                            Text("自动任务 · ${event.automationStatus}", style = MaterialTheme.typography.labelMedium)
+                            Text("自动任务 · ${event.automationStatus}", style = NestroTypeScale.groupLabel)
                             when {
-                                event.automationDelayMinutes < 0 -> Text("开始前提前执行：${-event.automationDelayMinutes} 分钟", style = MaterialTheme.typography.labelSmall)
-                                event.automationDelayMinutes > 0 -> Text("开始后延迟执行：${event.automationDelayMinutes} 分钟", style = MaterialTheme.typography.labelSmall)
-                                else -> Text("事件开始时执行", style = MaterialTheme.typography.labelSmall)
+                                event.automationDelayMinutes < 0 -> Text("开始前提前执行：${-event.automationDelayMinutes} 分钟", style = NestroTypeScale.groupLabel)
+                                event.automationDelayMinutes > 0 -> Text("开始后延迟执行：${event.automationDelayMinutes} 分钟", style = NestroTypeScale.groupLabel)
+                                else -> Text("事件开始时执行", style = NestroTypeScale.groupLabel)
                             }
                             if (event.nextRunAt > 0L) {
                                 Text(
                                     "下次执行：" + Instant.ofEpochMilli(event.nextRunAt).atZone(zone).format(calendarDateTimeFormat),
-                                    style = MaterialTheme.typography.labelSmall
+                                    style = NestroTypeScale.groupLabel
                                 )
                             }
                             if (event.automationError.isNotBlank()) {
-                                Text(event.automationError.take(400), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                Text(event.automationError.take(400), color = ColorStop, style = NestroTypeScale.secondary)
                             }
                             if (event.automationResult.isNotBlank()) {
-                                Text("最近执行结果：${event.automationResult.take(1_200)}", style = MaterialTheme.typography.bodySmall)
+                                Text("最近执行结果：${event.automationResult.take(1_200)}", style = NestroTypeScale.secondary)
                             }
                         }
-                        if (event.recurrence != CalendarRules.NONE) Text("重复：${event.recurrence}", style = MaterialTheme.typography.labelSmall)
+                        if (event.recurrence != CalendarRules.NONE) Text("重复：${event.recurrence}", style = NestroTypeScale.groupLabel)
                     }
                 }
             }
         }
-        if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        if (status.isNotBlank()) Text(status, color = Muted, style = NestroTypeScale.secondary)
     }
 
     if (pendingDelete != null) {
@@ -598,7 +605,7 @@ private fun CalendarEventEditor(
                     reminder, { reminder = it.filter { ch -> ch.isDigit() || ch == '-' }.take(5) },
                     label = { Text("提前提醒分钟（-1 表示关闭；0/5/10/15/30/60/1440）") }, singleLine = true
                 )
-                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                if (error.isNotBlank()) Text(error, color = ColorStop)
             }
         },
         confirmButton = {
