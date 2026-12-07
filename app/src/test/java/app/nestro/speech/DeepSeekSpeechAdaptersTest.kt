@@ -88,6 +88,9 @@ class DeepSeekSpeechAdaptersTest {
         assertEquals("stella", json.getString("voice_id"))
         assertEquals("wav", json.getString("format"))
         assertFalse(json.has("model"))
+
+        provider.synthesize("你好", config("deepseek-tts").copy(voice = "tide"))
+        assertEquals("tide", JSONObject(transport.lastJson).getString("voice_id"))
     }
 
     @Test
