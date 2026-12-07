@@ -10,8 +10,24 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
+/**
+ * 第十一轮第 3 项：语音直发的录音器接口（测试可注入假录音器喂假 WAV）。
+ * 录音格式固定 16 kHz 单声道 PCM16 WAV——通吃有官方依据的四家 ASR
+ * （DeepSeek 16 位 PCM WAV ≤120 秒/≤8MiB、百炼 PCM 须 16 kHz、OpenAI/Groq 收 wav）。
+ */
+interface VoiceRecorder : AutoCloseable {
+    fun start()
+    /** 停止并返回 WAV；撞 120 秒上限返回已录部分（截断），不整段作废。 */
+    fun stopAndGetWav(): ByteArray
+    override fun close()
+}
+
+/** WAV 时长只算录音本身：16 kHz 单声道 PCM16 = 32 字节/毫秒（不含识别等待）。 */
+internal fun voiceDurationMsFromWav(wav: ByteArray): Long =
+    ((wav.size - SpeechWavCodec.WAV_HEADER_BYTES).coerceAtLeast(0) / 32).toLong()
+
 /** Bounded 16 kHz mono PCM16 recording for an explicitly requested remote transcription. */
-class SpeechRecordingController(private val context: Context) : AutoCloseable {
+class SpeechRecordingController(private val context: Context) : VoiceRecorder {
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     private val finished = AtomicBoolean(false)
@@ -19,8 +35,11 @@ class SpeechRecordingController(private val context: Context) : AutoCloseable {
     @Volatile private var recorder: AudioRecord? = null
     @Volatile private var captureThread: Thread? = null
     @Volatile private var failure: String? = null
+    /** 第十一轮第 3 项：撞 120 秒上限只截断、保留已录部分，不再整段作废。 */
+    @Volatile var truncated: Boolean = false
+        private set
 
-    fun start() {
+    override fun start() {
         check(!closed.get()) { "录音控制器已关闭" }
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             "尚未获得麦克风权限"
@@ -66,7 +85,9 @@ class SpeechRecordingController(private val context: Context) : AutoCloseable {
                     if (count > 0) {
                         synchronized(pcm) {
                             if (pcm.size() + count > MAX_PCM_BYTES) {
-                                failure = "远程录音最长支持 120 秒"
+                                val room = MAX_PCM_BYTES - pcm.size()
+                                if (room > 0) pcm.write(buffer, 0, minOf(room, count))
+                                truncated = true
                                 running.set(false)
                             } else {
                                 pcm.write(buffer, 0, count)
@@ -87,7 +108,7 @@ class SpeechRecordingController(private val context: Context) : AutoCloseable {
         }
     }
 
-    fun stopAndGetWav(): ByteArray {
+    override fun stopAndGetWav(): ByteArray {
         check(!closed.get()) { "录音控制器已关闭" }
         check(finished.compareAndSet(false, true)) { "本次录音已经结束" }
         running.set(false)
