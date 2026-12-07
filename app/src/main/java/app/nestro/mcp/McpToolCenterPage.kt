@@ -1,84 +1,138 @@
 package app.nestro.mcp
-import androidx.compose.foundation.background
-import app.nestro.ui.Card2
-import app.nestro.ui.Mint
-import app.nestro.ui.Muted
-import app.nestro.ui.ColorStop
 
-import app.nestro.ui.theme.NestroTypeScale
-
-import app.nestro.NestroApplication
-import app.nestro.data.CapabilityRegistryStore
 import android.content.Context
-import androidx.compose.ui.platform.LocalContext
-import app.nestro.agent.AgentApprovalDecision
-import app.nestro.agent.AgentTaskState
-import app.nestro.agent.AgentTaskStatus
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
+import app.nestro.NestroApplication
+import app.nestro.agent.AgentTaskState
+import app.nestro.agent.AgentTaskStatus
+import app.nestro.data.CapabilityRegistryStore
+import app.nestro.ui.Bg
+import app.nestro.ui.ColorStop
+import app.nestro.ui.Ink
+import app.nestro.ui.Mint
+import app.nestro.ui.Muted
+import app.nestro.ui.SettingsGroupCard
+import app.nestro.ui.SettingsGroupDivider
+import app.nestro.ui.SettingsGroupLabel
+import app.nestro.ui.SettingsPageScaffold
+import app.nestro.ui.SettingsValueRow
+import app.nestro.ui.theme.NestroTypeScale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import java.util.UUID
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+import java.util.UUID
 
-/**
- * 第十轮第 3 项：页内按相近意思分三组——连接管理 / 工具授权与调用 / 记录与恢复；
- * 原散在「能力与授权」页的 MCP 工具项目授权并入「工具授权与调用」组，
- * 与全局授权同组呈现（项目开关只控当前项目、仍依赖全局授权，规则不变）。
- */
 @Composable
-fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
+fun McpToolCenterPage(
+    app: NestroApplication,
+    projectId: String = "default",
+    onBack: (() -> Unit)? = null
+) {
     val repository = remember(app) { app.mcpToolCenterRepository }
     val service = remember(app) { app.mcpToolCenterService }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
+
     var servers by remember { mutableStateOf(repository.listServers()) }
     var tools by remember { mutableStateOf(repository.listTools()) }
     var audits by remember { mutableStateOf(repository.listAudits()) }
     var recoverableTasks by remember { mutableStateOf(emptyList<AgentTaskState>()) }
+    var connectionStates by remember {
+        mutableStateOf(McpConnectionStateMachine.initialStates(servers, tools))
+    }
+
     var serverName by remember { mutableStateOf("") }
     var endpoint by remember { mutableStateOf("") }
     var bearerToken by remember { mutableStateOf("") }
+    var addAdvancedExpanded by remember { mutableStateOf(false) }
+    var advancedExpanded by remember { mutableStateOf(false) }
+
     var credentialDrafts by remember { mutableStateOf(emptyMap<String, String>()) }
-    var status by remember { mutableStateOf("") }
     var toolSearch by remember { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf("") }
+    var actionStatus by remember { mutableStateOf("") }
+    var busyServerId by remember { mutableStateOf<String?>(null) }
     var selectedTool by remember { mutableStateOf<McpToolDescriptor?>(null) }
     var argumentsJson by remember { mutableStateOf("{}") }
     var deleteServer by remember { mutableStateOf<McpServerRecord?>(null) }
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
     var projectGrantRefresh by remember { mutableIntStateOf(0) }
 
-    fun reload() {
-        servers = repository.listServers()
-        tools = repository.listTools()
+    fun reload(syncStates: Boolean = true) {
+        val nextServers = repository.listServers()
+        val nextTools = repository.listTools()
+        servers = nextServers
+        tools = nextTools
         audits = repository.listAudits()
+        if (syncStates) {
+            val toolCounts = nextTools.groupingBy { it.serverId }.eachCount()
+            connectionStates = nextServers.associate { server ->
+                val current = connectionStates[server.id]
+                val count = toolCounts[server.id] ?: 0
+                val mapped = when {
+                    current?.status == McpConnectionStatus.CONNECTING -> current
+                    server.enabled && count > 0 -> McpServerConnectionState(McpConnectionStatus.CONNECTED, toolCount = count)
+                    current?.status == McpConnectionStatus.FAILED -> current.copy(toolCount = count)
+                    else -> McpServerConnectionState(McpConnectionStatus.DISCONNECTED, toolCount = count)
+                }
+                server.id to mapped
+            }
+        }
     }
-    fun discover(serverId: String) {
+
+    fun connectServer(serverId: String) {
+        if (busyServerId != null) return
+        actionError = ""
+        busyServerId = serverId
+        connectionStates = McpConnectionStateMachine.onConnecting(connectionStates, serverId)
         scope.launch {
-            loading = true
-            status = "正在连接 MCP 服务并读取工具目录…"
             try {
-                val found = service.discover(serverId)
-                status = "发现完成，共 ${found.size} 个工具。已有授权状态已保留。"
+                val found = service.connect(serverId)
+                connectionStates = McpConnectionStateMachine.onConnected(connectionStates, serverId, found.size)
+                reload(syncStates = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                status = "连接或发现失败：" + (error.message ?: "未知错误")
+                val reason = McpErrorMapper.humanize(error)
+                connectionStates = McpConnectionStateMachine.onFailed(connectionStates, serverId, reason)
+                reload(syncStates = false)
             } finally {
-                reload()
-                loading = false
+                busyServerId = null
             }
         }
     }
@@ -87,7 +141,8 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
         reload()
     }
 
-    LaunchedEffect(app) {
+    LaunchedEffect(app, advancedExpanded) {
+        if (!advancedExpanded) return@LaunchedEffect
         while (true) {
             recoverableTasks = withContext(Dispatchers.IO) {
                 app.agentTaskCoordinator.recoverableTasks().filter {
@@ -104,7 +159,6 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
     }
 
     val enabledServerIds = remember(servers) { servers.filter { it.enabled }.map { it.id }.toSet() }
-    // 项目授权状态（第十轮第 3 项并入）：projectGrantRefresh 变化时重读。
     val projectGrantStates = remember(tools, projectId, projectGrantRefresh) {
         tools.associate { tool ->
             tool.id to CapabilityRegistryStore.isToolGranted(
@@ -113,358 +167,474 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    val endpointValidation = remember(endpoint) {
+        if (endpoint.isBlank()) null else McpEndpointPolicy.validate(endpoint.trim())
+    }
+
+    SettingsPageScaffold(
+        title = "MCP 工具中心",
+        subtitle = "填写名称和 HTTPS 地址，一键连接远程 MCP 服务。",
+        scrollKey = "mcp",
+        onBack = onBack
     ) {
-        Text("MCP 工具中心", style = NestroTypeScale.pageTitle)
-        Text(
-            "连接支持 Streamable HTTP 的远程 MCP 服务。服务地址仅接受 HTTPS；不会在手机上启动或运行任意本地 MCP Server。工具发现不等于授权，必须逐个授权后才会进入任务工具目录。",
-            style = NestroTypeScale.secondary,
-            color = Muted
-        )
-        Text("连接管理", style = NestroTypeScale.pageTitle)
-        Text("添加远程服务", style = NestroTypeScale.rowTitle)
-        OutlinedTextField(
-            value = serverName, onValueChange = { serverName = it },
-            label = { Text("服务名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true
-        )
-        OutlinedTextField(
-            value = endpoint, onValueChange = { endpoint = it },
-            label = { Text("MCP Streamable HTTP HTTPS 地址") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true
-        )
-        OutlinedTextField(
-            value = bearerToken, onValueChange = { bearerToken = it },
-            label = { Text("Bearer Token（可选）") },
-            modifier = Modifier.fillMaxWidth(), singleLine = true,
-            visualTransformation = PasswordVisualTransformation()
-        )
-        Button(
-            enabled = !loading && serverName.isNotBlank() && endpoint.isNotBlank() &&
-                McpEndpointPolicy.validate(endpoint) == null,
-            onClick = {
-                val id = UUID.randomUUID().toString()
-                val name = serverName.trim()
-                val url = endpoint.trim()
-                val token = bearerToken.trim()
-                scope.launch {
-                    loading = true
-                    try {
-                        withContext(Dispatchers.IO) {
-                            repository.saveServer(McpServerRecord(id, name, url))
-                            if (token.isNotBlank()) repository.saveCredential(id, token)
-                        }
-                        serverName = ""; endpoint = ""; bearerToken = ""
-                        status = "正在连接 MCP 服务并读取工具目录…"
-                        val found = service.discover(id)
-                        status = "发现完成，共 ${found.size} 个工具。"
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        // P1-6(b): discover 失败时回滚本次新建的服务器记录（含 token 与已发现的工具），
-                        // 只删本次生成的 id，不动用户已有的其他服务器；回滚失败也不掩盖原始错误。
-                        // 注意：repository.deleteServer 已一并删工具与凭据（无单独的 deleteCredential 方法）。
-                        withContext(Dispatchers.IO) {
-                            runCatching { repository.deleteServer(id) }
-                        }
-                        status = "连接失败，未保存该服务器：" + (error.message ?: "未知错误") + "。请检查地址后重试。"
-                    } finally {
-                        reload()
-                        loading = false
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("保存并发现工具") }
+        if (actionError.isNotBlank()) {
+            SettingsGroupCard {
+                Text(
+                    actionError,
+                    color = ColorStop,
+                    style = NestroTypeScale.secondary,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+        }
+        if (actionStatus.isNotBlank()) {
+            SettingsGroupCard {
+                Text(
+                    actionStatus,
+                    color = Ink,
+                    style = NestroTypeScale.secondary,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+            }
+        }
 
-        if (endpoint.isNotBlank() && McpEndpointPolicy.validate(endpoint) != null) {
-            Text(
-                McpEndpointPolicy.validate(endpoint).orEmpty(),
-                color = ColorStop,
-                style = NestroTypeScale.secondary
-            )
-        }
-        if (status.isNotBlank()) {
-            Text(status, style = NestroTypeScale.secondary, color = Muted)
-        }
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-
-        HorizontalDivider()
-        Text("已连接服务（${servers.size}）", style = NestroTypeScale.rowTitle)
-        if (servers.isEmpty()) {
-            Text("还没有添加 MCP 服务。", style = NestroTypeScale.secondary, color = Muted)
-        }
-        servers.forEach { server ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(server.name, style = NestroTypeScale.rowTitle)
-                            Text(server.endpoint, style = NestroTypeScale.secondary, color = Muted)
-                        }
-                        Switch(
-                            checked = server.enabled,
-                            enabled = !loading,
-                            onCheckedChange = { enabled ->
-                                scope.launch {
-                                    loading = true
-                                    try {
-                                        withContext(Dispatchers.IO) { service.setServerEnabledWithRecovery(server.id, enabled) }
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (error: Exception) {
-                                        status = "服务状态更新失败：" + (error.message ?: "未知错误")
-                                    } finally {
-                                        loading = false
-                                        reload()
-                                    }
-                                }
-                            }
-                        )
-                    }
+        SettingsGroupLabel("添加服务")
+        SettingsGroupCard {
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = serverName,
+                    onValueChange = { serverName = it.take(80); actionError = "" },
+                    label = { Text("名称") },
+                    placeholder = { Text("例如：文档助手") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    value = endpoint,
+                    onValueChange = { endpoint = it.take(2048); actionError = "" },
+                    label = { Text("地址（URL）") },
+                    placeholder = { Text("https://example.com/mcp") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                if (endpointValidation != null) {
                     Text(
-                        if (repository.hasCredential(server.id)) "Bearer Token：已加密保存" else "Bearer Token：未配置",
-                        style = NestroTypeScale.groupLabel
+                        McpErrorMapper.humanizeMessage(endpointValidation),
+                        color = ColorStop,
+                        style = NestroTypeScale.secondary
                     )
+                }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable { addAdvancedExpanded = !addAdvancedExpanded }
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("高级选项", color = Muted, style = NestroTypeScale.secondary)
+                    Text(if (addAdvancedExpanded) "收起 ▴" else "展开 ▾", color = Muted, style = NestroTypeScale.value)
+                }
+                if (addAdvancedExpanded) {
                     OutlinedTextField(
-                        value = credentialDrafts[server.id].orEmpty(),
-                        onValueChange = { credentialDrafts = credentialDrafts + (server.id to it) },
-                        label = { Text("设置或更新 Bearer Token") },
+                        value = bearerToken,
+                        onValueChange = { bearerToken = it },
+                        label = { Text("Bearer Token（可选）") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation()
                     )
-                    TextButton(
-                        enabled = !loading && credentialDrafts[server.id].orEmpty().isNotBlank(),
-                        onClick = {
-                            val token = credentialDrafts[server.id].orEmpty().trim()
-                            scope.launch {
-                                loading = true
-                                try {
-                                    withContext(Dispatchers.IO) { repository.saveCredential(server.id, token) }
-                                    credentialDrafts = credentialDrafts - server.id
-                                    status = "Bearer Token 已加密更新。"
-                                    reload()
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (error: Exception) {
-                                    status = "凭据更新失败：" + (error.message ?: "未知错误")
-                                } finally {
-                                    loading = false
+                }
+                Button(
+                    enabled = busyServerId == null &&
+                        serverName.isNotBlank() &&
+                        endpoint.isNotBlank() &&
+                        endpointValidation == null,
+                    onClick = {
+                        val id = UUID.randomUUID().toString()
+                        val name = serverName.trim()
+                        val url = endpoint.trim()
+                        val token = bearerToken.trim()
+                        actionError = ""
+                        busyServerId = id
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    repository.saveServer(McpServerRecord(id, name, url, enabled = false))
+                                    if (token.isNotBlank()) repository.saveCredential(id, token)
                                 }
                             }
-                        }
-                    ) { Text("保存凭据") }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !loading, onClick = { discover(server.id) }) { Text("刷新工具") }
-                        if (repository.hasCredential(server.id)) {
-                            TextButton(enabled = !loading, onClick = {
-                                scope.launch {
-                                    loading = true
-                                    try {
-                                        withContext(Dispatchers.IO) { repository.clearCredential(server.id) }
-                                        status = "凭据已清除。"
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (error: Exception) {
-                                        status = "凭据清除失败：" + (error.message ?: "未知错误")
-                                    } finally {
-                                        loading = false
-                                        reload()
-                                    }
-                                }
-                            }) { Text("清除凭据") }
-                        }
-                        TextButton(enabled = !loading, onClick = { deleteServer = server }) {
-                            Text("删除服务", color = ColorStop)
-                        }
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider()
-        Text("工具授权与调用", style = NestroTypeScale.pageTitle)
-        Text("全局授权", style = NestroTypeScale.rowTitle)
-        Text("已发现工具（${tools.size}）", style = NestroTypeScale.rowTitle)
-        OutlinedTextField(
-            value = toolSearch,
-            onValueChange = { toolSearch = it },
-            label = { Text("搜索工具名称、说明或服务") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        val visibleTools = tools.filter {
-            toolSearch.isBlank() || it.name.contains(toolSearch, true) ||
-                it.description.contains(toolSearch, true) || it.serverName.contains(toolSearch, true)
-        }
-        if (tools.isEmpty()) {
-            Text("连接服务并刷新后，工具会显示在这里。", style = NestroTypeScale.secondary, color = Muted)
-        }
-        visibleTools.forEach { tool ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(tool.name, style = NestroTypeScale.rowTitle)
-                            Text(
-                                tool.serverName + " · " + if (tool.readOnlyHint) "服务声明只读" else "写入/未知权限",
-                                style = NestroTypeScale.groupLabel,
-                                color = Muted
-                            )
-                        }
-                        Switch(
-                            checked = tool.granted,
-                            enabled = !loading && (tool.granted || tool.serverId in enabledServerIds),
-                            onCheckedChange = { enabled ->
-                                scope.launch {
-                                    loading = true
-                                    try {
-                                        withContext(Dispatchers.IO) { service.setToolGrantedWithRecovery(tool.id, enabled) }
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (error: Exception) {
-                                        status = "工具授权更新失败：" + (error.message ?: "未知错误")
-                                    } finally {
-                                        loading = false
-                                        reload()
-                                    }
-                                }
+                            if (saved.isFailure) {
+                                runCatching { withContext(Dispatchers.IO) { repository.deleteServer(id) } }
+                                actionError = McpErrorMapper.humanize(saved.exceptionOrNull() ?: IllegalStateException("保存失败"))
+                                busyServerId = null
+                                reload(syncStates = false)
+                                return@launch
                             }
-                        )
-                    }
-                    Text(tool.description.ifBlank { "服务未提供工具说明" }, style = NestroTypeScale.secondary)
-                    Text(
-                        if (tool.granted) "已授权：任务可发现此工具，每次调用仍需确认" else "未授权：不会注册到任务工具目录",
-                        style = NestroTypeScale.groupLabel
-                    )
-                    OutlinedButton(
-                        enabled = tool.granted && !loading,
-                        onClick = { selectedTool = tool; argumentsJson = "{}" },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("调用预览") }
-                }
-            }
-        }
-        // 项目授权（第十轮第 3 项自「能力与授权」页并入）：开关只控制当前项目，
-        // 工具仍必须先在上面的全局授权里获得启用授权，规则与搬家前一致。
-        Text("项目授权", style = NestroTypeScale.rowTitle)
-        Text(
-            "这里的开关只控制当前项目；MCP 工具仍必须先获得上面的全局授权。",
-            style = NestroTypeScale.secondary,
-            color = Muted
-        )
-        if (tools.isEmpty()) {
-            Text("连接服务并发现工具后，项目授权会显示在这里。", style = NestroTypeScale.secondary, color = Muted)
-        }
-        tools.forEach { tool ->
-            Card(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                            serverName = ""
+                            endpoint = ""
+                            bearerToken = ""
+                            reload(syncStates = false)
+                            connectionStates = McpConnectionStateMachine.onConnecting(connectionStates, id)
+                            try {
+                                val found = service.connect(id)
+                                connectionStates = McpConnectionStateMachine.onConnected(connectionStates, id, found.size)
+                                reload(syncStates = false)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                val reason = McpErrorMapper.humanize(error)
+                                connectionStates = McpConnectionStateMachine.onFailed(connectionStates, id, reason)
+                                reload(syncStates = false)
+                            } finally {
+                                busyServerId = null
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg)
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(tool.name, style = NestroTypeScale.rowTitle)
-                        Text(
-                            tool.serverName + " · " + if (tool.granted) "全局已授权" else "全局未授权",
-                            style = NestroTypeScale.groupLabel,
-                            color = Muted
-                        )
-                        Text(tool.description, style = NestroTypeScale.secondary, color = Muted)
-                    }
-                    Switch(
-                        checked = projectGrantStates[tool.id] == true,
-                        enabled = tool.granted,
-                        onCheckedChange = { enabled ->
-                            runCatching { CapabilityRegistryStore.setToolGranted(prefs, projectId, tool.serverId, tool.name, enabled) }
-                                .onSuccess { projectGrantRefresh++ }
-                                .onFailure { status = "MCP 项目授权更新失败：" + (it.message ?: "未知错误") }
-                        }
-                    )
+                    Text(if (busyServerId != null) "连接中…" else "一键连接")
                 }
             }
         }
-        HorizontalDivider()
-        Text("记录与恢复", style = NestroTypeScale.pageTitle)
-        if (recoverableTasks.isNotEmpty()) {
-            Text("待恢复的 MCP 调用（${recoverableTasks.size}）", style = NestroTypeScale.rowTitle)
-            recoverableTasks.forEach { task ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(task.title.ifBlank { task.capabilityId }, style = NestroTypeScale.rowTitle)
+
+        SettingsGroupLabel("已添加的服务（${servers.size}）")
+        if (servers.isEmpty()) {
+            SettingsGroupCard {
+                Text(
+                    "还没有添加 MCP 服务。",
+                    color = Muted,
+                    style = NestroTypeScale.secondary,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+        } else {
+            servers.forEach { server ->
+                val serverTools = tools.filter { it.serverId == server.id }
+                val state = connectionStates[server.id] ?: if (server.enabled && serverTools.isNotEmpty()) {
+                    McpServerConnectionState(McpConnectionStatus.CONNECTED, toolCount = serverTools.size)
+                } else {
+                    McpServerConnectionState(McpConnectionStatus.DISCONNECTED, toolCount = serverTools.size)
+                }
+                val isConnecting = state.status == McpConnectionStatus.CONNECTING
+                val isConnected = state.status == McpConnectionStatus.CONNECTED && server.enabled
+
+                SettingsGroupCard {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(server.name, color = Ink, style = NestroTypeScale.rowTitle)
                         Text(
-                            if (task.status == AgentTaskStatus.WAITING_FOR_USER) "等待用户审批"
-                            else "任务状态：${task.status}",
+                            server.endpoint,
+                            color = Muted,
                             style = NestroTypeScale.secondary,
-                            color = Mint
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        if (task.lastError.isNotBlank()) Text(task.lastError.take(240), style = NestroTypeScale.secondary)
-                        Button(
-                            enabled = !loading,
-                            onClick = {
-                                loading = true
-                                scope.launch {
-                                    status = "正在恢复 MCP 调用并等待本次审批…"
-                                    try {
-                                        val result = service.resume(task.taskId)
-                                        status = if (result.success) "MCP 恢复调用成功：${result.output}" else "MCP 恢复调用失败：${result.error}"
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (error: Exception) {
-                                        status = "MCP 恢复失败：" + (error.message ?: "未知错误")
-                                    } finally {
-                                        loading = false
-                                        reload()
+                        Text(
+                            state.displayText(),
+                            color = when (state.status) {
+                                McpConnectionStatus.FAILED -> ColorStop
+                                McpConnectionStatus.CONNECTED -> Ink
+                                else -> Muted
+                            },
+                            style = NestroTypeScale.secondary
+                        )
+                        if (isConnecting) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isConnected) {
+                                OutlinedButton(
+                                    enabled = busyServerId == null,
+                                    onClick = {
+                                        actionError = ""
+                                        busyServerId = server.id
+                                        scope.launch {
+                                            try {
+                                                withContext(Dispatchers.IO) { service.disconnect(server.id) }
+                                                connectionStates = McpConnectionStateMachine.onDisconnected(connectionStates, server.id)
+                                                reload(syncStates = false)
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (error: Exception) {
+                                                actionError = McpErrorMapper.humanize(error)
+                                            } finally {
+                                                busyServerId = null
+                                            }
+                                        }
                                     }
+                                ) { Text("断开") }
+                            } else {
+                                Button(
+                                    enabled = busyServerId == null,
+                                    onClick = { connectServer(server.id) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg)
+                                ) { Text(if (isConnecting) "连接中…" else "连接") }
+                            }
+                            TextButton(
+                                enabled = busyServerId == null,
+                                onClick = { deleteServer = server }
+                            ) { Text("删除", color = ColorStop) }
+                        }
+                        if (isConnected) {
+                            SettingsGroupDivider()
+                            if (serverTools.isEmpty()) {
+                                Text("已连接，服务端暂无工具。", color = Muted, style = NestroTypeScale.secondary)
+                            } else {
+                                Text(
+                                    "工具（${serverTools.size}）：" +
+                                        serverTools.take(12).joinToString("、") { it.name } +
+                                        if (serverTools.size > 12) " 等 ${serverTools.size} 个" else "",
+                                    color = Muted,
+                                    style = NestroTypeScale.secondary
+                                )
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("允许在对话中使用", color = Ink, style = NestroTypeScale.secondary)
+                                    Switch(
+                                        checked = serverTools.all { it.granted },
+                                        enabled = busyServerId == null,
+                                        onCheckedChange = { grantAll ->
+                                            actionError = ""
+                                            busyServerId = server.id
+                                            scope.launch {
+                                                try {
+                                                    withContext(Dispatchers.IO) {
+                                                        serverTools.forEach { tool ->
+                                                            if (tool.granted != grantAll) {
+                                                                service.setToolGrantedWithRecovery(tool.id, grantAll)
+                                                            }
+                                                        }
+                                                    }
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (error: Exception) {
+                                                    actionError = McpErrorMapper.humanize(error)
+                                                } finally {
+                                                    busyServerId = null
+                                                    reload(syncStates = false)
+                                                }
+                                            }
+                                        }
+                                    )
                                 }
                             }
-                        ) { Text("恢复并重新审批") }
-                        OutlinedButton(
-                            enabled = !loading,
-                            onClick = {
-                                loading = true
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { service.cancelPending(task.taskId) }
-                                        status = "MCP 待恢复任务已终止。"
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (error: Exception) {
-                                        status = "终止 MCP 任务失败：" + (error.message ?: "未知错误")
-                                    } finally {
-                                        loading = false
-                                        reload()
-                                    }
-                                }
-                            }
-                        ) { Text("终止任务") }
+                        }
                     }
                 }
             }
         }
 
-        HorizontalDivider()
-        Text("最近调用记录（${audits.size}）", style = NestroTypeScale.rowTitle)
-        if (audits.isEmpty()) {
-            Text("MCP 工具调用记录会保存在本机，不记录调用参数或返回正文。", style = NestroTypeScale.secondary, color = Muted)
-        }
-        audits.take(20).forEach { audit ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text(audit.serverName + " · " + audit.toolName, style = NestroTypeScale.secondary)
-                    Text(DateFormat.getDateTimeInstance().format(Date(audit.createdAt)), style = NestroTypeScale.groupLabel, color = Muted)
+        SettingsGroupCard {
+            SettingsValueRow(
+                title = "高级",
+                subtitle = "凭据、工具授权、调用预览与记录",
+                value = if (advancedExpanded) "收起" else "展开",
+                onClick = { advancedExpanded = !advancedExpanded }
+            )
+            if (advancedExpanded) {
+                SettingsGroupDivider()
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("服务凭据", color = Ink, style = NestroTypeScale.rowTitle)
+                    if (servers.isEmpty()) {
+                        Text("暂无已添加的服务。", color = Muted, style = NestroTypeScale.secondary)
+                    } else {
+                        servers.forEach { server ->
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "${server.name} · ${if (repository.hasCredential(server.id)) "已配置 Token" else "未配置 Token"}",
+                                    color = Ink,
+                                    style = NestroTypeScale.secondary
+                                )
+                                OutlinedTextField(
+                                    value = credentialDrafts[server.id].orEmpty(),
+                                    onValueChange = { credentialDrafts = credentialDrafts + (server.id to it) },
+                                    label = { Text("更新 Bearer Token") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation()
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(
+                                        enabled = busyServerId == null && credentialDrafts[server.id].orEmpty().isNotBlank(),
+                                        onClick = {
+                                            val token = credentialDrafts[server.id].orEmpty().trim()
+                                            scope.launch {
+                                                runCatching { withContext(Dispatchers.IO) { repository.saveCredential(server.id, token) } }
+                                                    .onSuccess {
+                                                        credentialDrafts = credentialDrafts - server.id
+                                                        reload(syncStates = false)
+                                                    }
+                                                    .onFailure { actionError = McpErrorMapper.humanize(it) }
+                                            }
+                                        }
+                                    ) { Text("保存凭据", color = Mint) }
+                                    if (repository.hasCredential(server.id)) {
+                                        TextButton(
+                                            enabled = busyServerId == null,
+                                            onClick = {
+                                                scope.launch {
+                                                    runCatching { withContext(Dispatchers.IO) { repository.clearCredential(server.id) } }
+                                                        .onSuccess { reload(syncStates = false) }
+                                                        .onFailure { actionError = McpErrorMapper.humanize(it) }
+                                                }
+                                            }
+                                        ) { Text("清除凭据", color = ColorStop) }
+                                    }
+                                }
+                            }
+                            SettingsGroupDivider()
+                        }
+                    }
+
+                    Text("工具授权与调用（${tools.size}）", color = Ink, style = NestroTypeScale.rowTitle)
+                    OutlinedTextField(
+                        value = toolSearch,
+                        onValueChange = { toolSearch = it },
+                        label = { Text("搜索工具名称或服务") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    val visibleTools = tools.filter {
+                        toolSearch.isBlank() || it.name.contains(toolSearch, true) ||
+                            it.description.contains(toolSearch, true) || it.serverName.contains(toolSearch, true)
+                    }
+                    if (visibleTools.isEmpty()) {
+                        Text("暂无已发现的工具。", color = Muted, style = NestroTypeScale.secondary)
+                    } else {
+                        visibleTools.forEach { tool ->
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(tool.name, color = Ink, style = NestroTypeScale.rowTitle)
+                                        Text(
+                                            tool.serverName + " · " + if (tool.readOnlyHint) "只读" else "写入/外部操作",
+                                            color = Muted,
+                                            style = NestroTypeScale.groupLabel
+                                        )
+                                    }
+                                    Switch(
+                                        checked = tool.granted,
+                                        enabled = busyServerId == null && (tool.granted || tool.serverId in enabledServerIds),
+                                        onCheckedChange = { enabled ->
+                                            scope.launch {
+                                                runCatching {
+                                                    withContext(Dispatchers.IO) { service.setToolGrantedWithRecovery(tool.id, enabled) }
+                                                }.onFailure { actionError = McpErrorMapper.humanize(it) }
+                                                reload(syncStates = false)
+                                            }
+                                        }
+                                    )
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("当前项目可用", color = Muted, style = NestroTypeScale.secondary)
+                                    Switch(
+                                        checked = projectGrantStates[tool.id] == true,
+                                        enabled = tool.granted,
+                                        onCheckedChange = { enabled ->
+                                            runCatching {
+                                                CapabilityRegistryStore.setToolGranted(prefs, projectId, tool.serverId, tool.name, enabled)
+                                            }.onSuccess { projectGrantRefresh++ }
+                                                .onFailure { actionError = McpErrorMapper.humanize(it) }
+                                        }
+                                    )
+                                }
+                                OutlinedButton(
+                                    enabled = tool.granted && busyServerId == null,
+                                    onClick = { selectedTool = tool; argumentsJson = "{}" },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("调用预览") }
+                            }
+                            SettingsGroupDivider()
+                        }
+                    }
+
+                    if (recoverableTasks.isNotEmpty()) {
+                        Text("待恢复调用（${recoverableTasks.size}）", color = Ink, style = NestroTypeScale.rowTitle)
+                        recoverableTasks.forEach { task ->
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(task.title.ifBlank { task.capabilityId }, color = Ink, style = NestroTypeScale.rowTitle)
+                                Text(
+                                    if (task.status == AgentTaskStatus.WAITING_FOR_USER) "等待用户审批"
+                                    else "任务状态：${task.status}",
+                                    color = Muted,
+                                    style = NestroTypeScale.secondary
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        enabled = busyServerId == null,
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching { service.resume(task.taskId) }
+                                                    .onFailure { actionError = McpErrorMapper.humanize(it) }
+                                                reload(syncStates = false)
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Ink, contentColor = Bg)
+                                    ) { Text("恢复审批") }
+                                    OutlinedButton(
+                                        enabled = busyServerId == null,
+                                        onClick = {
+                                            scope.launch {
+                                                runCatching {
+                                                    withContext(Dispatchers.IO) { service.cancelPending(task.taskId) }
+                                                }.onFailure { actionError = McpErrorMapper.humanize(it) }
+                                                reload(syncStates = false)
+                                            }
+                                        }
+                                    ) { Text("终止任务") }
+                                }
+                            }
+                            SettingsGroupDivider()
+                        }
+                    }
+
+                    Text("最近调用记录（${audits.size}）", color = Ink, style = NestroTypeScale.rowTitle)
+                    if (audits.isEmpty()) {
+                        Text("暂无调用记录。", color = Muted, style = NestroTypeScale.secondary)
+                    } else {
+                        audits.take(20).forEach { audit ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${audit.serverName} · ${audit.toolName}", color = Ink, style = NestroTypeScale.secondary)
+                                    Text(
+                                        DateFormat.getDateTimeInstance().format(Date(audit.createdAt)),
+                                        color = Muted,
+                                        style = NestroTypeScale.groupLabel
+                                    )
+                                }
+                                Text(
+                                    if (audit.succeeded) "成功" else "失败",
+                                    color = if (audit.succeeded) Ink else ColorStop,
+                                    style = NestroTypeScale.groupLabel
+                                )
+                            }
+                        }
+                    }
                 }
-                Text(if (audit.succeeded) "成功" else "失败", color = if (audit.succeeded) Mint else ColorStop, style = NestroTypeScale.groupLabel)
             }
         }
     }
@@ -479,8 +649,8 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                     Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("服务：" + tool.serverName, style = NestroTypeScale.secondary)
-                    Text(tool.description, style = NestroTypeScale.secondary)
+                    Text("服务：${tool.serverName}", style = NestroTypeScale.secondary)
+                    if (tool.description.isNotBlank()) Text(tool.description, style = NestroTypeScale.secondary)
                     Text("参数 Schema", style = NestroTypeScale.value)
                     Text(tool.inputSchemaJson.take(4_000), style = NestroTypeScale.secondary)
                     OutlinedTextField(
@@ -494,33 +664,32 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                     if (validation != null) {
                         Text(validation, color = ColorStop, style = NestroTypeScale.secondary)
                     }
-                    Text(
-                        "每次调用都会展示参数预览；服务端返回内容视为不可信数据，不会自动获得其他工具或设备权限。",
-                        style = NestroTypeScale.groupLabel,
-                        color = Muted
-                    )
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = validation == null && !loading,
+                    enabled = validation == null && busyServerId == null,
                     onClick = {
                         val id = tool.id
                         val args = argumentsJson
                         selectedTool = null
+                        busyServerId = tool.serverId
                         scope.launch {
-                            loading = true
-                            status = "正在调用 " + tool.name + "…"
                             try {
                                 val value = service.invoke(id, args)
-                                status = if (value.success) "调用成功：\n" + value.output else "调用失败：" + value.error
+                                if (!value.success) {
+                                    actionError = McpErrorMapper.humanizeMessage(value.error)
+                                } else {
+                                    actionError = ""
+                                    actionStatus = "调用完成：" + value.output.take(600)
+                                }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (error: Exception) {
-                                status = "调用失败：" + (error.message ?: "未知错误")
+                                actionError = McpErrorMapper.humanize(error)
                             } finally {
-                                loading = false
-                                reload()
+                                busyServerId = null
+                                reload(syncStates = false)
                             }
                         }
                     }
@@ -542,17 +711,15 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                     val id = server.id
                     deleteServer = null
                     scope.launch {
-                        loading = true
                         try {
                             withContext(Dispatchers.IO) { service.deleteServerWithRecovery(id) }
-                            status = "服务及关联凭据已删除。"
+                            connectionStates = connectionStates - id
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (error: Exception) {
-                            status = "删除失败：" + (error.message ?: "未知错误")
+                            actionError = McpErrorMapper.humanize(error)
                         } finally {
-                            loading = false
-                            reload()
+                            reload(syncStates = false)
                         }
                     }
                 }) { Text("确认删除", color = ColorStop) }
