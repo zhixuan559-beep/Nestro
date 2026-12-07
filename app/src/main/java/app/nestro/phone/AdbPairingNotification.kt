@@ -717,6 +717,29 @@ class AdbPairingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        // startForegroundService 的 5 秒义务从启动那刻起算（同看门服务 #2180 教训）：
+        // onCreate 立刻挂前台，不等 onStartCommand——action 不对早退、启动后紧接着
+        // stopService、主线程忙导致 onStartCommand 迟到，都会撞 RemoteServiceException 崩进程。
+        enterForeground()
+    }
+
+    private fun enterForeground() {
+        val progress = AdbPairingNotification.buildProgressNotification(this)
+        // FOREGROUND_SERVICE_TYPE_SHORT_SERVICE 是 API 34 才有的类型；29 只够三参
+        // startForeground 本身，34 以下传这个类型位是错的，走两参旧版。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                AdbPairingNotification.NOTIFICATION_ID_PROGRESS, progress,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            startForeground(AdbPairingNotification.NOTIFICATION_ID_PROGRESS, progress)
+        }
+    }
+
     override fun onDestroy() {
         activePairJob?.cancel()
         serviceScope.cancel()
@@ -745,8 +768,15 @@ class AdbPairingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 每条路径先挂前台再判 action：本次 start 若是 startForegroundService，
+        // 义务必须由本次调用满足，早退也不能例外。
+        enterForeground()
         if (intent?.action != AdbPairingNotification.ACTION_SUBMIT_CODE) {
-            stopSelf(startId)
+            if (activePairJob?.isActive == true) {
+                stopSelf(startId)
+            } else {
+                cleanupProgressAndStop(startId)
+            }
             return START_NOT_STICKY
         }
         AdbPairingState.ensureLoaded(this)
@@ -755,18 +785,6 @@ class AdbPairingService : Service() {
         )
         val hintedPort = intent.getIntExtra(AdbPairingNotification.EXTRA_PORT, -1)
             .takeIf { it in 1..65535 }
-        val progress = AdbPairingNotification.buildProgressNotification(this)
-        // FOREGROUND_SERVICE_TYPE_SHORT_SERVICE 是 API 34 才有的类型；29 只够三参
-        // startForeground 本身，34 以下传这个类型位是错的，走两参旧版。
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                AdbPairingNotification.NOTIFICATION_ID_PROGRESS, progress,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            startForeground(AdbPairingNotification.NOTIFICATION_ID_PROGRESS, progress)
-        }
         if (code == null) {
             val msg = "没收到配对码，重新输一次六位数字。"
             AdbPairingState.markPairingFailed(this, AdbPairingNotification.STAGE_VALIDATE_CODE, msg)

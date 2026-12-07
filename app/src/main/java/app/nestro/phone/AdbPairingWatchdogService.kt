@@ -53,6 +53,7 @@ class AdbPairingWatchdogService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        foregroundBusyState = null
         AdbPairingState.discoveredPort = null
         if (!AdbPairingState.isPaired(this)) AdbPairingNotification.cancelCodeEntry(this)
         serviceScope.cancel()
@@ -146,6 +147,9 @@ class AdbPairingWatchdogService : Service() {
         // 未配对成功就撤掉输码通知，不留僵尸通知；配对成功由 AdbPairingService 撤。
         if (!paired) AdbPairingNotification.cancelCodeEntry(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
+        // 已摘前台：清幂等标记，实例被复用再 start 时必须重新 startForeground，
+        // 不许被同状态守卫跳过（新一份 FGS 义务无人满足会崩进程）。
+        foregroundBusyState = null
         stopSelf()
     }
 
