@@ -13,11 +13,20 @@ import app.nestro.phone.virtualdisplay.mika.adb.AdbServiceTypes
 import app.nestro.phone.virtualdisplay.mika.adb.AndroidAdb
 import app.nestro.phone.virtualdisplay.mika.adb.NsdAdbServiceFinder
 import app.nestro.phone.virtualdisplay.mika.adb.AdbPeerInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.Closeable
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 class MikaAdbManager(context: Context) {
     private val app = context.applicationContext
@@ -49,49 +58,99 @@ class MikaAdbManager(context: Context) {
         }.getOrDefault(false)
     }
 
-    suspend fun pair(pairingPort: Int, pairingCode: String): AdbPeerInfo = withContext(Dispatchers.IO) {
-        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Wireless ADB TLS pairing requires Android 10 or later" }
-        require(pairingPort in 1..65535)
-        require(pairingCode.matches(Regex("[0-9]{6}")))
-        val identity = AndroidAdb.pairingIdentity(app)
-        AdbPairing(AndroidAdb.tls(identity)).pair("127.0.0.1", pairingPort, pairingCode)
-    }
-
-    /** Launch the shell-UID helper through the already paired local adbd service. */
-    suspend fun launchHelper(): Boolean = withContext(Dispatchers.IO) {
-        val existing = shell.value
-        if (existing != null) {
-            if (existing.asBinder().isBinderAlive) return@withContext true
-            withTimeoutOrNull(BINDER_DEATH_SETTLE_MS) { shell.first { it == null } }
-            if (shell.value != null) throw IOException("The previous helper Binder has not detached yet")
-        }
-        check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { "Isolated shell helper requires Android 12 or later" }
-        val candidates = connectPortCandidates()
-        if (candidates.isEmpty()) throw IOException("No local wireless-debugging connect port was found")
-        val request = MikaHelperCommandFactory.create(app)
-        var lastFailure: Throwable? = null
-        for (port in candidates) {
-            val before = shell.value
-            try {
-                val tls = AndroidAdb.tls(AndroidAdb.identity(app))
-                AdbConnection.open("127.0.0.1", port, tls).use { connection ->
-                    val stream = connection.exec(request.command)
+    suspend fun pair(pairingPort: Int, pairingCode: String, timeoutMs: Long = PAIR_TIMEOUT_MS): AdbPeerInfo =
+        withTimeout(timeoutMs) {
+            withContext(Dispatchers.IO) {
+                check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) { "Wireless ADB TLS pairing requires Android 10 or later" }
+                require(pairingPort in 1..65535)
+                require(pairingCode.matches(Regex("[0-9]{6}")))
+                val activeSocket = AtomicReference<Closeable?>(null)
+                suspendCancellableCoroutine { continuation ->
+                    continuation.invokeOnCancellation {
+                        runCatching { activeSocket.getAndSet(null)?.close() }
+                    }
                     try {
-                        stream.write(request.stdinLine)
-                        val attached = withTimeoutOrNull(HANDOFF_TIMEOUT_MS) {
-                            shell.first { current -> current != null && current !== before }
-                        }
-                        if (attached != null) return@withContext true
+                        val identity = AndroidAdb.pairingIdentity(app)
+                        val info = AdbPairing(AndroidAdb.tls(identity)).pair(
+                            host = "127.0.0.1",
+                            port = pairingPort,
+                            code = pairingCode,
+                            timeoutMs = timeoutMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                            onSocketOpened = { socket -> activeSocket.set(socket) }
+                        )
+                        if (continuation.isActive) continuation.resume(info)
+                    } catch (t: Throwable) {
+                        if (continuation.isActive) continuation.resumeWithException(t)
                     } finally {
-                        runCatching { stream.close() }
+                        activeSocket.set(null)
                     }
                 }
-            } catch (t: Throwable) {
-                lastFailure = t
-                Log.w(TAG, "helper launch failed on local ADB port " + port, t)
             }
         }
-        throw IOException("Unable to start or attach the isolated phone helper", lastFailure)
+
+    /** Launch the shell-UID helper through the already paired local adbd service. */
+    suspend fun launchHelper(timeoutMs: Long = CONNECT_TIMEOUT_MS): Boolean = withTimeout(timeoutMs) {
+        withContext(Dispatchers.IO) {
+            val existing = shell.value
+            if (existing != null) {
+                if (existing.asBinder().isBinderAlive) return@withContext true
+                withTimeoutOrNull(BINDER_DEATH_SETTLE_MS) { shell.first { it == null } }
+                if (shell.value != null) throw IOException("The previous helper Binder has not detached yet")
+            }
+            check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) { "Isolated shell helper requires Android 12 or later" }
+            val candidates = connectPortCandidates()
+            if (candidates.isEmpty()) throw IOException("No local wireless-debugging connect port was found")
+            val request = MikaHelperCommandFactory.create(app)
+            val activeSocket = AtomicReference<Closeable?>(null)
+            val activeConnection = AtomicReference<AdbConnection?>(null)
+            val cancelHook = coroutineContext[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    runCatching { activeConnection.getAndSet(null)?.close() }
+                    runCatching { activeSocket.getAndSet(null)?.close() }
+                }
+            }
+            var lastFailure: Throwable? = null
+            try {
+                for (port in candidates) {
+                    ensureActive()
+                    val before = shell.value
+                    try {
+                        val tls = AndroidAdb.tls(AndroidAdb.identity(app))
+                        val connection = AdbConnection.open(
+                            host = "127.0.0.1",
+                            port = port,
+                            tls = tls,
+                            timeoutMs = CONNECT_SOCKET_TIMEOUT_MS,
+                            onSocketOpened = { activeSocket.set(it) }
+                        )
+                        activeConnection.set(connection)
+                        connection.use { conn ->
+                            val stream = conn.exec(request.command)
+                            try {
+                                stream.write(request.stdinLine)
+                                val attached = withTimeoutOrNull(HANDOFF_TIMEOUT_MS) {
+                                    shell.first { current -> current != null && current !== before }
+                                }
+                                if (attached != null) return@withContext true
+                            } finally {
+                                runCatching { stream.close() }
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (t: Throwable) {
+                        lastFailure = t
+                        Log.w(TAG, "helper launch failed on local ADB port " + port, t)
+                    } finally {
+                        activeConnection.set(null)
+                        activeSocket.set(null)
+                    }
+                }
+                throw IOException("Unable to start or attach the isolated phone helper", lastFailure)
+            } finally {
+                cancelHook?.dispose()
+            }
+        }
     }
 
     /**
@@ -144,7 +203,10 @@ class MikaAdbManager(context: Context) {
 
     private companion object {
         const val TAG = "NestroMikaAdb"
-        const val HANDOFF_TIMEOUT_MS = 15_000L
+        const val PAIR_TIMEOUT_MS = 12_000L
+        const val CONNECT_TIMEOUT_MS = 18_000L
+        const val CONNECT_SOCKET_TIMEOUT_MS = 5_000
+        const val HANDOFF_TIMEOUT_MS = 8_000L
         const val BINDER_DEATH_SETTLE_MS = 2_000L
     }
 }

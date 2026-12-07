@@ -12,10 +12,20 @@ import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.view.Display
 import android.view.KeyEvent
+import app.nestro.phone.AdbPairingNotification
+import app.nestro.phone.AdbPairingState
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentGrantStore
+import app.nestro.phone.StepTimeoutException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 
@@ -23,7 +33,10 @@ class MikaVirtualDisplayController(context: Context) {
     private val app = context.applicationContext
     private val adb = MikaAdbManager(app)
     private val displayManager = app.getSystemService(DisplayManager::class.java)
+    private val connectMutex = Mutex()
     @Volatile private var activeSession: Session? = null
+    private val _sessionState = MutableStateFlow<Session?>(null)
+    val sessionState: StateFlow<Session?> = _sessionState.asStateFlow()
     @Volatile private var activeEnvironment: MikaPhoneAgentExecutionEnvironment? = null
 
     val helperConnected get() = adb.shell.value != null
@@ -51,6 +64,7 @@ class MikaVirtualDisplayController(context: Context) {
         val display = MikaAgentDisplay(remote, viewport.width, viewport.height, viewport.dpi, displayManager)
         val session = Session(remote, display)
         activeSession = session
+        _sessionState.value = session
         // 会话（重）建后立即重挂：此前已选虚拟执行时才挂；不碰主屏，绝不自动接管主屏。
         if (virtualExecutionPreferred) {
             activatePhoneAgent()
@@ -59,6 +73,89 @@ class MikaVirtualDisplayController(context: Context) {
     }
 
     fun currentSession(): Session? = activeSession
+
+    /**
+     * 已配对设备的重连与激活入口（只用已保存密钥重新发现连接端口并重连，不重输配对码）。
+     * 每一步都有明确超时，失败时保留「已配对」状态并写入可读失败原因。
+     */
+    suspend fun connectAndActivate(
+        width: Int = 540,
+        height: Int = 960,
+        densityDpi: Int = 420,
+        connectTimeoutMs: Long = 18_000L,
+        sessionTimeoutMs: Long = 10_000L,
+        activateTimeoutMs: Long = 5_000L,
+    ): Session = connectMutex.withLock {
+        AdbPairingState.ensureLoaded(app)
+        AdbPairingState.markInProgress("正在连接无线调试助手…")
+        var stage = AdbPairingNotification.STAGE_CONNECT_HELPER
+        try {
+            if (!helperConnected) {
+                val connected = withTimeoutOrNull(connectTimeoutMs) {
+                    connectHelper()
+                } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_CONNECT_HELPER)
+                if (!connected) throw IllegalStateException("未能连接到无线调试助手")
+            }
+            stage = AdbPairingNotification.STAGE_CREATE_SESSION
+            AdbPairingState.markInProgress("助手已连上，正在创建虚拟屏…")
+            val session = activeSession ?: withTimeoutOrNull(sessionTimeoutMs) {
+                createSession(width, height, densityDpi)
+            } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_CREATE_SESSION)
+            stage = AdbPairingNotification.STAGE_ACTIVATE
+            if (PhoneAgentExecutionEnvironmentProvider.active == null) {
+                AdbPairingState.markInProgress("正在激活手机控制环境…")
+                val activated = withTimeoutOrNull(activateTimeoutMs) {
+                    activatePhoneAgent()
+                } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_ACTIVATE)
+                if (!activated) throw IllegalStateException("激活虚拟屏执行环境失败")
+            }
+            val prefs = app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
+            if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
+            AdbPairingState.markConnected(app)
+            session
+        } catch (cancelled: CancellationException) {
+            if (AdbPairingState.isPaired(app)) {
+                AdbPairingState.markConnectionFailed(
+                    app,
+                    stage,
+                    AdbPairingNotification.humanizeConnectionFailure(stage, cancelled),
+                )
+            }
+            throw cancelled
+        } catch (t: Throwable) {
+            if (AdbPairingState.isPaired(app)) {
+                AdbPairingState.markConnectionFailed(
+                    app,
+                    stage,
+                    AdbPairingNotification.humanizeConnectionFailure(stage, t),
+                )
+            }
+            throw t
+        }
+    }
+
+    /** 助手已连上但虚拟屏尚未创建时，在互斥锁下补建会话并激活（避免与后台配对服务并发建屏）。 */
+    suspend fun ensureSessionAndActivate(
+        width: Int = 540,
+        height: Int = 960,
+        densityDpi: Int = 420,
+        sessionTimeoutMs: Long = 10_000L,
+        activateTimeoutMs: Long = 5_000L,
+    ): Session? = connectMutex.withLock {
+        if (!helperConnected) return@withLock null
+        val session = activeSession ?: withTimeoutOrNull(sessionTimeoutMs) {
+            createSession(width, height, densityDpi)
+        } ?: return@withLock null
+        if (PhoneAgentExecutionEnvironmentProvider.active == null) {
+            withTimeoutOrNull(activateTimeoutMs) { activatePhoneAgent() }
+        }
+        val prefs = app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
+        if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
+        if (PhoneAgentExecutionEnvironmentProvider.active != null) {
+            AdbPairingState.markConnected(app)
+        }
+        session
+    }
 
     /**
      * 第 6 轮：执行环境只从当前虚拟会话挂载，不再依赖无障碍桥接服务。
@@ -216,6 +313,7 @@ class MikaVirtualDisplayController(context: Context) {
             val isCurrentSession = activeSession === this
             if (isCurrentSession) {
                 activeSession = null
+                _sessionState.value = null
                 activeEnvironment?.let(PhoneAgentExecutionEnvironmentProvider::detach)
                 activeEnvironment = null
             }

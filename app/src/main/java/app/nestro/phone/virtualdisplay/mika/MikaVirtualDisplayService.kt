@@ -187,8 +187,10 @@ internal class MikaVirtualDisplayService(
                 else method.invoke(wm, id, rotation)
             }.isSuccess
             if (!frozen) {
-                ProcessBuilder("wm", "user-rotation", "-d", "$id", "lock", "$rotation")
-                    .redirectErrorStream(true).start().waitFor()
+                waitForProcessBounded(
+                    ProcessBuilder("wm", "user-rotation", "-d", "$id", "lock", "$rotation")
+                        .redirectErrorStream(true).start()
+                )
             }
         }.onFailure { Log.w(TAG, "Display orientation sync failed on display " + id, it) }
     }
@@ -277,7 +279,7 @@ internal class MikaVirtualDisplayService(
             if (command.size <= 4) return START_NOT_FOUND
             val process = ProcessBuilder(command).redirectErrorStream(true).start()
             val output = process.inputStream.bufferedReader().use { it.readText().take(2_000) }
-            if (process.waitFor() == 0) return START_OK
+            if (waitForProcessBounded(process) == 0) return START_OK
             Log.w(TAG, "am start fallback failed: " + output.take(500))
             return START_ERROR
         }
@@ -311,8 +313,9 @@ internal class MikaVirtualDisplayService(
         } catch (t: Throwable) {
             Log.w(TAG, "moveRootTaskToDisplay unavailable; falling back to am", t)
             runCatching {
-                ProcessBuilder("am", "display", "move-stack", "$taskId", "$displayId")
-                    .redirectErrorStream(true).start().waitFor() == 0
+                val proc = ProcessBuilder("am", "display", "move-stack", "$taskId", "$displayId")
+                    .redirectErrorStream(true).start()
+                waitForProcessBounded(proc) == 0
             }.getOrDefault(false)
         }
         // The framework method is void and may return normally when the task ID no longer exists.
@@ -454,8 +457,10 @@ internal class MikaVirtualDisplayService(
                 .invoke(wm, displayId, WINDOWING_MODE_FULLSCREEN)
         }.onFailure {
             runCatching {
-                ProcessBuilder("wm", "set-display-windowing-mode", "-d", "$displayId", "$WINDOWING_MODE_FULLSCREEN")
-                    .redirectErrorStream(true).start().waitFor()
+                waitForProcessBounded(
+                    ProcessBuilder("wm", "set-display-windowing-mode", "-d", "$displayId", "$WINDOWING_MODE_FULLSCREEN")
+                        .redirectErrorStream(true).start()
+                )
             }
         }
         runCatching {
@@ -463,6 +468,15 @@ internal class MikaVirtualDisplayService(
             wm.javaClass.getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                 .invoke(wm, displayId, IME_POLICY_LOCAL)
         }.onFailure { Log.w(TAG, "Unable to isolate IME policy for display " + displayId, it) }
+    }
+
+    private fun waitForProcessBounded(process: Process, timeoutMs: Long = 3_000L): Int? {
+        return if (process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+            process.exitValue()
+        } else {
+            runCatching { process.destroyForcibly() }
+            null
+        }
     }
 
     private fun owns(displayId: Int) = displays.containsKey(displayId)
