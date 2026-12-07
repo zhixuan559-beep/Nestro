@@ -83,7 +83,10 @@ class SkillLibraryInteractionTest {
         composeRule.onNodeWithText("已停用").assertIsDisplayed()
         // 第14轮项8：正常状态不播报，启用态不再显示“已启用”标签，只在停用时显示“已停用”。
         // 重新启用后“已停用”消失、13 个“停用”按钮齐全，即证明新建技能已回到启用态。
-        composeRule.onNodeWithText("启用").performClick()
+        composeRule.onNodeWithText("启用").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("已停用").fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onAllNodesWithText("已停用").assertCountEquals(0)
         composeRule.onAllNodesWithText("停用").assertCountEquals(13)
     }

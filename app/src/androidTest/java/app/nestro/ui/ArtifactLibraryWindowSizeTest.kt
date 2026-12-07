@@ -64,9 +64,9 @@ class ArtifactLibraryWindowSizeTest {
             composeRule.onAllNodesWithText("Keep Plan.md").fetchSemanticsNodes().isNotEmpty() &&
                 composeRule.onAllNodesWithText(exportedVideo.name).fetchSemanticsNodes().isNotEmpty()
         }
+        composeRule.onNodeWithText("2 个文件").assertIsDisplayed()
         composeRule.onNodeWithText("Keep Plan.md").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(exportedVideo.name).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("2 个").assertIsDisplayed()
 
         // 真实删除一项并确认
         composeRule.onNodeWithContentDescription("删除 Keep Plan.md").performScrollTo().performClick()

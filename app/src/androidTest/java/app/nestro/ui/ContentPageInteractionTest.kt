@@ -1,14 +1,19 @@
 package app.nestro.ui
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import app.nestro.data.ArtifactStore
@@ -50,14 +55,15 @@ class ContentPageInteractionTest {
         val projectId = "interaction-test-project"
         File(context.filesDir, "artifacts").deleteRecursively()
         try {
-            composeRule.setContent { ArtifactLibraryPage(projectId) }
+            var refresh by mutableIntStateOf(0)
+            composeRule.setContent { key(refresh) { ArtifactLibraryPage(projectId) } }
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithText("还没有生成的文件").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithText("还没有生成的文件").assertIsDisplayed()
 
             ArtifactStore.save(context, projectId, "交互校验", "正文")
-            composeRule.setContent { ArtifactLibraryPage(projectId) }
+            composeRule.runOnIdle { refresh++ }
             composeRule.waitUntil(timeoutMillis = 10_000) {
                 composeRule.onAllNodesWithText("交互校验.md").fetchSemanticsNodes().isNotEmpty()
             }
@@ -68,15 +74,17 @@ class ContentPageInteractionTest {
     }
 
     @Test
-    fun communityCatalogRefreshRequiresHttpsAndTrustedKey() {
+    fun capabilityPageHidesCatalogAndKeepsSwitches() {
+        // 第14轮项6：能力目录/内置目录/社区目录整段隐藏，只留可开关的授权项与审计。
         composeRule.setContent { CapabilityDirectoryPage(projectId = "interaction-test-project") }
-        composeRule.onNodeWithText("验证并刷新社区目录").assertIsNotEnabled()
-
-        composeRule.onNodeWithText("社区目录 HTTPS 地址").performTextInput("http://example.invalid/catalog.json")
-        composeRule.onNodeWithText("受信任 RSA 公钥（Base64 X.509）").performTextInput("test-key")
-        composeRule.onNodeWithText("验证并刷新社区目录").assertIsNotEnabled()
-
-        composeRule.onNodeWithText("社区目录 HTTPS 地址").performTextReplacement("https://example.invalid/catalog.json")
-        composeRule.onNodeWithText("验证并刷新社区目录").assertIsEnabled()
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            composeRule.onAllNodesWithText("统一能力授权").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("统一能力授权").assertIsDisplayed()
+        composeRule.onAllNodesWithText("验证并刷新社区目录").assertCountEquals(0)
+        composeRule.onAllNodesWithText("社区目录 HTTPS 地址").assertCountEquals(0)
+        composeRule.onAllNodesWithText("能力目录").assertCountEquals(0)
+        composeRule.onAllNodesWithText("内置目录").assertCountEquals(0)
+        composeRule.onNodeWithText("项目授权与调用审计").performScrollTo().assertIsDisplayed()
     }
 }
