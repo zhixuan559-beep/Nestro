@@ -1,4 +1,9 @@
 package app.nestro.coworkbench
+import app.nestro.ui.Card2
+import app.nestro.ui.Mint
+import app.nestro.ui.ColorStop
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -91,11 +96,11 @@ fun AiCoworkbenchPage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("AI 共建工作台", style = MaterialTheme.typography.headlineSmall)
+            Text("AI 共建工作台", style = NestroTypeScale.pageTitle)
             TextButton(onClick = onBack) { Text("返回") }
         }
         Text("先让当前模型按结构化格式提出代码变更，再逐文件审查。模型输出不会自动写入仓库，也不会在手机上执行生成代码。",
-            style = MaterialTheme.typography.bodySmall)
+            style = NestroTypeScale.secondary)
         if (repositories.isEmpty()) {
             Text("尚无本地 Git 仓库。请先在 Git 工作台克隆一个仓库。")
         } else {
@@ -121,7 +126,7 @@ fun AiCoworkbenchPage(
             OutlinedTextField(value = task, onValueChange = { task = it }, modifier = Modifier.fillMaxWidth(),
                 label = { Text("本次开发目标") }, minLines = 3)
             if (contextFiles.isNotEmpty()) {
-                Text("选择要提供给模型的源码上下文（最多 20 个文件）", style = MaterialTheme.typography.titleSmall)
+                Text("选择要提供给模型的源码上下文（最多 20 个文件）", style = NestroTypeScale.rowTitle)
                 contextFiles.take(80).forEach { path ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Checkbox(
@@ -131,11 +136,11 @@ fun AiCoworkbenchPage(
                                 selectedContextFiles = if (checked) selectedContextFiles + path else selectedContextFiles - path
                             }
                         )
-                        Text(path, style = MaterialTheme.typography.bodySmall)
+                        Text(path, style = NestroTypeScale.secondary)
                     }
                 }
                 Text("已选 ${selectedContextFiles.size}/20 个文件；上下文内容总量最多 64 KB。",
-                    style = MaterialTheme.typography.bodySmall)
+                    style = NestroTypeScale.secondary)
             }
             Button(onClick = {
                 busy = true
@@ -183,20 +188,20 @@ fun AiCoworkbenchPage(
             }
             analysisReport?.let { report ->
                 Divider()
-                Text("仓库静态影响分析", style = MaterialTheme.typography.titleMedium)
+                Text("仓库静态影响分析", style = NestroTypeScale.rowTitle)
                 Text("已扫描 ${report.scannedFiles} 个文件 · 跳过 ${report.skippedFiles} 个文件 · 依赖声明 ${report.dependencyDeclarations.size} 项",
-                    style = MaterialTheme.typography.bodySmall)
-                if (report.truncated) Text("扫描达到安全上限，结果不完整；请缩小仓库范围后分批检查。", color = MaterialTheme.colorScheme.error)
-                report.dependencyDeclarations.take(40).forEach { Text("依赖：$it", style = MaterialTheme.typography.bodySmall) }
+                    style = NestroTypeScale.secondary)
+                if (report.truncated) Text("扫描达到安全上限，结果不完整；请缩小仓库范围后分批检查。", color = ColorStop)
+                report.dependencyDeclarations.take(40).forEach { Text("依赖：$it", style = NestroTypeScale.secondary) }
                 report.findings.take(100).forEach { finding ->
                     Text("${finding.level} · ${finding.category} · ${finding.path}" +
-                        (finding.line?.let { ":$it" } ?: ""), style = MaterialTheme.typography.labelMedium)
+                        (finding.line?.let { ":$it" } ?: ""), style = NestroTypeScale.groupLabel)
                     Text(finding.message + "（" + finding.evidence.take(180) + "）",
-                        style = MaterialTheme.typography.bodySmall)
+                        style = NestroTypeScale.secondary)
                 }
                 if (report.findings.size > 100) Text("另有 ${report.findings.size - 100} 条线索未在页面展开。")
                 Text("说明：这是有扫描上限的源码/配置规则分析，不等同于 Gradle 完整解析依赖图、编译器分析或安全审计。",
-                    style = MaterialTheme.typography.bodySmall)
+                    style = NestroTypeScale.secondary)
             }
             OutlinedTextField(value = patchJson, onValueChange = { patchJson = it; review = null; selectedReviewPaths = emptySet() },
                 modifier = Modifier.fillMaxWidth(), label = { Text("粘贴模型返回的补丁 JSON") }, minLines = 8, enabled = !busy)
@@ -222,12 +227,12 @@ fun AiCoworkbenchPage(
 
             review?.let { item ->
                 Divider()
-                Text(item.summary, style = MaterialTheme.typography.titleMedium)
-                Text("SHA-256 审查摘要：${item.contentHash}", style = MaterialTheme.typography.bodySmall)
-                Text("影响与风险提示", style = MaterialTheme.typography.titleSmall)
-                if (item.warnings.isEmpty()) Text("未触发已配置规则；这不代表代码绝对安全。", style = MaterialTheme.typography.bodySmall)
-                item.warnings.forEach { Text("• " + it, style = MaterialTheme.typography.bodySmall) }
-                Text("分阶段应用：默认全选，可取消部分文件，分批批准。", style = MaterialTheme.typography.bodySmall)
+                Text(item.summary, style = NestroTypeScale.rowTitle)
+                Text("SHA-256 审查摘要：${item.contentHash}", style = NestroTypeScale.secondary)
+                Text("影响与风险提示", style = NestroTypeScale.rowTitle)
+                if (item.warnings.isEmpty()) Text("未触发已配置规则；这不代表代码绝对安全。", style = NestroTypeScale.secondary)
+                item.warnings.forEach { Text("• " + it, style = NestroTypeScale.secondary) }
+                Text("分阶段应用：默认全选，可取消部分文件，分批批准。", style = NestroTypeScale.secondary)
                 item.files.forEach { file ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Checkbox(
@@ -237,14 +242,14 @@ fun AiCoworkbenchPage(
                                 selectedReviewPaths = if (checked) selectedReviewPaths + file.path else selectedReviewPaths - file.path
                             }
                         )
-                        Text(file.path, style = MaterialTheme.typography.titleSmall)
+                        Text(file.path, style = NestroTypeScale.rowTitle)
                     }
-                    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-                        Text(file.diff, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                    Surface(color = Card2, modifier = Modifier.fillMaxWidth()) {
+                        Text(file.diff, modifier = Modifier.padding(10.dp), style = NestroTypeScale.secondary)
                     }
                 }
                 Text("本批选中 ${selectedReviewPaths.size} / ${item.files.size} 个文件。",
-                    style = MaterialTheme.typography.bodySmall)
+                    style = NestroTypeScale.secondary)
                 Button(onClick = {
                     busy = true
                     scope.launch {
@@ -283,7 +288,7 @@ fun AiCoworkbenchPage(
                 }
             }
             snapshot?.let { saved ->
-                Text("快照已保存：${saved.id}", style = MaterialTheme.typography.bodySmall)
+                Text("快照已保存：${saved.id}", style = NestroTypeScale.secondary)
                 OutlinedButton(onClick = {
                     busy = true
                     scope.launch {
@@ -303,11 +308,11 @@ fun AiCoworkbenchPage(
         }
         if (approvalHistory.isNotEmpty()) {
             Divider()
-            Text("补丁审批与事务历史", style = MaterialTheme.typography.titleMedium)
+            Text("补丁审批与事务历史", style = NestroTypeScale.rowTitle)
             approvalHistory.map { it.reviewId }.distinct().forEach { reviewId ->
                 val batchCount = approvalHistory.count { it.reviewId == reviewId }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("补丁 ${reviewId.take(8)} · ${batchCount} 批", style = MaterialTheme.typography.labelMedium)
+                    Text("补丁 ${reviewId.take(8)} · ${batchCount} 批", style = NestroTypeScale.groupLabel)
                     TextButton(
                         enabled = !busy && snapshotHistory.any { it.reviewId == reviewId },
                         onClick = {
@@ -330,16 +335,16 @@ fun AiCoworkbenchPage(
             }
             approvalHistory.forEach { event ->
                 Text("状态：${event.status} · ${event.paths.size} 个文件 · ${event.id.take(8)}",
-                    style = MaterialTheme.typography.labelMedium)
-                Text(event.detail, style = MaterialTheme.typography.bodySmall)
+                    style = NestroTypeScale.groupLabel)
+                Text(event.detail, style = NestroTypeScale.secondary)
             }
         }
         if (snapshotHistory.isNotEmpty()) {
             Divider()
-            Text("历史回滚快照", style = MaterialTheme.typography.titleMedium)
+            Text("历史回滚快照", style = NestroTypeScale.rowTitle)
             snapshotHistory.forEach { saved ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("快照 " + saved.id.take(8) + " · " + saved.files.size + " 个文件", style = MaterialTheme.typography.bodySmall)
+                    Text("快照 " + saved.id.take(8) + " · " + saved.files.size + " 个文件", style = NestroTypeScale.secondary)
                     TextButton(enabled = !busy, onClick = {
                         busy = true
                         scope.launch {
@@ -359,11 +364,11 @@ fun AiCoworkbenchPage(
             }
         }
         Divider()
-        Text("隔离构建与测试", style = MaterialTheme.typography.titleMedium)
-        Text("使用 GitHub-hosted 临时 Runner 执行仓库 Workflow；不会在 Android 进程中运行模型生成的 Shell 或构建脚本。请先将已审查变更提交并推送到 GitHub 分支。", style = MaterialTheme.typography.bodySmall)
+        Text("隔离构建与测试", style = NestroTypeScale.rowTitle)
+        Text("使用 GitHub-hosted 临时 Runner 执行仓库 Workflow；不会在 Android 进程中运行模型生成的 Shell 或构建脚本。请先将已审查变更提交并推送到 GitHub 分支。", style = NestroTypeScale.secondary)
         OutlinedTextField(value = workflowFile, onValueChange = { workflowFile = it }, modifier = Modifier.fillMaxWidth(),
             label = { Text("Workflow 文件名") }, singleLine = true, enabled = !busy)
-        Text("GitHub Token 至少需要 Contents: read、Actions: read、Actions: write。分支与 Workflow 读取会在启动前检查；Actions: write 只能在你主动启动时由 GitHub 实际响应确认，不会发送试探性工作流。", style = MaterialTheme.typography.bodySmall)
+        Text("GitHub Token 至少需要 Contents: read、Actions: read、Actions: write。分支与 Workflow 读取会在启动前检查；Actions: write 只能在你主动启动时由 GitHub 实际响应确认，不会发送试探性工作流。", style = NestroTypeScale.secondary)
         Button(onClick = {
             val selected = repositories.firstOrNull { it.id == selectedRepoId }
             if (selected == null) {
@@ -397,7 +402,7 @@ fun AiCoworkbenchPage(
         }, enabled = !busy && CoworkbenchReleaseGate.ENABLE_REMOTE_VALIDATION && workflowFile.isNotBlank(),
             modifier = Modifier.fillMaxWidth()) { Text("启动隔离构建/测试") }
         if (!CoworkbenchReleaseGate.ENABLE_REMOTE_VALIDATION) {
-            Text("当前按既定流程锁定：十九个模块代码全部完成前，不开放统一编译、自动化、模拟器或真机验收。", style = MaterialTheme.typography.bodySmall)
+            Text("当前按既定流程锁定：十九个模块代码全部完成前，不开放统一编译、自动化、模拟器或真机验收。", style = NestroTypeScale.secondary)
         }
         validationJob?.let { job ->
             OutlinedButton(onClick = { job.cancel() }, modifier = Modifier.fillMaxWidth()) {
@@ -407,44 +412,44 @@ fun AiCoworkbenchPage(
         validationResult?.let { result ->
             Divider()
             Text("Run #${result.runId} · ${result.status} · ${result.conclusion ?: "无结论"}",
-                style = MaterialTheme.typography.titleSmall)
-            Text(result.url, style = MaterialTheme.typography.bodySmall)
+                style = NestroTypeScale.rowTitle)
+            Text(result.url, style = NestroTypeScale.secondary)
             result.diagnostics.forEach { diagnostic ->
-                Text("结果读取提示：$diagnostic", color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall)
+                Text("结果读取提示：$diagnostic", color = ColorStop,
+                    style = NestroTypeScale.secondary)
             }
             result.jobs.forEach { job ->
                 Text("${job.name} · ${job.status} · ${job.conclusion ?: "无结论"}",
-                    style = MaterialTheme.typography.titleSmall)
+                    style = NestroTypeScale.rowTitle)
                 job.steps.forEach { step ->
                     Text("  ${step.name} · ${step.status} · ${step.conclusion ?: "无结论"}",
-                        style = MaterialTheme.typography.bodySmall)
+                        style = NestroTypeScale.secondary)
                 }
                 if (job.logExcerpt.isNotBlank()) {
-                    Text(job.logExcerpt.take(12_000), style = MaterialTheme.typography.bodySmall)
+                    Text(job.logExcerpt.take(12_000), style = NestroTypeScale.secondary)
                 }
             }
             result.artifacts.forEach { artifact ->
                 Text("构建产物：${artifact.name} · ${artifact.sizeBytes} bytes",
-                    style = MaterialTheme.typography.titleSmall)
+                    style = NestroTypeScale.rowTitle)
                 artifact.diagnostic?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(it, color = ColorStop, style = NestroTypeScale.secondary)
                 }
                 artifact.files.forEach { report ->
-                    Text(report.path, style = MaterialTheme.typography.labelMedium)
+                    Text(report.path, style = NestroTypeScale.groupLabel)
                     if (report.truncated) Text("报告文件已达到 256 KB 读取上限，以下内容不完整。",
-                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    Text(report.content.take(12_000), style = MaterialTheme.typography.bodySmall)
+                        color = ColorStop, style = NestroTypeScale.secondary)
+                    Text(report.content.take(12_000), style = NestroTypeScale.secondary)
                 }
             }
             result.testReports.forEach { report ->
-                Text("测试报告：${report.path}", style = MaterialTheme.typography.titleSmall)
+                Text("测试报告：${report.path}", style = NestroTypeScale.rowTitle)
                 Text("总计 ${report.total} · 通过 ${report.passed} · 失败 ${report.failures} · 错误 ${report.errors} · 跳过 ${report.skipped}",
-                    style = MaterialTheme.typography.bodySmall)
+                    style = NestroTypeScale.secondary)
             }
             if (result.resolvedDependencies.isNotEmpty()) {
                 Text("Gradle 已解析依赖：${result.resolvedDependencies.size} 项",
-                    style = MaterialTheme.typography.titleSmall)
+                    style = NestroTypeScale.rowTitle)
                 result.resolvedDependencies.take(120).forEach { dependency ->
                     val coordinate = listOfNotNull(dependency.group, dependency.artifact, dependency.resolvedVersion)
                         .joinToString(":")
@@ -453,7 +458,7 @@ fun AiCoworkbenchPage(
                             (if (dependency.requestedVersion != dependency.resolvedVersion)
                                 "（请求 ${dependency.requestedVersion}）" else "") +
                             (dependency.configuration.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall
+                        style = NestroTypeScale.secondary
                     )
                 }
                 if (result.resolvedDependencies.size > 120) {
@@ -463,22 +468,22 @@ fun AiCoworkbenchPage(
             Text(
                 if (result.sbomComplete) "CycloneDX SBOM：Debug/Release 双配置完整性已确认"
                 else "CycloneDX SBOM：未取得完整的 Debug/Release 依赖证据",
-                color = if (result.sbomComplete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall
+                color = if (result.sbomComplete) Mint else ColorStop,
+                style = NestroTypeScale.secondary
             )
             if (result.sbomComponents.isNotEmpty()) {
-                Text("SBOM 组件：${result.sbomComponents.size} 项", style = MaterialTheme.typography.titleSmall)
+                Text("SBOM 组件：${result.sbomComponents.size} 项", style = NestroTypeScale.rowTitle)
                 result.sbomComponents.take(100).forEach { component ->
                     Text(
                         component.name + (component.version?.let { " · $it" } ?: "") +
                             (component.license?.let { " · License: $it" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall
+                        style = NestroTypeScale.secondary
                     )
                 }
                 if (result.sbomComponents.size > 100) Text("另有 ${result.sbomComponents.size - 100} 项组件未展开。")
             }
         }
         if (busy) CircularProgressIndicator()
-        if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+        if (status.isNotBlank()) Text(status, color = Mint, style = NestroTypeScale.secondary)
     }
 }
