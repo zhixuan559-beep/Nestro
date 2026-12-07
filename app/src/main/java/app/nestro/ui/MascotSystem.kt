@@ -178,12 +178,11 @@ internal fun rememberCustomMascotBitmap(path: String?, maxDimensionPx: Int = 512
         normalized?.let { customMascotBitmapCache.get(customMascotCacheKey(it, maxDimensionPx)) }
     }
     return produceState(initialValue = cached, key1 = normalized, key2 = maxDimensionPx) {
-        if (normalized == null) {
-            value = null
-            return@produceState
-        }
-        if (value == null) {
-            value = withContext(Dispatchers.IO) {
+        // 无条件赋值（lint ProduceStateDoesNotAssignValue 要求 producer 内必赋值）
+        value = when {
+            normalized == null -> null
+            cached != null -> cached
+            else -> withContext(Dispatchers.IO) {
                 loadCustomMascotBitmap(normalized, maxDimensionPx)
             }
         }
