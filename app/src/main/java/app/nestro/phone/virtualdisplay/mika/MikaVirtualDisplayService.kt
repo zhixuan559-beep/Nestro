@@ -470,7 +470,7 @@ internal class MikaVirtualDisplayService(
         }.onFailure { Log.w(TAG, "Unable to isolate IME policy for display " + displayId, it) }
     }
 
-    private fun waitForProcessBounded(process: Process, timeoutMs: Long = 3_000L): Int? {
+    private fun waitForProcessBounded(process: java.lang.Process, timeoutMs: Long = 3_000L): Int? {
         return if (process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
             process.exitValue()
         } else {
