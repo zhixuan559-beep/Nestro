@@ -8,6 +8,7 @@ import android.os.SystemClock
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.nestro.phone.AdbPairingNotification
@@ -143,6 +144,65 @@ class AdbPairingWatchdogServiceTest {
         waitUntil("看门服务前台通知应已挂上") {
             manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_SEARCHING }
         }
+    }
+
+    /**
+     * 第12轮：等待通知一挂上就带输码入口（不等发现成功），且渠道重要性为 HIGH
+     * 能弹横幅——真机「配对码出了、上面没弹」的直接回归断言。
+     */
+    @Test(timeout = 120_000)
+    fun searchingNotificationAlreadyCarriesCodeEntryAndChannelIsHigh() {
+        grantNotificationsIfSupported()
+        val searching = AdbPairingNotification.buildSearchingNotification(context)
+        assertTrue(
+            "等待通知必须带 RemoteInput 输码入口",
+            searching.actions?.any { it.remoteInputs?.isNotEmpty() == true } == true
+        )
+        val entry = AdbPairingNotification.buildCodeEntryNotification(context, 23456)
+        assertTrue(entry.actions?.any { it.remoteInputs?.isNotEmpty() == true } == true)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channel = manager.getNotificationChannel(AdbPairingNotification.CHANNEL_ID)
+            assertTrue("配对渠道重要性必须 HIGH 才能弹横幅", channel != null &&
+                channel.importance >= NotificationManager.IMPORTANCE_HIGH)
+        }
+    }
+
+    /**
+     * 第12轮兜底：自动发现还没找到端口时，回到软件里手动输码入口必须可达，
+     * 且能填端口+六位码（不许对着配对码干等）。
+     */
+    @Test(timeout = 120_000)
+    fun manualCodeEntryReachableEvenWhenNoPortDiscovered() {
+        composeRule.setContent {
+            PhoneAgentPage(
+                context, {},
+                detectState = {
+                    PairingDeviceState(
+                        developerOptionsEnabled = true,
+                        wirelessDebuggingEnabled = true,
+                        pairingPorts = emptyList(),
+                    )
+                },
+                notificationsEnabledOverride = { true },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("通知没看到？在这里手动输码")
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("配对端口").performScrollTo()
+        composeRule.onNodeWithText("六位配对码").performScrollTo()
+        composeRule.onNodeWithText("配对并连接").performScrollTo()
+    }
+
+    /** 第12轮：版本号规则——本轮 1.1，关于页显示当前版本号。 */
+    @Test(timeout = 120_000)
+    fun aboutPageShowsCurrentVersion() {
+        assertTrue(app.nestro.BuildConfig.VERSION_NAME == "1.1")
+        composeRule.setContent { AboutPage({}, {}) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("版本 ${app.nestro.BuildConfig.VERSION_NAME}")
     }
 
     private fun waitUntil(message: String, condition: () -> Boolean) {

@@ -87,7 +87,7 @@ class PhoneAgentPageMinimalTest {
         composeRule.onNodeWithText("还没配对", substring = true).assertIsDisplayed()
         // 直接落到第 3 步：输码入口是通知栏 RemoteInput，不是应用内输码框。
         composeRule.onNodeWithText("第 3 步：在通知里输六位配对码").assertIsDisplayed()
-        composeRule.onNodeWithText("分屏手动输入", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("通知没看到？在这里手动输码", substring = true).assertIsDisplayed()
         // 应用内输码框默认不渲染（只在点开分屏手动输入兜底后才出现）。
         composeRule.onAllNodesWithText("六位配对码", substring = false).assertCountEquals(0)
         composeRule.onAllNodesWithText("配对并连接", substring = false).assertCountEquals(0)
