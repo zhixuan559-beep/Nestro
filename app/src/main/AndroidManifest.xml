@@ -46,6 +46,15 @@
             android:authorities="${applicationId}.helper"
             android:exported="true"
             android:grantUriPermissions="false" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
         <receiver android:name=".phone.PhoneAgentNotificationReceiver" android:exported="false" />
         <!-- 第 9 轮：通知栏配对码的后台配对服务（短时前台服务，码到才启动，配完自停）。 -->
         <service android:name=".phone.AdbPairingService" android:exported="false" android:foregroundServiceType="shortService" />
