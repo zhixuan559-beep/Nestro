@@ -62,13 +62,6 @@ internal fun AnimatedStatusText(
     }
 }
 
-@Composable
-internal fun Suggestion(label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = Card, shape = RoundedCornerShape(50)) {
-        Text(label, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = Ink)
-    }
-}
-
 private val VIDEO_MARKER_REGEX = Regex("""\[NESTRO_VIDEO_ASSET:([A-Fa-f0-9-]{36})\]""")
 private const val SETUP_MARKER = "[NESTRO_MEDIA_PROVIDER_SETUP]"
 
@@ -592,7 +585,7 @@ internal fun NavigationDrawerContent(
                 onClick = { onNavigate("settings") }
             )
         }
-        // 改版第 c 步：过渡组已撤——最近对话/项目空间改走资料页（点顶栏名字胶囊进），
+        // 改版第 c 步：过渡组已撤——资料页点顶栏名字胶囊进，
         // 抽屉回到设计图 02 的样子：搜索＋「＋」、主助手、Agent 与群聊，底部只留设置入口（全局功能全在设置栏）。
     }
 }
@@ -606,16 +599,44 @@ internal fun NavigationDrawerContent(
 internal fun SettingsPageScaffold(
     title: String,
     subtitle: String? = null,
+    scrollKey: String? = null,
+    contentReady: Boolean = true,
+    onBack: (() -> Unit)? = null,
+    headerTrailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
+    val scrollState = if (scrollKey != null) {
+        rememberPreservedScrollState(scrollKey, contentReady = contentReady)
+    } else {
+        rememberScrollState()
+    }
     Column(
         Modifier.fillMaxSize().background(Card2)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .testTag("settings-page-scaffold"),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        Text(title, color = Ink, style = NestroTypeScale.screenTitle)
+        if (onBack != null) {
+            TextButton(
+                onClick = onBack,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                Text("‹ 返回", color = Mint)
+            }
+        }
+        if (headerTrailing != null) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(title, color = Ink, style = NestroTypeScale.screenTitle, modifier = Modifier.weight(1f))
+                headerTrailing()
+            }
+        } else {
+            Text(title, color = Ink, style = NestroTypeScale.screenTitle)
+        }
         if (!subtitle.isNullOrBlank()) {
             Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
         }

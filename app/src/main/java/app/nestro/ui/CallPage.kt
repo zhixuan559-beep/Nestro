@@ -44,7 +44,6 @@ import androidx.compose.material.icons.outlined.VideocamOff
 import androidx.compose.material.icons.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -71,12 +70,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.LifecycleOwner
+import app.nestro.speech.CallVoiceConfigResolver
+import app.nestro.speech.CallVoiceResolution
 import app.nestro.speech.OpenAiRealtimeVoiceProvider
 import app.nestro.speech.RealtimeVoiceAudioController
 import app.nestro.speech.RealtimeVoiceListener
 import app.nestro.speech.RealtimeVoiceSession
 import app.nestro.speech.SpeechAudio
 import app.nestro.speech.SpeechProviderConfigStore
+import app.nestro.speech.TurnVoiceCallController
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
@@ -125,6 +127,8 @@ fun CallPage(
     onOpenVoiceSettings: () -> Unit,
     // 改版第 f 步：通话页的吉祥物与顶栏/小窗是同一只、同一状态；用户上传的造型图也传进来。
     customImage: ImageBitmap? = null,
+    hasChatModel: Boolean = true,
+    onReplyTurn: (suspend (userTranscript: String, history: List<Pair<String, String>>) -> String)? = null,
 ) {
     val context = LocalContext.current
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -133,12 +137,14 @@ fun CallPage(
     val sessionRef = remember { AtomicReference<RealtimeVoiceSession?>(null) }
     val pendingSessionRef = remember { AtomicReference<RealtimeVoiceSession?>(null) }
     val audioRef = remember { AtomicReference<RealtimeVoiceAudioController?>(null) }
+    val turnCallRef = remember { AtomicReference<TurnVoiceCallController?>(null) }
     var callSeconds by remember { mutableIntStateOf(0) }
     var muted by remember { mutableStateOf(false) }
     var videoEnabled by remember { mutableStateOf(false) }
     var swapped by remember { mutableStateOf(false) }
     var connectionStatus by remember { mutableStateOf(CallConnectionStatus.NOT_CONFIGURED) }
     var connectionError by remember { mutableStateOf("") }
+    var showSettingsAction by remember { mutableStateOf(false) }
     var transcript by remember { mutableStateOf("") }
     // 第十一轮第 8 项：真实电平驱动吉祥物——用户出声它聆听、它出声它张嘴说话。
     var userSpeaking by remember { mutableStateOf(false) }
@@ -153,82 +159,144 @@ fun CallPage(
     var cameraReady by remember { mutableStateOf(false) }
     val cameraController = remember { LifecycleCameraController(context) }
 
-    fun connectRealtime() {
-        val config = providerStore.read()
-        if (config == null) {
-            connectionStatus = CallConnectionStatus.NOT_CONFIGURED
-            return
-        }
-        connectionStatus = CallConnectionStatus.CONNECTING
-        try {
-            val session = OpenAiRealtimeVoiceProvider().connect(config, object : RealtimeVoiceListener {
-                override fun onConnected(activeSession: RealtimeVoiceSession) {
-                    try {
-                        val audio = RealtimeVoiceAudioController(context, activeSession) { message ->
-                            activeSession.close()
+    fun connectWithGlobalConfig() {
+        turnCallRef.getAndSet(null)?.close()
+        audioRef.getAndSet(null)?.close()
+        sessionRef.getAndSet(null)?.close()
+        pendingSessionRef.getAndSet(null)?.close()
+        when (val resolution = CallVoiceConfigResolver.resolveFromStore(providerStore, hasChatModel = hasChatModel)) {
+            is CallVoiceResolution.NotConfigured -> {
+                showSettingsAction = true
+                connectionError = ""
+                connectionStatus = CallConnectionStatus.NOT_CONFIGURED
+            }
+            is CallVoiceResolution.MissingField -> {
+                showSettingsAction = true
+                connectionError = resolution.message
+                connectionStatus = CallConnectionStatus.ERROR
+            }
+            is CallVoiceResolution.UnsupportedCapability -> {
+                showSettingsAction = true
+                connectionError = resolution.message
+                connectionStatus = CallConnectionStatus.ERROR
+            }
+            is CallVoiceResolution.AsrTtsReady -> {
+                showSettingsAction = false
+                connectionError = ""
+                connectionStatus = CallConnectionStatus.CONNECTING
+                try {
+                    val (inputProvider, outputProvider) = CallVoiceConfigResolver.buildAsrTtsProviders(resolution)
+                    val controller = TurnVoiceCallController(
+                        context = context,
+                        asrConfig = resolution.asrConfig,
+                        ttsConfig = resolution.ttsConfig,
+                        inputProvider = inputProvider,
+                        outputProvider = outputProvider,
+                        onReplyTurn = onReplyTurn ?: { _, _ -> "" },
+                        onTranscript = { text, isFinal ->
+                            mainHandler.post {
+                                if (isFinal) transcript = (transcript + text + "\n").takeLast(500)
+                            }
+                        },
+                        onError = { message ->
+                            turnCallRef.getAndSet(null)?.close()
                             mainHandler.post {
                                 connectionError = message
                                 connectionStatus = CallConnectionStatus.ERROR
                             }
                         }
-                        audio.onAudioLevels = { micLevel, speakerLevel ->
-                            mainHandler.post {
-                                userSpeaking = micLevel > app.nestro.speech.RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
-                                assistantSpeaking = speakerLevel > app.nestro.speech.RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
+                    )
+                    controller.onAudioLevels = { micLevel, speakerLevel ->
+                        mainHandler.post {
+                            userSpeaking = micLevel > RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
+                            assistantSpeaking = speakerLevel > RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
+                        }
+                    }
+                    controller.start()
+                    controller.setMicrophoneMuted(muted)
+                    turnCallRef.set(controller)
+                    connectionStatus = CallConnectionStatus.CONNECTED
+                } catch (error: Throwable) {
+                    turnCallRef.getAndSet(null)?.close()
+                    connectionError = error.message ?: "语音通话启动失败"
+                    connectionStatus = CallConnectionStatus.ERROR
+                }
+            }
+            is CallVoiceResolution.RealtimeReady -> {
+                showSettingsAction = false
+                connectionError = ""
+                connectionStatus = CallConnectionStatus.CONNECTING
+                try {
+                    val session = OpenAiRealtimeVoiceProvider().connect(resolution.config, object : RealtimeVoiceListener {
+                        override fun onConnected(activeSession: RealtimeVoiceSession) {
+                            try {
+                                val audio = RealtimeVoiceAudioController(context, activeSession) { message ->
+                                    activeSession.close()
+                                    mainHandler.post {
+                                        connectionError = message
+                                        connectionStatus = CallConnectionStatus.ERROR
+                                    }
+                                }
+                                audio.onAudioLevels = { micLevel, speakerLevel ->
+                                    mainHandler.post {
+                                        userSpeaking = micLevel > RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
+                                        assistantSpeaking = speakerLevel > RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
+                                    }
+                                }
+                                audio.start()
+                                audio.setMicrophoneMuted(muted)
+                                audioRef.set(audio)
+                                sessionRef.set(activeSession)
+                                mainHandler.post { connectionStatus = CallConnectionStatus.CONNECTED }
+                            } catch (error: Throwable) {
+                                activeSession.close()
+                                mainHandler.post {
+                                    connectionError = error.message ?: "实时音频设备启动失败"
+                                    connectionStatus = CallConnectionStatus.ERROR
+                                }
                             }
                         }
-                        audio.start()
-                        audio.setMicrophoneMuted(muted)
-                        audioRef.set(audio)
-                        sessionRef.set(activeSession)
-                        mainHandler.post { connectionStatus = CallConnectionStatus.CONNECTED }
-                    } catch (error: Throwable) {
-                        activeSession.close()
-                        mainHandler.post {
-                            connectionError = error.message ?: "实时音频设备启动失败"
-                            connectionStatus = CallConnectionStatus.ERROR
+
+                        override fun onTranscript(text: String, isFinal: Boolean) {
+                            mainHandler.post {
+                                if (isFinal) transcript = (transcript + text + "\n").takeLast(500)
+                            }
                         }
-                    }
-                }
 
-                override fun onTranscript(text: String, isFinal: Boolean) {
-                    mainHandler.post {
-                        if (isFinal) transcript = (transcript + text + "\n").takeLast(500)
-                    }
-                }
-
-                override fun onAudio(audio: SpeechAudio) {
-                    runCatching { audioRef.get()?.play(audio) }.onFailure {
-                        sessionRef.get()?.close()
-                        mainHandler.post {
-                            connectionError = "实时音频播放失败"
-                            connectionStatus = CallConnectionStatus.ERROR
+                        override fun onAudio(audio: SpeechAudio) {
+                            runCatching { audioRef.get()?.play(audio) }.onFailure {
+                                sessionRef.get()?.close()
+                                mainHandler.post {
+                                    connectionError = "实时音频播放失败"
+                                    connectionStatus = CallConnectionStatus.ERROR
+                                }
+                            }
                         }
-                    }
-                }
 
-                override fun onError(message: String) {
-                    mainHandler.post {
-                        connectionError = message
-                        connectionStatus = CallConnectionStatus.ERROR
-                    }
-                }
-
-                override fun onClosed() {
-                    audioRef.getAndSet(null)?.close()
-                    mainHandler.post {
-                        if (connectionStatus == CallConnectionStatus.CONNECTED ||
-                            connectionStatus == CallConnectionStatus.CONNECTING
-                        ) {
-                            connectionStatus = CallConnectionStatus.DISCONNECTED
+                        override fun onError(message: String) {
+                            mainHandler.post {
+                                connectionError = message
+                                connectionStatus = CallConnectionStatus.ERROR
+                            }
                         }
-                    }
+
+                        override fun onClosed() {
+                            audioRef.getAndSet(null)?.close()
+                            mainHandler.post {
+                                if (connectionStatus == CallConnectionStatus.CONNECTED ||
+                                    connectionStatus == CallConnectionStatus.CONNECTING
+                                ) {
+                                    connectionStatus = CallConnectionStatus.DISCONNECTED
+                                }
+                            }
+                        }
+                    })
+                    pendingSessionRef.set(session)
+                } catch (error: Throwable) {
+                    connectionError = error.message ?: "实时语音连接失败"
+                    connectionStatus = CallConnectionStatus.ERROR
                 }
-            })
-            pendingSessionRef.set(session)
-        } catch (error: Throwable) {
-            connectionError = error.message ?: "实时语音连接失败"
-            connectionStatus = CallConnectionStatus.ERROR
+            }
         }
     }
 
@@ -236,8 +304,9 @@ fun CallPage(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            connectRealtime()
+            connectWithGlobalConfig()
         } else {
+            showSettingsAction = false
             connectionError = "需要麦克风权限才能通话"
             connectionStatus = CallConnectionStatus.ERROR
         }
@@ -288,14 +357,37 @@ fun CallPage(
         }
     }
 
-    LaunchedEffect("call-connect") {
-        if (providerStore.read() == null) {
-            connectionStatus = CallConnectionStatus.NOT_CONFIGURED
-        } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            connectRealtime()
-        } else {
-            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    fun requestConnect() {
+        when (val resolution = CallVoiceConfigResolver.resolveFromStore(providerStore, hasChatModel = hasChatModel)) {
+            is CallVoiceResolution.NotConfigured -> {
+                showSettingsAction = true
+                connectionError = ""
+                connectionStatus = CallConnectionStatus.NOT_CONFIGURED
+            }
+            is CallVoiceResolution.MissingField -> {
+                showSettingsAction = true
+                connectionError = resolution.message
+                connectionStatus = CallConnectionStatus.ERROR
+            }
+            is CallVoiceResolution.UnsupportedCapability -> {
+                showSettingsAction = true
+                connectionError = resolution.message
+                connectionStatus = CallConnectionStatus.ERROR
+            }
+            is CallVoiceResolution.AsrTtsReady,
+            is CallVoiceResolution.RealtimeReady -> {
+                showSettingsAction = false
+                if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    connectWithGlobalConfig()
+                } else {
+                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            }
         }
+    }
+
+    LaunchedEffect("call-connect") {
+        requestConnect()
     }
     // P0 #2：计时器只在真正接通后走——未配置/连接中不计时，不编造已接通的时长。
     LaunchedEffect(connectionStatus) {
@@ -306,6 +398,7 @@ fun CallPage(
     }
     LaunchedEffect(muted) {
         audioRef.get()?.setMicrophoneMuted(muted)
+        turnCallRef.get()?.setMicrophoneMuted(muted)
     }
     DisposableEffect(Unit) {
         val previousMode = audioManager.mode
@@ -314,6 +407,7 @@ fun CallPage(
         onDispose {
             audioManager.isSpeakerphoneOn = false
             audioManager.mode = previousMode
+            turnCallRef.getAndSet(null)?.close()
             audioRef.getAndSet(null)?.close()
             sessionRef.getAndSet(null)?.close()
             pendingSessionRef.getAndSet(null)?.close()
@@ -321,6 +415,7 @@ fun CallPage(
     }
 
     fun hangup() {
+        turnCallRef.getAndSet(null)?.close()
         audioRef.getAndSet(null)?.close()
         sessionRef.getAndSet(null)?.close()
         pendingSessionRef.getAndSet(null)?.close()
@@ -466,9 +561,10 @@ fun CallPage(
         if (connectionStatus == CallConnectionStatus.NOT_CONFIGURED) {
             Spacer(Modifier.height(16.dp))
             Text(
-                "未配置语音服务：先去配置，对方才能实时听到你",
+                "未配置全局语音服务：去设置 › 模型 › 语音模型配好后即可通话",
                 color = Muted,
                 style = NestroTypeScale.secondary,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
             Spacer(Modifier.height(8.dp))
@@ -478,7 +574,11 @@ fun CallPage(
             connectionStatus == CallConnectionStatus.DISCONNECTED
         ) {
             Spacer(Modifier.height(16.dp))
-            OutlinedButton(onClick = { connectRealtime() }) { Text("重新连接") }
+            if (showSettingsAction) {
+                OutlinedButton(onClick = onOpenVoiceSettings) { Text("去配置语音服务") }
+            } else {
+                OutlinedButton(onClick = { requestConnect() }) { Text("重新连接") }
+            }
         }
         Spacer(Modifier.weight(1f))
         Row(

@@ -1,29 +1,41 @@
 package app.nestro.ui
-import androidx.compose.foundation.background
 
-import app.nestro.ui.theme.NestroTypeScale
-
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,188 +43,222 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.nestro.data.ArtifactRecord
-import app.nestro.data.ArtifactStore
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
+import app.nestro.data.GeneratedFileItem
+import app.nestro.data.GeneratedFileType
+import app.nestro.data.GeneratedFilesRepository
+import app.nestro.ui.theme.NestroTypeScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
+
+private fun iconForFileType(type: GeneratedFileType): ImageVector = when (type) {
+    GeneratedFileType.DOCUMENT -> Icons.Outlined.Description
+    GeneratedFileType.VIDEO -> Icons.Outlined.Movie
+    GeneratedFileType.AUDIO -> Icons.Outlined.AudioFile
+    GeneratedFileType.HTML -> Icons.Outlined.Code
+    GeneratedFileType.IMAGE -> Icons.Outlined.Image
+    GeneratedFileType.OTHER -> Icons.Outlined.Folder
+}
+
+private fun decodeThumbnail(file: File, targetPx: Int = 144): ImageBitmap? {
+    if (!file.isFile) return null
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > targetPx * 2 || bounds.outHeight / sample > targetPx * 2) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+    }.getOrNull()
+}
+
+private fun openGeneratedFile(context: Context, item: GeneratedFileItem): String? {
+    if (!item.file.isFile) return null
+    return runCatching {
+        val uri = GeneratedFilesRepository.contentUri(context, item.file)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, item.mimeType)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (context !is android.app.Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        null
+    }.getOrElse { error ->
+        when (error) {
+            is ActivityNotFoundException -> "当前设备没有可打开此类文件的应用"
+            else -> error.message ?: "无法打开此文件"
+        }
+    }
+}
+
+private fun shareGeneratedFile(context: Context, item: GeneratedFileItem): String? {
+    if (!item.file.isFile) return null
+    return runCatching {
+        val uri = GeneratedFilesRepository.contentUri(context, item.file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(item.mimeType)
+            .putExtra(Intent.EXTRA_SUBJECT, item.displayName)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply {
+                clipData = ClipData.newRawUri(item.displayName, uri)
+            }
+        val chooser = Intent.createChooser(send, "分享文件")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (context !is android.app.Activity) {
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        null
+    }.getOrElse { error ->
+        error.message ?: "当前设备无法打开分享面板"
+    }
+}
 
 @Composable
-fun ArtifactLibraryPage(projectId: String) {
+fun ArtifactLibraryPage(projectId: String, onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
+    val lifecycleOwner = context as? LifecycleOwner
     val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var records by remember { mutableStateOf(emptyList<ArtifactRecord>()) }
-    var selectedForExport by remember { mutableStateOf<ArtifactRecord?>(null) }
-    var selectedForDelete by remember { mutableStateOf<ArtifactRecord?>(null) }
-    var searchQuery by remember { mutableStateOf("") }
-    var preview by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var previewRecord by remember { mutableStateOf<ArtifactRecord?>(null) }
-    var status by remember { mutableStateOf("") }
-    var saving by remember { mutableStateOf(false) }
-    var activeSaveRequestId by remember { mutableStateOf<String?>(null) }
+    var files by remember { mutableStateOf(emptyList<GeneratedFileItem>()) }
+    var loaded by remember { mutableStateOf(false) }
+    var errorStatus by remember { mutableStateOf("") }
+    var selectedForDelete by remember { mutableStateOf<GeneratedFileItem?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
-    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        val record = selectedForExport
-        if (uri != null && record != null) {
-            scope.launch {
-                val result = withContext(Dispatchers.IO) { runCatching { ArtifactStore.export(context, record, uri) } }
-                status = result.fold({ "已导出：${record.title} v${record.version}" }, { "导出失败：${it.message ?: "未知错误"}" })
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refresh++
             }
         }
-        selectedForExport = null
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
 
     LaunchedEffect(projectId) {
-        title = ""
-        content = ""
-        status = ""
-        saving = false
-        activeSaveRequestId = null
-        selectedForExport = null
+        errorStatus = ""
         selectedForDelete = null
-        preview = null
-        previewRecord = null
     }
 
     LaunchedEffect(projectId, refresh) {
-        records = emptyList()
-        preview = null
-        previewRecord = null
-        val result = withContext(Dispatchers.IO) { runCatching { ArtifactStore.list(context, projectId) } }
-        result.onSuccess { records = it }
-            .onFailure { status = "加载产物失败：${it.message ?: "本机数据读取异常"}" }
+        val result = withContext(Dispatchers.IO) {
+            runCatching { GeneratedFilesRepository.list(context, projectId) }
+        }
+        withContext(Dispatchers.Main.immediate) {
+            loaded = true
+            result.onSuccess { list ->
+                files = list
+            }.onFailure { error ->
+                errorStatus = error.message ?: "文件列表读取失败"
+            }
+        }
     }
 
-    Column(Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("产物库", style = NestroTypeScale.pageTitle)
-        Text("助手回复可直接存入这里；也可以手动创建 Markdown 文稿。产物按项目隔离，保存在本机应用私有目录。", style = NestroTypeScale.secondary, color = Muted)
-        OutlinedTextField(value = title, onValueChange = { title = it.take(100) }, label = { Text("产物名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(value = content, onValueChange = { content = it.take(1_500_000) }, label = { Text("产物内容（Markdown）") }, modifier = Modifier.fillMaxWidth(), minLines = 4)
-        Button(
-            enabled = !saving && title.isNotBlank() && content.isNotBlank(),
-            onClick = {
-                val draftTitle = title
-                val draftContent = content
-                val targetProjectId = projectId
-                val requestId = UUID.randomUUID().toString()
-                activeSaveRequestId = requestId
-                saving = true
-                scope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching { ArtifactStore.save(context, targetProjectId, draftTitle, draftContent) }
-                    }
-                    if (activeSaveRequestId == requestId) {
-                        activeSaveRequestId = null
-                        saving = false
-                        result.fold(
-                            { saved ->
-                                title = ""
-                                content = ""
-                                refresh++
-                                status = "已保存到本机产物库：v${saved.version}"
-                            },
-                            { error -> status = "保存失败：${error.message ?: "未知错误"}" }
-                        )
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text(if (saving) "正在保存…" else "保存产物") }
-        if (status.isNotBlank()) Text(status, style = NestroTypeScale.secondary, color = Mint)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("已保存的产物", style = NestroTypeScale.rowTitle)
-            Text("${records.size} 个版本", style = NestroTypeScale.groupLabel, color = Muted)
+    SettingsPageScaffold(
+        title = "生成的文件",
+        subtitle = if (files.isNotEmpty()) "${files.size} 个文件" else null,
+        scrollKey = "artifacts",
+        contentReady = loaded,
+        onBack = onBack
+    ) {
+
+        if (errorStatus.isNotBlank()) {
+            Text(errorStatus, color = ColorStop, style = NestroTypeScale.secondary)
         }
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            label = { Text("搜索作品名称") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        val visibleRecords = records.filter { it.title.contains(searchQuery.trim(), ignoreCase = true) }
-        if (visibleRecords.isEmpty()) {
-            Text(
-                if (records.isEmpty()) "这里还没有产物。" else "没有找到匹配的作品。",
-                color = Muted
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                visibleRecords.forEach { record ->
-                    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Card2), modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(record.title, style = NestroTypeScale.rowTitle)
-                            Text("v${record.version} · ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(record.createdAt))} · ${record.sizeBytes} bytes", style = NestroTypeScale.groupLabel, color = Muted)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        val body = withContext(Dispatchers.IO) { runCatching { ArtifactStore.read(context, record) } }
-                                        // 预览对话框只能在带 Looper 的线程上创建；scope 的调度器是组合所在
-                                        // Recomposer 的 applying dispatcher，createComposeRule 测试里不是主线程，
-                                        // IO 续回后若直接置态，重组可能落在后台线程建 Dialog 而崩（CI #2023）。
-                                        // 先切回主线程再置态；与 NestroApp.kt refreshApprovalQueue 同款写法。
-                                        withContext(Dispatchers.Main.immediate) {
-                                            preview = body.getOrNull()?.let { record.title to it }
-                                            previewRecord = record.takeIf { body.isSuccess }
-                                            if (body.isFailure) status = "读取失败：${body.exceptionOrNull()?.message ?: "文件不可用"}"
-                                        }
-                                    }
-                                }) { Text("预览") }
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        val body = withContext(Dispatchers.IO) { runCatching { ArtifactStore.read(context, record) } }
-                                        body.onSuccess { text ->
-                                            runCatching {
-                                                val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                                    .putExtra(Intent.EXTRA_SUBJECT, record.title)
-                                                    .putExtra(Intent.EXTRA_TEXT, text)
-                                                context.startActivity(Intent.createChooser(intent, "分享产物"))
-                                            }.onFailure { status = "分享失败：${it.message ?: "当前设备无法打开分享面板"}" }
-                                        }.onFailure { status = "分享失败：${it.message ?: "未知错误"}" }
-                                    }
-                                }) { Text("分享") }
-                                TextButton(onClick = {
-                                    selectedForExport = record
-                                    exportLauncher.launch(record.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(70) + "-v${record.version}.md")
-                                }) { Text("导出") }
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        selectedForDelete = record
-                                    }
-                                }) { Text("删除", color = ColorStop) }
-                            }
+
+        if (loaded && files.isEmpty()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("还没有生成的文件", color = Muted, style = NestroTypeScale.body)
+            }
+        } else if (files.isNotEmpty()) {
+            Surface(
+                color = Card,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    files.forEachIndexed { index, item ->
+                        if (index > 0) {
+                            HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 14.dp))
                         }
+                        GeneratedFileRow(
+                            item = item,
+                            onOpen = {
+                                if (!item.file.isFile) {
+                                    refresh++
+                                } else {
+                                    errorStatus = openGeneratedFile(context, item).orEmpty()
+                                }
+                            },
+                            onShare = {
+                                if (!item.file.isFile) {
+                                    refresh++
+                                } else {
+                                    errorStatus = shareGeneratedFile(context, item).orEmpty()
+                                }
+                            },
+                            onRequestDelete = {
+                                if (!item.file.isFile) {
+                                    refresh++
+                                } else {
+                                    selectedForDelete = item
+                                }
+                            }
+                        )
                     }
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
     }
-    selectedForDelete?.let { record ->
+
+    selectedForDelete?.let { item ->
         AlertDialog(
             onDismissRequest = { selectedForDelete = null },
-            title = { Text("删除作品版本？") },
-            text = { Text("将删除「${record.title}」v${record.version}。此操作不可撤销。") },
+            title = { Text("删除文件？") },
+            text = { Text("将删除「${item.displayName}」。此操作不可撤销。") },
             confirmButton = {
                 TextButton(onClick = {
                     selectedForDelete = null
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
-                            runCatching { ArtifactStore.delete(context, record) }
+                            runCatching { GeneratedFilesRepository.delete(context, item) }
                         }
-                        result.onSuccess {
-                            refresh++
-                            status = "已删除：${record.title} v${record.version}"
-                        }.onFailure {
-                            status = "删除失败：${it.message ?: "本机存储异常"}"
+                        withContext(Dispatchers.Main.immediate) {
+                            result.onSuccess {
+                                errorStatus = ""
+                                refresh++
+                            }.onFailure { error ->
+                                errorStatus = error.message ?: "删除失败"
+                                refresh++
+                            }
                         }
                     }
                 }) { Text("确认删除", color = ColorStop) }
@@ -222,37 +268,93 @@ fun ArtifactLibraryPage(projectId: String) {
             }
         )
     }
-    preview?.let { (name, body) ->
-        AlertDialog(
-            onDismissRequest = { preview = null; previewRecord = null },
-            title = { Text(name) },
-            text = {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (body.length > 12000) body.take(12000) + "\n\n……预览已截断，完整内容可导出或分享。" else body)
-                }
-            },
-            confirmButton = {
-                Row {
-                    TextButton(enabled = previewRecord != null, onClick = {
-                        val source = previewRecord
-                        if (source != null) scope.launch {
-                            val result = withContext(Dispatchers.IO) { runCatching { ArtifactStore.save(context, projectId, source.title, body) } }
-                            // 同上：恢复完成要关预览对话框、置状态，须在主线程做，防重组落后台线程。
-                            withContext(Dispatchers.Main.immediate) {
-                                result.onSuccess { saved ->
-                                    status = "已从历史版本另存为新版本：v${saved.version}"
-                                    refresh++
-                                    preview = null
-                                    previewRecord = null
-                                }.onFailure { error ->
-                                    status = "恢复历史版本失败：${error.message ?: "本机存储异常"}"
-                                }
-                            }
-                        }
-                    }) { Text("恢复为新版本") }
-                    TextButton(onClick = { preview = null; previewRecord = null }) { Text("关闭") }
+}
+
+@Composable
+private fun GeneratedFileRow(
+    item: GeneratedFileItem,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onRequestDelete: () -> Unit
+) {
+    var thumbnail by remember(item.id, item.modifiedAt) { mutableStateOf<ImageBitmap?>(null) }
+    if (item.type == GeneratedFileType.IMAGE) {
+        LaunchedEffect(item.id, item.modifiedAt) {
+            thumbnail = withContext(Dispatchers.IO) { decodeThumbnail(item.file) }
+        }
+    }
+    val dateText = remember(item.modifiedAt) {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(item.modifiedAt))
+    }
+    val sizeText = remember(item.sizeBytes) {
+        GeneratedFilesRepository.formatFileSize(item.sizeBytes)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            color = Card2,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.size(44.dp)
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val bmp = thumbnail
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = item.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                } else {
+                    Icon(
+                        imageVector = iconForFileType(item.type),
+                        contentDescription = item.type.label,
+                        tint = Ink,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
-        )
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = item.displayName,
+                color = Ink,
+                style = NestroTypeScale.rowTitle,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${item.type.label} · $dateText · $sizeText",
+                color = Muted,
+                style = NestroTypeScale.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(onClick = onShare, modifier = Modifier.size(36.dp)) {
+            Icon(
+                imageVector = Icons.Outlined.Share,
+                contentDescription = "分享 ${item.displayName}",
+                tint = Ink,
+                modifier = Modifier.size(19.dp)
+            )
+        }
+        IconButton(onClick = onRequestDelete, modifier = Modifier.size(36.dp)) {
+            Icon(
+                imageVector = Icons.Outlined.Delete,
+                contentDescription = "删除 ${item.displayName}",
+                tint = ColorStop,
+                modifier = Modifier.size(19.dp)
+            )
+        }
     }
 }

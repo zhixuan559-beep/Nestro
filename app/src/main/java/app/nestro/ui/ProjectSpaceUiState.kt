@@ -15,9 +15,4 @@ internal class ProjectSpaceUiState {
         mutableStateOf(listOf(ProjectRecord("default", "默认空间", "", System.currentTimeMillis())))
 
     val activeProjectId: MutableState<String> = mutableStateOf("default")
-    val deletingProjectId: MutableState<String> = mutableStateOf("")
-    val showProjectDialog: MutableState<Boolean> = mutableStateOf(false)
-    val projectDraftName: MutableState<String> = mutableStateOf("")
-    val projectDraftInstructions: MutableState<String> = mutableStateOf("")
-    val editingProjectId: MutableState<String> = mutableStateOf("")
 }

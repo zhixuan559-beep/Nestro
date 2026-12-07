@@ -28,7 +28,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -76,6 +75,7 @@ internal fun ProfilePage(
     onUploadMascotImage: () -> Unit,
     onFullscreenMascot: () -> Unit,
     onOpenSettings: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     // 当前打开的编辑器：rename/appearance/model/temperature/maxTokens/
     // role/description/group/skills，null = 没开。
@@ -351,11 +351,16 @@ internal fun ProfilePage(
         )
     }
 
+    val scrollState = rememberPreservedScrollState("profile")
+
     Column(
-        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
+        if (onBack != null) {
+            TextButton(onClick = onBack) { Text("‹ 返回", color = Mint) }
+        }
         // 头卡：点名字区域改这个 Agent 的名字；点头像打开头像与吉祥物。
         Surface(
             onClick = { openEditor("rename", agentName) },

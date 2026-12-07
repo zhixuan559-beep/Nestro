@@ -2,11 +2,8 @@ package app.nestro.ui
 
 import app.nestro.BuildConfig
 import app.nestro.NestroApplication
-import app.nestro.calendar.CalendarPage
 import app.nestro.model.ModelRegistry
 import app.nestro.mcp.McpToolCenterPage
-import app.nestro.git.GitWorkbenchPage
-import app.nestro.coworkbench.AiCoworkbenchPage
 import app.nestro.model.ModelRegistryCodec
 import app.nestro.model.ModelRequestConfigurationSelector
 import app.nestro.data.runCatchingCancellable
@@ -22,42 +19,26 @@ import app.nestro.data.GeneratedPluginPackage
 import app.nestro.data.GeneratedPluginStore
 import app.nestro.data.ConversationRecord
 import app.nestro.data.ConversationPreferencesStore
-import app.nestro.data.ProjectRecord
 import app.nestro.data.ProjectPreferencesStore
-import app.nestro.data.ConversationListItem
-import app.nestro.data.ProjectSpaceRules
 import app.nestro.data.ProjectResourceScopeStore
 import app.nestro.data.ProjectAccessControlStore
 import app.nestro.data.ProjectResourceKind
 import app.nestro.data.ProjectMemorySettingsStore
 import app.nestro.data.ArtifactStore
 import app.nestro.data.AutoBackupScheduler
-import app.nestro.media.MediaProjectStore
-import app.nestro.media.MediaEditorPage
-import app.nestro.data.KnowledgeDocumentEntity
-import app.nestro.data.KnowledgeChunkEntity
-import app.nestro.data.ConversationRecallSource
 
 import app.nestro.phone.AdbPairingState
 import app.nestro.phone.PhoneAgentBannerState
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
-import app.nestro.phone.PhoneAgentExecutor
-import app.nestro.phone.PhoneAgentNotifications
 import app.nestro.phone.PhoneAgentPlanner
 import app.nestro.phone.resolvePhoneAgentBanner
-import app.nestro.data.PhoneAgentTaskEntity
-import app.nestro.data.PhoneAgentTaskLogEntity
 import app.nestro.data.DEFAULT_SKILLS
 import app.nestro.data.DEFAULT_SKILL_SOURCES
-import app.nestro.data.SkillBundle
 import app.nestro.data.SkillBundleParser
-import app.nestro.data.ExpertBundle
 import app.nestro.data.ExpertBundleParser
-import app.nestro.data.LocalBackupCompatibility
 import app.nestro.data.ModelProfileCatalogCodec
 import app.nestro.data.ModelProfileLifecycle
 import app.nestro.data.ChatRequestStateStore
-import app.nestro.data.ModelUsageStats
 import app.nestro.data.ModelUsageStatsCodec
 import app.nestro.data.ChatRequestPolicy
 import app.nestro.data.VoiceMessageMarker
@@ -73,9 +54,6 @@ import app.nestro.data.ResidentAssistantCore
 import app.nestro.data.ChatExecutionAuthorization
 import app.nestro.data.CapabilityRegistryStore
 import app.nestro.data.SkillDependencyResolver
-import app.nestro.data.ChatEndpointPolicy
-import app.nestro.data.ChatHttpTransport
-import app.nestro.data.ChatHistoryItem
 import app.nestro.data.ExpertCatalogRules
 import app.nestro.data.ExpertProfile
 import app.nestro.data.ExpertProfileCodec
@@ -85,7 +63,6 @@ import app.nestro.data.ExpertTemplate
 import app.nestro.data.ExpertTemplateCatalog
 import app.nestro.data.ExpertTemplateBundleCodec
 import app.nestro.data.ExpertTemplateCodec
-import app.nestro.data.ExpertTeamBundle
 import app.nestro.data.ExpertTeamMemberBundle
 import app.nestro.data.ExpertTeamBundleParser
 import app.nestro.data.ExpertTeamDefaults
@@ -97,15 +74,9 @@ import app.nestro.data.ExpertTeamAcceptanceVerifier
 import app.nestro.data.PackageAcceptanceCheck
 import app.nestro.data.ExpertProjectTaskIdentity
 import app.nestro.data.ExpertWorkPackage
-import app.nestro.data.ExpertTeamRunResult
 import app.nestro.data.ExpertTeamRunHistoryCodec
-import app.nestro.data.WorkflowDefinition
-import app.nestro.data.WorkflowStep
-import app.nestro.data.WorkflowStepKind
 import app.nestro.data.WorkflowDefinitionCodec
-import app.nestro.data.WorkflowRunHistoryCodec
-import app.nestro.data.WorkflowRunRecord
-import app.nestro.data.WorkflowExecutionException
+import app.nestro.data.WorkflowStepKind
 import app.nestro.data.UserMemoryEntity
 import app.nestro.data.UserMemoryExportCodec
 import app.nestro.data.KnowledgeEmbeddingModelManager
@@ -115,7 +86,6 @@ import app.nestro.ui.theme.NestroTypeScale
 import android.content.Context
 import android.net.Uri
 import android.content.Intent
-import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -155,8 +125,8 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -164,11 +134,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -180,17 +148,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.URL
 import java.util.UUID
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -289,30 +251,55 @@ fun NestroApp(initialPage: String = "home") {
     var databaseReady by remember { mutableStateOf(false) }
     val persistedConversationVersions = remember { mutableStateMapOf<String, Int>() }
     var page by remember(initialPage) { mutableStateOf(initialPage) }
-    // 改版第 c 步：设置只分两层。null = 第一层卡片式四组七行；其余值 = 第二层详情（backup/appearance/phone/about）。
+    // 设置只分两层。null = 第一层卡片式；其余值 = 第二层详情（backup/appearance/about）。
     // 第三轮第 5 项：首层 Key 直填区已删，Key 只在「模型 › 服务商 Key 页」填。
     var settingsDetail by remember { mutableStateOf<String?>(null) }
     // 第十轮第 3 项：资料页目标 Agent——null = 主助手，非空 = 该自建 Agent 名；
     // 主助手与每个自建 Agent 共用同一套资料页（同构）。
     var profileAgentName by remember { mutableStateOf<String?>(null) }
-    var pendingOpenMediaAssetId by remember { mutableStateOf("") }
-    var showModelDialog by remember { mutableStateOf(false) }
+    var pendingModelManagerKeyPage by remember { mutableStateOf<String?>(null) }
     var showDrawer by remember { mutableStateOf(false) }
     var drawerMounted by remember { mutableStateOf(false) }
     // 第五轮第 6 项：每条回复的中英译文缓存（消息 id → 译文）与正在翻译中的消息 id。
     var translatedMessages by remember { mutableStateOf(mapOf<String, String>()) }
     var translatingMessageIds by remember { mutableStateOf(setOf<String>()) }
     // 第十一轮第 4 项：逐层返回——前进一层压一层来路，返回手势/系统返回键只弹一层。
-    // 以前除设置详情与自动调度外，任何页返回都直跳主界面（Adrian 真机点名）。
+    val scrollPositionRegistry = rememberSaveable(saver = PageScrollPositionRegistry.Saver) {
+        PageScrollPositionRegistry()
+    }
     var backStack by remember { mutableStateOf<List<String>>(emptyList()) }
     var lastPage by remember { mutableStateOf(page) }
+    var lastSettingsDetail by remember { mutableStateOf(settingsDetail) }
     var suppressNextBackPush by remember { mutableStateOf(false) }
+    var memoriesLoaded by remember { mutableStateOf(false) }
+    // Clear forward destination scroll synchronously before Crossfade composes the new page.
+    if (page != lastPage && !suppressNextBackPush) {
+        scrollPositionRegistry.onNavigate(lastPage, page, isBack = false)
+        if (page == "settings") {
+            scrollPositionRegistry.clearPrefix("settings:")
+        } else if (page == "models") {
+            scrollPositionRegistry.clearPrefix("models:")
+        }
+    }
+    if (page == "settings" && settingsDetail != lastSettingsDetail && settingsDetail != null) {
+        scrollPositionRegistry.clear("settings:$settingsDetail")
+    }
+    LaunchedEffect(page, settingsDetail) {
+        lastSettingsDetail = settingsDetail
+    }
     LaunchedEffect(page) {
         if (page != lastPage) {
+            val isBack = suppressNextBackPush
             if (suppressNextBackPush) {
                 suppressNextBackPush = false
             } else {
                 backStack = NavigationBackStack.record(backStack, lastPage, page)
+            }
+            scrollPositionRegistry.onNavigate(lastPage, page, isBack = isBack)
+            if (!isBack && page == "settings") {
+                scrollPositionRegistry.clearPrefix("settings:")
+            } else if (!isBack && page == "models") {
+                scrollPositionRegistry.clearPrefix("models:")
             }
             lastPage = page
         }
@@ -321,6 +308,22 @@ fun NestroApp(initialPage: String = "home") {
         if (showDrawer) {
             showDrawer = false
         } else if (page == "settings" && settingsDetail != null) {
+            settingsDetail = null
+        } else {
+            if (page == "models") pendingModelManagerKeyPage = null
+            val popped = NavigationBackStack.pop(backStack)
+            suppressNextBackPush = true
+            if (popped != null) {
+                backStack = popped.second
+                page = popped.first
+            } else {
+                page = "home"
+            }
+        }
+    }
+    // 页内返回与系统返回同一条路：逐层弹栈，不硬跳首页。
+    val goBack: () -> Unit = {
+        if (page == "settings" && settingsDetail != null) {
             settingsDetail = null
         } else {
             val popped = NavigationBackStack.pop(backStack)
@@ -409,25 +412,10 @@ fun NestroApp(initialPage: String = "home") {
     var writableProjectIds by remember(activeProjectId, projects) {
         mutableStateOf(writableSourcesFor(activeProjectId))
     }
-    var pendingAccessSourceProjectId by remember { mutableStateOf("") }
-    var showProjectAccessDialog by remember { mutableStateOf(false) }
-    var deletingProjectId by projectSpaceUiState.deletingProjectId
-    var showProjectDialog by projectSpaceUiState.showProjectDialog
-    var projectDraftName by projectSpaceUiState.projectDraftName
-    var projectDraftInstructions by projectSpaceUiState.projectDraftInstructions
-    var editingProjectId by projectSpaceUiState.editingProjectId
     var activeConversationId by conversationUiState.activeConversationId
-    var conversationSearch by conversationUiState.conversationSearch
-    var conversationPageItems by conversationUiState.conversationPageItems
-    var conversationPageLoading by conversationUiState.conversationPageLoading
-    var conversationPageHasMore by conversationUiState.conversationPageHasMore
-    var conversationPageRefreshKey by conversationUiState.conversationPageRefreshKey
-    var showRenameConversation by conversationUiState.showRenameConversation
     var showEditMessageDialog by conversationUiState.showEditMessageDialog
     var editMessageId by conversationUiState.editMessageId
     var editMessageDraft by conversationUiState.editMessageDraft
-    var renameConversationId by conversationUiState.renameConversationId
-    var renameConversationDraft by conversationUiState.renameConversationDraft
     val memoryUiState = remember(prefs) { MemoryUiState(prefs) }
     var globalMemory by memoryUiState.globalMemory
     var memoryDraft by memoryUiState.memoryDraft
@@ -484,8 +472,6 @@ fun NestroApp(initialPage: String = "home") {
     var assistantDisplayName by remember(prefs) { mutableStateOf(prefs.getString("assistant_display_name_v1", "小轩") ?: "小轩") }
     val inputFocusRequester = remember { FocusRequester() }
     var showInputPlusMenu by remember { mutableStateOf(false) }
-    var pendingCoworkbenchPrompt by remember { mutableStateOf("") }
-    var coworkbenchGeneratedPatch by remember { mutableStateOf("") }
     var stopRequested by chatExecutionUiState.stopRequested
     var activeRequestId by chatExecutionUiState.activeRequestId
     var activeRequestConversationId by chatExecutionUiState.activeRequestConversationId
@@ -505,18 +491,13 @@ fun NestroApp(initialPage: String = "home") {
     var voicePlaybackTts by remember { mutableStateOf<AndroidTextToSpeechController?>(null) }
     // 第十一轮第 3 项：语音气泡播真录音（MediaPlayer），旧消息无音频文件才回退 TTS 朗读。
     var voiceMediaPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    var voiceTempFile by remember { mutableStateOf<java.io.File?>(null) }
     var playingVoiceMessageId by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
         onDispose {
             voicePlaybackTts?.close()
-            voiceMediaPlayer?.release()
-        }
-    }
-    val assistantRoleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        status = if (app.nestro.phone.AndroidAssistantRoleSupport.isHeld(context)) {
-            "Nestro 已成为系统默认助手入口。"
-        } else {
-            "系统助手设置未更改。"
+            runCatching { voiceMediaPlayer?.release() }
+            voiceTempFile?.delete()
         }
     }
     fun canWriteProjectResource(kind: ProjectResourceKind, resourceId: String): Boolean {
@@ -771,8 +752,6 @@ fun NestroApp(initialPage: String = "home") {
         if (deleteChats) {
             val remaining = conversations.filterNot { it.id in teamChatIds }
             prefs.edit().also { editor -> teamChatIds.forEach { editor.remove("draft_$it") } }.apply()
-            conversationPageItems = conversationPageItems.filterNot { it.id in teamChatIds }
-            conversationPageRefreshKey++
             val activeWasDeleted = activeConversationId in teamChatIds
             conversations = remaining
             scope.launch {
@@ -947,44 +926,13 @@ fun NestroApp(initialPage: String = "home") {
     LaunchedEffect(appRuntime, workflowUiState) {
         refreshApprovalQueue(showNext = false)
     }
-    var workflowHistory by workflowUiState.workflowHistory
     var workflows by workflowUiState.workflows
-    var showWorkflowDialog by workflowUiState.showWorkflowDialog
-    var editingWorkflowId by workflowUiState.editingWorkflowId
-    var workflowDraftName by workflowUiState.workflowDraftName
-    var workflowDraftDescription by workflowUiState.workflowDraftDescription
-    var workflowDraftSteps by workflowUiState.workflowDraftSteps
-    var workflowTargetPickerIndex by workflowUiState.workflowTargetPickerIndex
-    var showWorkflowTargetPicker by workflowUiState.showWorkflowTargetPicker
-    var workflowInputDraft by workflowUiState.workflowInputDraft
-    var workflowRunStatus by workflowUiState.workflowRunStatus
-    var runningWorkflowId by workflowUiState.runningWorkflowId
-    var workflowPaused by workflowUiState.workflowPaused
-    var workflowPauseGate by workflowUiState.workflowPauseGate
     var agentApprovalPrompt by workflowUiState.agentApprovalPrompt
     var workflowApprovalVisible by workflowUiState.workflowApprovalVisible
-    var savedWorkflowTaskState by remember { mutableStateOf<app.nestro.agent.AgentTaskState?>(null) }
-    LaunchedEffect(page, runningWorkflowId, workflowInputDraft) {
-        if (page == "workflows") {
-            while (true) {
-                val savedTaskId = prefs.getString("workflow_task_id_v1", "").orEmpty()
-                savedWorkflowTaskState = if (savedTaskId.isBlank()) null else withContext(Dispatchers.IO) {
-                    appRuntime.agentTaskCoordinator.state(savedTaskId)
-                }
-                delay(1_500)
-            }
-        } else {
-            savedWorkflowTaskState = null
-        }
-    }
     val dataTransferUiState = remember { DataTransferUiState() }
     var backupStatus by dataTransferUiState.backupStatus
     var pendingBackupUri by dataTransferUiState.pendingBackupUri
     var showBackupRestoreConfirm by dataTransferUiState.showBackupRestoreConfirm
-    var projectPackageExportProjectId by remember { mutableStateOf("") }
-    var pendingProjectPackageUri by remember { mutableStateOf<Uri?>(null) }
-    var showProjectPackageImportConfirm by remember { mutableStateOf(false) }
-    var projectPackageStatus by remember { mutableStateOf("") }
     var voiceStatus by dataTransferUiState.voiceStatus
     // chatMediaStatus 已并入 status（Snackbar）：素材导入的进度与结果不再占输入框下方的常驻行。
     fun canWriteExpertDependents(expertName: String): Boolean {
@@ -1066,7 +1014,7 @@ fun NestroApp(initialPage: String = "home") {
         }.all { canWriteProjectResource(ProjectResourceKind.WORKFLOW, it.id) }
         val owners = ProjectResourceScopeStore.ownerProjectIds(projectResourceScopes, ProjectResourceKind.SKILL, skillName)
         val templatesAllowed = owners == null || "*" in owners || expertTemplates.none { skillName in it.profile.skillNames }
-        if (!templatesAllowed) status = "该技能被全局 Agent 模板引用，不能在项目空间内单独重命名或删除。"
+        if (!templatesAllowed) status = "该技能被全局 Agent 模板引用，不能在项目内单独重命名或删除。"
         return expertsAllowed && workflowsAllowed && templatesAllowed
     }
     fun canDisableSkill(skillName: String): Boolean {
@@ -1083,7 +1031,6 @@ fun NestroApp(initialPage: String = "home") {
         return true
     }
     val chatListState = rememberLazyListState()
-    val conversationHistoryListState = rememberLazyListState()
     var initialChatPositionRestored by remember { mutableStateOf(false) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -1110,34 +1057,6 @@ fun NestroApp(initialPage: String = "home") {
         if (uri != null) {
             pendingBackupUri = uri
             showBackupRestoreConfirm = true
-        }
-    }
-    val exportProjectPackageLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        if (uri != null && projectPackageExportProjectId.isNotBlank()) {
-            val exportProjectId = projectPackageExportProjectId
-            val availableProjectIds = projects.filter { it.archivedAt == 0L }.map { it.id }.toSet()
-            projectPackageStatus = "正在导出项目包…"
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val readable = ProjectAccessControlStore.readableSourceProjects(prefs, exportProjectId, availableProjectIds)
-                        val json = appRuntime.localBackupRepository.createProjectPackage(prefs, exportProjectId, readable)
-                        context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                            ?: error("无法创建项目包文件")
-                    }
-                }
-                projectPackageStatus = result.fold({ "项目包已导出" }, { "导出失败：" + (it.message ?: "未知错误") })
-            }
-        }
-    }
-    val importProjectPackageLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            pendingProjectPackageUri = uri
-            showProjectPackageImportConfirm = true
         }
     }
     val chatMediaImportLauncher = rememberLauncherForActivityResult(
@@ -1243,68 +1162,10 @@ fun NestroApp(initialPage: String = "home") {
                 disabledSkills = loadDisabledSkills(prefs).intersect(skills.keys)
                 if (selectedSkill in disabledSkills) selectedSkill = ""
                 workflows = WorkflowDefinitionCodec.decode(prefs.getString("workflows_v1", "[]") ?: "[]")
-                workflowHistory = WorkflowRunHistoryCodec.decode(prefs.getString("workflow_runs_v1", "[]") ?: "[]")
                 expertTeamRunHistory = ExpertTeamRunHistoryCodec.decode(prefs.getString("expert_team_runs_v1", "[]") ?: "[]")
                 automaticMemories = withContext(Dispatchers.IO) { appRuntime.userMemoryRepository.list(activeProjectId) }
             }
             backupStatus = result.fold({ "恢复完成。备份不含 API Key；仅保留本机地址与型号匹配的密钥。" }, { "恢复失败：${it.message ?: "文件格式无效"}" })
-        }
-    }
-
-    val performProjectPackageImport: (Uri) -> Unit = { uri ->
-        projectPackageStatus = "正在导入项目包…"
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = appRuntime.localBackupRepository.readText(uri)
-                    appRuntime.localBackupRepository.importProjectPackage(prefs, raw)
-                }
-            }
-            if (result.isSuccess) {
-                val importedProjectId = result.getOrThrow()
-                persistedConversationVersions.clear()
-                conversations = ConversationPreferencesStore.loadConversations(prefs)
-                projects = ProjectPreferencesStore.loadProjects(prefs)
-                projectStorageReadOnly = false
-                projectResourceScopes = ProjectResourceScopeStore.load(prefs)
-                projectResourceScopesReadOnly = false
-                activeProjectId = importedProjectId
-                prefs.edit().putLong("project_last_opened_$importedProjectId", System.currentTimeMillis()).apply()
-                readableProjectIds = readableSourcesFor(activeProjectId)
-                writableProjectIds = writableSourcesFor(activeProjectId)
-                automaticMemoryEnabled = ProjectMemorySettingsStore.isEnabled(prefs, activeProjectId)
-                activeConversationId = (prefs.getString("active_conversation_id", "") ?: "")
-                    .takeIf { id -> conversations.any { it.id == id } }
-                    ?: conversations.firstOrNull { it.projectId == importedProjectId }?.id.orEmpty()
-                messages = if (activeConversationId.isBlank()) emptyList() else withContext(Dispatchers.IO) {
-                    appRuntime.conversationPersistenceService.loadMessages(activeConversationId).orEmpty()
-                }
-                conversations = conversations.map { row ->
-                    if (row.id == activeConversationId) row.copy(messages = messages, messagesLoaded = true) else row
-                }
-                draft = prefs.getString("draft_" + activeConversationId, "") ?: ""
-                experts = loadExperts(prefs)
-                expertPrompts = loadExpertPrompts(prefs)
-                expertProfiles = ExpertProfileCodec.decode(prefs.getString("expert_profiles_v1", "{}") ?: "{}")
-                expertRevisions = ExpertRevisionCodec.decode(prefs.getString("expert_versions_v1", "{}") ?: "{}")
-                expertTemplates = ExpertTemplateCodec.decode(prefs.getString("expert_templates_v1", "[]") ?: "[]")
-                selectedExpert = ExpertCatalogRules.resolveSelection(prefs.getString("selected_expert", "通用助手") ?: "通用助手", experts, expertProfiles)
-                expertTeams = loadExpertTeams(prefs)
-                applyConversationContext(activeConversationId, activeProjectId)
-                skills = loadSkills(prefs)
-                skillMetadata = loadSkillMetadata(prefs)
-                disabledSkills = loadDisabledSkills(prefs).intersect(skills.keys)
-                selectedSkill = ""
-                workflows = WorkflowDefinitionCodec.decode(prefs.getString("workflows_v1", "[]") ?: "[]")
-                workflowHistory = WorkflowRunHistoryCodec.decode(prefs.getString("workflow_runs_v1", "[]") ?: "[]")
-                expertTeamRunHistory = ExpertTeamRunHistoryCodec.decode(prefs.getString("expert_team_runs_v1", "[]") ?: "[]")
-                automaticMemories = withContext(Dispatchers.IO) { appRuntime.userMemoryRepository.list(activeProjectId) }
-                page = "spaces"
-            }
-            projectPackageStatus = result.fold(
-                { "项目包已导入：" + (projects.firstOrNull { it.id == activeProjectId }?.name ?: "新项目") },
-                { "导入失败：" + (it.message ?: "项目包格式无效") }
-            )
         }
     }
 
@@ -1500,6 +1361,9 @@ fun NestroApp(initialPage: String = "home") {
         }
     }
 
+    LaunchedEffect(page, activeProjectId) {
+        if (page != "memory") memoriesLoaded = false
+    }
     MemoryPageLoadEffect(
         page = page,
         activeProjectId = activeProjectId,
@@ -1508,7 +1372,10 @@ fun NestroApp(initialPage: String = "home") {
                 runCatchingCancellable { appRuntime.userMemoryRepository.list(projectId) }.getOrDefault(emptyList())
             }
         },
-        onMemoriesLoaded = { automaticMemories = it },
+        onMemoriesLoaded = {
+            automaticMemories = it
+            memoriesLoaded = true
+        },
         onResetEdits = { memoryEdits = emptyMap() }
     )
 
@@ -1524,38 +1391,6 @@ fun NestroApp(initialPage: String = "home") {
         }
         lastConversationIdForDraft = activeConversationId
     }
-
-    // 侧栏归档只收 Agent/群聊会话，主对话不归档。Agent 会话 id 由 Agent 名/群聊 id 与项目 id
-    // 确定性派生，与 applyConversationContext / removeExpertTeam 用的是同一派生规则。
-    val archivedConversationIds = remember(expertTeams, experts, activeProjectId) {
-        buildSet {
-            expertTeams.forEach { add(expertTeamConversationId(it.id, activeProjectId)) }
-            experts.forEach { add(expertConversationId(it, activeProjectId)) }
-        }
-    }
-
-    ConversationPageLoadEffect(
-        page = page,
-        activeProjectId = activeProjectId,
-        query = conversationSearch,
-        refreshKey = conversationPageRefreshKey,
-        listState = conversationHistoryListState,
-        onLoadingChanged = { conversationPageLoading = it },
-        onItemsLoaded = { conversationPageItems = it },
-        onHasMoreChanged = { conversationPageHasMore = it },
-        onLoadFailure = { status = "会话历史加载失败：${it.message ?: "未知错误"}" },
-        loadPage = { projectId, query, limit, offset ->
-            withContext(Dispatchers.IO) {
-                appRuntime.conversationPersistenceService.loadConversationPage(
-                    projectId = projectId,
-                    query = query,
-                    limit = limit,
-                    offset = offset,
-                    archivedIds = archivedConversationIds.toList()
-                )
-            }
-        }
-    )
 
     LaunchedEffect(Unit) {
         // 恢复是异步的：启动后用户可能已切到别的会话（例如新建对话）；记下 effect 启动时的会话 id，
@@ -1771,8 +1606,6 @@ fun NestroApp(initialPage: String = "home") {
     val sendPrompt: (String) -> Unit = send@{ rawPrompt ->
         val prompt = rawPrompt.trim()
         if (prompt.isBlank() || busy) return@send
-        val isCoworkbenchRequest = pendingCoworkbenchPrompt.isNotBlank() && prompt.startsWith(pendingCoworkbenchPrompt)
-        pendingCoworkbenchPrompt = ""
         draft = ""
         prefs.edit().remove("draft_$activeConversationId").apply()
         // 第十一轮第 3 项：语音气泡松手时已进列表（pending），转写回填后复用同一条触发回复，
@@ -2415,10 +2248,6 @@ fun NestroApp(initialPage: String = "home") {
                 conversations = ConversationPreferencesStore.saveConversationMessages(prefs, requestConversationId, completedHistory, requestProjectId, conversations)
                 prefs.edit().remove("chat_request_state_v1").apply()
                 if (activeConversationId == requestConversationId) messages = completedHistory
-                if (isCoworkbenchRequest && finalized.status == ChatResponseStatus.SUCCESS && !stopRequested && activeConversationId == requestConversationId) {
-                    coworkbenchGeneratedPatch = finalText
-                    page = "coworkbench"
-                }
                 // 第十一轮第 9 项：正常状态不播报——回复成功不再弹「已连接 · 本地保存」
                 // （Adrian 每发一条都被弹「已保存到本地」）；只有异常才说话。
                 status = when (finalized.status) {
@@ -2684,6 +2513,7 @@ fun NestroApp(initialPage: String = "home") {
             error = androidx.compose.ui.graphics.Color(0xFF111111)
         )
     ) {
+        CompositionLocalProvider(LocalPageScrollPositionRegistry provides scrollPositionRegistry) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Box(Modifier.fillMaxSize()) {
                 // 第四轮 P1-C：手机抽屉不再独占整屏——主界面常驻，抽屉改走自适应宽悬浮层＋遮罩
@@ -3020,23 +2850,82 @@ fun NestroApp(initialPage: String = "home") {
                         editMessageDraft = VoiceMessageMarker.strip(msg.content)
                         showEditMessageDialog = true
                     }) else null,
-                    onOpenVideo = { assetId ->
-                        pendingOpenMediaAssetId = assetId
-                        page = "media-editor"
+                    onOpenVideo = { _ ->
+                        page = "artifacts"
                     },
                     onOpenMediaSetup = {
-                        pendingOpenMediaAssetId = ""
-                        page = "media-editor"
+                        pendingModelManagerKeyPage = "category:video"
+                        page = "models"
                     },
-                    // 语音气泡点按回放：TTS 引擎按需创建，播转写文本。
+                    // 语音气泡点按回放：优先走全局 TTS 配置（如 DeepSeek stella/tide），未配置时回退本机 TTS。
                     onPlayVoice = { transcript ->
-                        val tts = voicePlaybackTts ?: AndroidTextToSpeechController(context, object : AndroidTextToSpeechController.Listener {
-                            override fun onReady(availableLanguages: Set<Locale>) {}
-                            override fun onStarted(utteranceId: String) {}
-                            override fun onCompleted(utteranceId: String) {}
-                            override fun onError(utteranceId: String, message: String) { status = message }
-                        }).also { voicePlaybackTts = it }
-                        tts.speak(transcript)
+                        voicePlaybackTts?.stop()
+                        runCatching { voiceMediaPlayer?.release() }
+                        voiceMediaPlayer = null
+                        voiceTempFile?.delete()
+                        voiceTempFile = null
+                        playingVoiceMessageId = null
+                        val ttsConfig = SpeechProviderConfigStore(context).readFor(SpeechPresetKind.TTS)
+                        if (ttsConfig != null) {
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    val audio = SpeechProviderFactory.outputProvider(ttsConfig)
+                                        .synthesize(transcript, ttsConfig)
+                                    val suffix = when (audio.mimeType.lowercase().substringBefore(';').trim()) {
+                                        "audio/wav", "audio/x-wav" -> ".wav"
+                                        "audio/ogg" -> ".ogg"
+                                        else -> ".mp3"
+                                    }
+                                    val temp = java.io.File.createTempFile("nestro-tts-", suffix, context.cacheDir)
+                                    temp.writeBytes(audio.bytes)
+                                    temp
+                                }.fold(
+                                    onSuccess = { temp ->
+                                        withContext(Dispatchers.Main) {
+                                            runCatching {
+                                                voiceTempFile = temp
+                                                val player = android.media.MediaPlayer()
+                                                player.setDataSource(temp.absolutePath)
+                                                player.setOnCompletionListener {
+                                                    it.release()
+                                                    temp.delete()
+                                                    if (voiceMediaPlayer === it) voiceMediaPlayer = null
+                                                    if (voiceTempFile === temp) voiceTempFile = null
+                                                }
+                                                player.setOnErrorListener { mp, _, _ ->
+                                                    mp.release()
+                                                    temp.delete()
+                                                    if (voiceMediaPlayer === mp) voiceMediaPlayer = null
+                                                    if (voiceTempFile === temp) voiceTempFile = null
+                                                    status = "语音朗读播放失败"
+                                                    true
+                                                }
+                                                player.prepare()
+                                                player.start()
+                                                voiceMediaPlayer = player
+                                            }.onFailure { error ->
+                                                temp.delete()
+                                                if (voiceTempFile === temp) voiceTempFile = null
+                                                status = error.message ?: "语音朗读播放失败"
+                                            }
+                                        }
+                                    },
+                                    onFailure = { error ->
+                                        withContext(Dispatchers.Main) {
+                                            status = error.message ?: "语音朗读合成失败"
+                                        }
+                                    }
+                                )
+                            }
+                        } else {
+                            val tts = voicePlaybackTts ?: AndroidTextToSpeechController(context, object : AndroidTextToSpeechController.Listener {
+                                override fun onReady(availableLanguages: Set<Locale>) {}
+                                override fun onStarted(utteranceId: String) {}
+                                override fun onCompleted(utteranceId: String) {}
+                                override fun onError(utteranceId: String, message: String) { status = message }
+                            }).also { voicePlaybackTts = it }
+                            tts.speak(transcript)
+                        }
                     },
                     onPlayVoiceMessage = { msg -> playVoiceMessage(msg) },
                     onRetryVoice = { messageId -> retryVoiceTranscription(messageId) },
@@ -3424,7 +3313,8 @@ fun NestroApp(initialPage: String = "home") {
                                         (targetName ?: assistantDisplayName) to targetProfile
                                     showMascotFullscreen = true
                                 },
-                                onOpenSettings = { settingsDetail = null; page = "settings" }
+                                onOpenSettings = { settingsDetail = null; page = "settings" },
+                                onBack = goBack
                             )
                         }
                         "models" -> ModelManager(
@@ -3657,462 +3547,30 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                             },
                             // 第三轮第 5 项：模型列表页的页内返回与系统返回一致，回主界面。
-                            onBack = { page = "home" }
+                            initialKeyPage = pendingModelManagerKeyPage,
+                            reasoningEffort = reasoningEffort,
+                            onReasoningEffortChange = { value ->
+                                reasoningEffort = value
+                                prefs.edit().putString("reasoning_effort_v1", value).apply()
+                            },
+                            onBack = {
+                                val fromCallVoice = pendingModelManagerKeyPage != null
+                                pendingModelManagerKeyPage = null
+                                val popped = NavigationBackStack.pop(backStack)
+                                if (fromCallVoice && popped != null) {
+                                    suppressNextBackPush = true
+                                    backStack = popped.second
+                                    page = popped.first
+                                } else {
+                                    page = "home"
+                                }
+                            }
                         )
-                        "workflows" -> {
-                             Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                     Text("工作流", color = Ink, style = NestroTypeScale.pageTitle, modifier = Modifier.weight(1f))
-                                     TextButton(onClick = { page = "workflow-schedule" }) { Text("自动调度", color = Mint) }
-                                 }
-                                 Text("把复杂任务拆成连续步骤。每一步接收上一步结果，支持提示词、Agent 角色和技能指令。", color = Muted)
-                                 OutlinedTextField(value = workflowInputDraft, onValueChange = { workflowInputDraft = it.take(12000) }, label = { Text("本次运行目标") }, placeholder = { Text("例如：研究一个市场，最后形成可执行分析。") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                                 if (workflowRunStatus.isNotBlank()) AnimatedStatusText(workflowRunStatus, color = Mint, style = NestroTypeScale.secondary)
-                                 if (runningWorkflowId.isNotBlank()) {
-                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                         OutlinedButton(
-                                             onClick = {
-                                                 if (workflowPaused) {
-                                                     workflowPauseGate?.complete(Unit)
-                                                     workflowPauseGate = null
-                                                     workflowPaused = false
-                                                     workflowRunStatus = "正在继续工作流…"
-                                                 } else {
-                                                     workflowPauseGate = CompletableDeferred()
-                                                     workflowPaused = true
-                                                     workflowRunStatus = "已请求暂停，将在当前步骤结束后暂停。"
-                                                 }
-                                             },
-                                             modifier = Modifier.weight(1f)
-                                         ) { Text(if (workflowPaused) "继续执行" else "暂停") }
-                                         TextButton(onClick = {
-                                             stopRequested = true
-                                             workflowPauseGate?.complete(Unit)
-                                             workflowPauseGate = null
-                                             val approval = agentApprovalPrompt
-                                             val activeWorkflowTaskId = prefs.getString("workflow_task_id_v1", "").orEmpty()
-                                             if (approval != null && approval.request.scopeId == activeWorkflowTaskId && activeWorkflowTaskId.isNotBlank()) {
-                                                 scope.launch {
-                                                     withContext(Dispatchers.IO) {
-                                                         appRuntime.agentApprovalCoordinator.respond(
-                                                             approval.request.id,
-                                                             app.nestro.agent.AgentApprovalDecision.REJECT,
-                                                             resumeTaskIfInactive = false
-                                                         )
-                                                         appRuntime.agentTaskCoordinator.cancel(activeWorkflowTaskId)
-                                                     }
-                                                     refreshApprovalQueue(showNext = false)
-                                                 }
-                                             }
-                                             appRuntime.chatExecutionService.cancel()
-                                             workflowRunStatus = "正在停止工作流…"
-                                         }) { Text("停止", color = ColorStop) }
-                                     }
-                                 }
-                                 workflows.filter { !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.WORKFLOW, it.id, activeProjectId, readableProjectIds) }.forEach { workflow ->
-                                     Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                             Text(workflow.name, color = Ink, style = NestroTypeScale.rowTitle)
-                                             Text(workflow.description, color = Muted, style = NestroTypeScale.secondary)
-                                             val workflowIsGlobal = projectResourceScopes[ProjectResourceScopeStore.resourceKey(ProjectResourceKind.WORKFLOW, workflow.id)]?.contains("*") ?: true
-                                             TextButton(onClick = { updateProjectResourceScope(ProjectResourceKind.WORKFLOW, workflow.id, workflowIsGlobal.not()) }) {
-                                                 Text(if (workflowIsGlobal) "限定到当前项目" else "设为全局共享", color = Mint)
-                                             }
-                                             workflow.steps.forEachIndexed { index, step -> Text("${index + 1}. ${step.title} · ${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "Agent"; WorkflowStepKind.SKILL -> "技能" }}", color = Mint, style = NestroTypeScale.secondary) }
-                                             val savedWorkflowTaskIdForCard = prefs.getString("workflow_task_id_v1", "").orEmpty()
-                                             val savedWorkflowInputForCard = prefs.getString("workflow_resume_input_v1", "").orEmpty()
-                                             val hasPendingSavedWorkflow = savedWorkflowTaskState?.let { task ->
-                                                 task.taskId == savedWorkflowTaskIdForCard &&
-                                                     prefs.getString("workflow_task_workflow_id_v1", "").orEmpty() == workflow.id &&
-                                                     task.capabilityId == workflow.id &&
-                                                     task.status in setOf(
-                                                         app.nestro.agent.AgentTaskStatus.CREATED,
-                                                         app.nestro.agent.AgentTaskStatus.WAITING_FOR_USER,
-                                                         app.nestro.agent.AgentTaskStatus.WAITING_FOR_TASK,
-                                                         app.nestro.agent.AgentTaskStatus.PAUSED
-                                                     )
-                                             } == true
-                                             val canResumeSavedWorkflow = hasPendingSavedWorkflow &&
-                                                 savedWorkflowInputForCard == workflowInputDraft.trim() &&
-                                                 (prefs.getString("workflow_resume_definition_v1", "").orEmpty().isBlank() ||
-                                                     prefs.getString("workflow_resume_definition_v1", "").orEmpty() == WorkflowDefinitionCodec.encode(listOf(workflow)))
-                                             val workflowTaskBusy = savedWorkflowTaskState?.let { task ->
-                                                 task.taskId == savedWorkflowTaskIdForCard &&
-                                                     task.status in setOf(
-                                                         app.nestro.agent.AgentTaskStatus.QUEUED,
-                                                         app.nestro.agent.AgentTaskStatus.RUNNING,
-                                                         app.nestro.agent.AgentTaskStatus.RETRY_WAIT
-                                                     )
-                                             } == true
-                                             if (hasPendingSavedWorkflow && !canResumeSavedWorkflow) {
-                                                 Text("上次输入或工作流定义已变化，不能安全续跑原任务；可取消旧任务后重新运行。", color = Muted, style = NestroTypeScale.secondary)
-                                             }
-                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                 Button(enabled = runningWorkflowId.isBlank() && !busy && !workflowTaskBusy && !(hasPendingSavedWorkflow && !canResumeSavedWorkflow) && workflowInputDraft.isNotBlank() && config.apiKey.isNotBlank(), onClick = {
-                                                     val input = workflowInputDraft.trim()
-                                                     val savedWorkflowTaskId = prefs.getString("workflow_task_id_v1", "").orEmpty()
-                                                     val currentWorkflowDefinition = WorkflowDefinitionCodec.encode(listOf(workflow))
-                                                     val workflowTaskId = if (canResumeSavedWorkflow) {
-                                                         savedWorkflowTaskId
-                                                     } else {
-                                                         UUID.randomUUID().toString()
-                                                     }
-                                                     val conversationId = activeConversationId
-                                                     val workflowExecutionAuthorization = ChatExecutionAuthorization(taskModeEnabled, selectedTeamId)
-                                                     val projectId = activeProjectId
-                                                     val workflowReadableProjectIds = if (!projectResourceScopesReadOnly) ProjectAccessControlStore.readableSourceProjects(
-                                                         prefs, projectId, projects.filter { it.archivedAt == 0L }.map { it.id }.toSet()
-                                                     ) else emptySet()
-                                                     val runHistory = messages.toList() + ChatMessage(UUID.randomUUID().toString(), "user", input)
-                                                     val startedAt = System.currentTimeMillis()
-                                                     runningWorkflowId = workflow.id
-                                                     workflowPaused = false
-                                                     workflowPauseGate = null
-                                                     busy = true
-                                                     stopRequested = false
-                                                     workflowRunStatus = "正在启动工作流…"
-                                                     scope.launch {
-                                                         val existingWorkflowTask = appRuntime.agentTaskCoordinator.state(workflowTaskId)
-                                                         val effectiveWorkflowTaskId = if (
-                                                             existingWorkflowTask?.status == app.nestro.agent.AgentTaskStatus.COMPLETED ||
-                                                             existingWorkflowTask?.status == app.nestro.agent.AgentTaskStatus.CANCELLED ||
-                                                             existingWorkflowTask?.status == app.nestro.agent.AgentTaskStatus.FAILED
-                                                         ) UUID.randomUUID().toString() else workflowTaskId
-                                                         prefs.edit()
-                                                             .putString("workflow_task_id_v1", effectiveWorkflowTaskId)
-                                                             .putString("workflow_task_workflow_id_v1", workflow.id)
-                                                             .putString("workflow_resume_input_v1", input)
-                                                             .putString("workflow_resume_definition_v1", currentWorkflowDefinition)
-                                                             .apply()
-                                                         suspend fun invokeWorkflowStep(
-                                                             step: WorkflowStep,
-                                                             stepPrompt: String,
-                                                             discovery: app.nestro.agent.AgentToolAccess? = null
-                                                         ): String {
-                                                             val expertOptions = if (step.kind == WorkflowStepKind.EXPERT) expertProfiles[step.targetId.ifBlank { step.title }] else null
-                                                             val roleContext = when (step.kind) {
-                                                                 WorkflowStepKind.EXPERT -> {
-                                                                     val expertName = step.targetId.ifBlank { step.title }
-                                                                     check(!projectResourceScopesReadOnly &&
-                                                                         ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.EXPERT, expertName, projectId, workflowReadableProjectIds)) {
-                                                                         "工作流引用的 Agent「$expertName」不属于当前项目，已阻止跨项目调用"
-                                                                     }
-                                                                     val profile = expertProfiles[expertName]
-                                                                     check(profile?.enabled != false) { "工作流引用的 Agent「$expertName」已停用" }
-                                                                     val workflowSkills = skills.filterKeys { skillName ->
-                                                                         !projectResourceScopesReadOnly &&
-                                                                             ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.SKILL, skillName, projectId, workflowReadableProjectIds)
-                                                                     }
-                                                                     listOf(expertPrompts[expertName].orEmpty().ifBlank { ExpertTeamDefaults.rolePrompt(expertName) }, ExpertProfileCodec.skillContext(profile, workflowSkills, disabledSkills, skillMetadata)).filter { it.isNotBlank() }.joinToString("\n\n")
-                                                                 }
-                                                                 WorkflowStepKind.SKILL -> {
-                                                                     val skillName = step.targetId.ifBlank { step.title }
-                                                                     check(!projectResourceScopesReadOnly &&
-                                                                         ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.SKILL, skillName, projectId, workflowReadableProjectIds)) {
-                                                                         "工作流引用的技能「$skillName」不属于当前项目，已阻止跨项目调用"
-                                                                     }
-                                                                     val workflowSkills = skills.filterKeys { candidate ->
-                                                                         !projectResourceScopesReadOnly &&
-                                                                             ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.SKILL, candidate, projectId, workflowReadableProjectIds)
-                                                                     }
-                                                                     val prompt = workflowSkills[skillName]?.takeIf { it.isNotBlank() }
-                                                                         ?: error("工作流引用的技能「$skillName」不存在")
-                                                                     val dependencyIssues = SkillDependencyResolver.inspectInstalledSkill(
-                                                                         skillName, workflowSkills, skillMetadata, disabledSkills
-                                                                     )
-                                                                     check(dependencyIssues.isEmpty()) {
-                                                                         "工作流技能依赖未满足，已阻止执行：${dependencyIssues.joinToString("；")}"
-                                                                     }
-                                                                     prompt
-                                                                 }
-                                                                 WorkflowStepKind.PROMPT -> ""
-                                                             }
-                                                             val systemContext = listOf(
-                                                                 roleContext,
-                                                                 projects.firstOrNull { it.id == projectId }?.instructions.orEmpty()
-                                                             ).filter { it.isNotBlank() }.joinToString("\n\n").take(12_000)
-                                                             return withContext(Dispatchers.IO) {
-                                                                 if (discovery == null) {
-                                                                     appRuntime.chatExecutionService.completeWithFallback(
-                                                                         modelConfigsForAgent(expertOptions),
-                                                                         listOf(ChatMessage(UUID.randomUUID().toString(), "user", stepPrompt)),
-                                                                         systemContext,
-                                                                         temperature = expertOptions?.temperature,
-                                                                         maxTokens = expertOptions?.maxTokens,
-                                                                         onUsage = recordModelUsage,
-                                                                         onProviderUsage = recordProviderModelUsage
-                                                                     )
-                                                                 } else {
-                                                                     val scopedRequestId = UUID.nameUUIDFromBytes(
-                                                                         "workflow-step-tools:$effectiveWorkflowTaskId:${step.id}:$stepPrompt".toByteArray(Charsets.UTF_8)
-                                                                     ).toString()
-                                                                     val execution = appRuntime.chatRequestExecutionCoordinator.execute(
-                                                                         request = ChatRequestExecutionRequest(
-                                                                             requestId = scopedRequestId,
-                                                                             conversationId = conversationId,
-                                                                             projectId = projectId,
-                                                                             prompt = stepPrompt,
-                                                                             startedAt = startedAt,
-                                                                             history = listOf(ChatMessage(UUID.randomUUID().toString(), "user", stepPrompt)),
-                                                                             modelConfigs = modelConfigsForAgent(expertOptions),
-                                                                             baseSystemContext = systemContext,
-                                                                             taskModeEnabled = true,
-                                                                             expertTeamEnabled = false,
-                                                                             parentTaskId = effectiveWorkflowTaskId,
-                                                                             temperature = expertOptions?.temperature,
-                                                                             maxTokens = expertOptions?.maxTokens,
-                                                                             previousAssistant = null,
-                                                                             shouldStop = { stopRequested },
-                                                                             allowedToolIds = discovery.list().map { it.id }.toSet(),
-                                                                             taskToolAccess = discovery
-                                                                         ),
-                                                                         onUsage = recordModelUsage,
-                                                                         onProviderUsage = recordProviderModelUsage,
-                                                                         planPhoneAgent = { toolArguments ->
-                                                                             if (!workflowExecutionAuthorization.shouldExecutePhoneAgent()) {
-                                                                                 app.nestro.agent.AgentToolResult(false, error = "当前请求没有获得 Phone Agent 任务模式授权，未创建设备任务。")
-                                                                             } else {
-                                                                                 val phoneGoal = toolArguments["goal"]?.trim()?.takeIf(String::isNotBlank) ?: stepPrompt
-                                                                                 val phonePlan = PhoneAgentPlanner.plan(phoneGoal)
-                                                                                 if (!PhoneAgentPlanner.shouldCreateTask(true, phonePlan)) {
-                                                                                     app.nestro.agent.AgentToolResult(false, error = "当前目标不需要 Phone Agent 后台设备任务，未创建任务。")
-                                                                                 } else {
-                                                                                     val dispatched = appRuntime.phoneAgentTaskService.createAndScheduleIfAuthorized(
-                                                                                         projectId,
-                                                                                         conversationId,
-                                                                                         phonePlan
-                                                                                     )
-                                                                                     val created = dispatched.task
-                                                                                     app.nestro.agent.AgentToolResult(
-                                                                                         true,
-                                                                                         output = if (dispatched.gate == app.nestro.phone.PhoneAgentDispatchGate.READY) {
-                                                                                             "已创建并加入后台队列的 Phone Agent 任务（${created.id}），当前状态：${created.status}。"
-                                                                                         } else {
-                                                                                             "已创建 Phone Agent 任务（${created.id}），暂未加入队列。${dispatched.gate.guidance()}"
-                                                                                         }
-                                                                                     )
-                                                                                 }
-                                                                             }
-                                                                         },
-                                                                         onPartialAnswer = {}
-                                                                     )
-                                                                     execution.finalization.finalText
-                                                                 }
-                                                             }
-                                                         }
-
-                                                         try {
-                                                         val result = runCatchingCancellable {
-                                                             appRuntime.workflowExecutionCoordinator.execute(
-                                                                 workflow = workflow,
-                                                                 input = input,
-                                                                 taskId = effectiveWorkflowTaskId,
-                                                                 projectId = projectId,
-                                                                 conversationId = conversationId,
-                                                                 invokeModel = { step, stepPrompt ->
-                                                                     invokeWorkflowStep(step, stepPrompt)
-                                                                 },
-                                                                 invokeModelWithTools = { step, stepPrompt, discovery ->
-                                                                     invokeWorkflowStep(step, stepPrompt, discovery)
-                                                                 },
-                                                                 onStep = { index, step ->
-                                                                     if (stopRequested) throw IllegalStateException("用户停止工作流")
-                                                                     workflowPauseGate?.await()
-                                                                     if (stopRequested) throw IllegalStateException("用户停止工作流")
-                                                                     workflowRunStatus = if (workflowPaused) "已暂停，等待继续…" else "执行第 ${index}/${workflow.steps.count { it.enabled }} 步：${step.title}"
-                                                                 },
-                                                                 requestApproval = { step, previousOutput ->
-                                                                     when (appRuntime.agentApprovalCoordinator.authorize(
-                                                                         effectiveWorkflowTaskId,
-                                                                         "workflow.${step.id}",
-                                                                         "工作流步骤需要授权：${step.title}\n执行要求：${step.instruction.take(2_000)}\n前序结果：${previousOutput.take(1_000)}"
-                                                                     )) {
-                                                                         app.nestro.agent.AgentApprovalDecision.AUTHORIZE_ONCE,
-                                                                         app.nestro.agent.AgentApprovalDecision.AUTHORIZE_TASK -> true
-                                                                         app.nestro.agent.AgentApprovalDecision.REJECT -> false
-                                                                         null -> throw app.nestro.agent.AgentApprovalPendingException(
-                                                                             "工作流步骤等待用户审批：${step.title}"
-                                                                         )
-                                                                     }
-                                                                 },
-                                                                 toolCatalog = appRuntime.agentToolCatalog
-                                                             )
-                                                         }
-                                                         val approvalTaskState = appRuntime.agentTaskCoordinator.state(effectiveWorkflowTaskId)
-                                                         val waitingForApproval = approvalTaskState?.status in setOf(
-                                                             app.nestro.agent.AgentTaskStatus.WAITING_FOR_USER,
-                                                             app.nestro.agent.AgentTaskStatus.WAITING_FOR_TASK,
-                                                             app.nestro.agent.AgentTaskStatus.PAUSED
-                                                         )
-                                                         val assistantText = when {
-                                                             stopRequested -> "工作流已停止。"
-                                                             waitingForApproval -> "工作流已保存当前检查点，正在等待用户审批或任务恢复。"
-                                                             result.isSuccess -> {
-                                                                 val completed = result.getOrThrow()
-                                                                 "工作流「${workflow.name}」已完成（${completed.completedSteps} 步成功）。\n" +
-                                                                     completed.stepRuns.joinToString("\n") { run ->
-                                                                         "${if (run.status == "success") "✓" else "⚠"} ${run.title} · ${run.attempts} 次尝试"
-                                                                     } + "\n\n" + completed.output
-                                                             }
-                                                             else -> "工作流执行失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
-                                                         }
-                                                         if (!waitingForApproval) {
-                                                             appRuntime.agentApprovalCoordinator.endScopeAndAudit(effectiveWorkflowTaskId, if (stopRequested) "CANCELLED" else "CLOSED")
-                                                         }
-                                                         val runRecord = WorkflowRunRecord(
-                                                             workflowId = workflow.id,
-                                                             workflowName = workflow.name,
-                                                             input = input,
-                                                             startedAt = startedAt,
-                                                             status = when {
-                                                                 stopRequested -> "stopped"
-                                                                 waitingForApproval -> "waiting"
-                                                                 result.isSuccess -> "success"
-                                                                 else -> "failed"
-                                                             },
-                                                             output = assistantText.take(20000),
-                                                             stepRuns = result.getOrNull()?.stepRuns
-                                                                 ?: (result.exceptionOrNull() as? WorkflowExecutionException)?.stepRuns
-                                                                 ?: emptyList(),
-                                                             projectId = projectId
-                                                         )
-                                                         workflowHistory = (
-                                                             listOf(runRecord) +
-                                                                 workflowHistory.filter { it.projectId == projectId }.take(49) +
-                                                                 workflowHistory.filterNot { it.projectId == projectId }
-                                                             ).take(200)
-                                                         prefs.edit().putString("workflow_runs_v1", WorkflowRunHistoryCodec.encode(workflowHistory)).apply()
-                                                         val completed = runHistory + ChatMessage(UUID.randomUUID().toString(), "assistant", assistantText)
-                                                         conversations = ConversationPreferencesStore.saveConversationMessages(prefs, conversationId, completed, projectId, conversations)
-                                                         if (activeConversationId == conversationId) messages = completed
-                                                         workflowRunStatus = when {
-                                                             stopRequested -> "工作流已停止。"
-                                                             waitingForApproval -> assistantText
-                                                             result.isSuccess -> "工作流已完成，结果已写入当前对话。"
-                                                             else -> assistantText
-                                                         }
-                                                         workflowPauseGate?.complete(Unit)
-                                                         workflowPauseGate = null
-                                                         workflowPaused = false
-                                                         runningWorkflowId = ""
-                                                         busy = false
-                                                         stopRequested = false
-                                                         if (result.isSuccess) {
-                                                             workflowInputDraft = ""
-                                                             prefs.edit()
-                                                                 .remove("workflow_task_id_v1")
-                                                                 .remove("workflow_task_workflow_id_v1")
-                                                                 .remove("workflow_resume_input_v1")
-                                                                 .remove("workflow_resume_definition_v1")
-                                                                 .apply()
-                                                         }
-                                                         page = "home"
-                                                         } finally {
-                                                             workflowPauseGate?.complete(Unit)
-                                                             workflowPauseGate = null
-                                                             workflowPaused = false
-                                                             runningWorkflowId = ""
-                                                             busy = false
-                                                             stopRequested = false
-                                                         }
-                                                     }
-                                                 }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
-                                                     Text(
-                                                         when {
-                                                             runningWorkflowId == workflow.id -> "执行中…"
-                                                             workflowTaskBusy -> "任务正在执行/排程"
-                                                             canResumeSavedWorkflow -> "继续未完成工作流"
-                                                             else -> "运行工作流"
-                                                         }
-                                                     )
-                                                 }
-                                                 if (hasPendingSavedWorkflow) {
-                                                     TextButton(onClick = {
-                                                         scope.launch {
-                                                             val result = withContext(Dispatchers.IO) {
-                                                                 runCatching {
-                                                                     appRuntime.agentTaskCoordinator.cancel(savedWorkflowTaskIdForCard)
-                                                                     appRuntime.agentApprovalCoordinator.endScopeAndAudit(savedWorkflowTaskIdForCard, "CANCELLED")
-                                                                 }
-                                                             }
-                                                             if (result.isSuccess) {
-                                                                 prefs.edit()
-                                                                     .remove("workflow_task_id_v1")
-                                                                     .remove("workflow_task_workflow_id_v1")
-                                                                     .remove("workflow_resume_input_v1")
-                                                                     .remove("workflow_resume_definition_v1")
-                                                                     .apply()
-                                                                 workflowInputDraft = ""
-                                                                 savedWorkflowTaskState = null
-                                                                 workflowRunStatus = "未完成工作流已取消。"
-                                                             } else {
-                                                                 workflowRunStatus = "取消工作流失败：" + (result.exceptionOrNull()?.message ?: "未知错误")
-                                                             }
-                                                         }
-                                                     }) { Text("取消待恢复任务", color = ColorStop) }
-                                                 }
-                                                 TextButton(onClick = {
-                                                     if (!canWriteProjectResource(ProjectResourceKind.WORKFLOW, workflow.id)) return@TextButton
-                                                      editingWorkflowId = workflow.id
-                                                     workflowDraftName = workflow.name
-                                                     workflowDraftDescription = workflow.description
-                                                     workflowDraftSteps = workflow.steps.toList()
-                                                     showWorkflowDialog = true
-                                                 }) { Text("编辑", color = Mint) }
-                                                 TextButton(onClick = {
-                                                     if (!canWriteProjectResource(ProjectResourceKind.WORKFLOW, workflow.id)) return@TextButton
-                                                      workflows = workflows.filterNot { it.id == workflow.id }
-                                                     val remainingWorkflowScopes = ProjectResourceScopeStore.removeResourceScope(
-                                                         projectResourceScopes, ProjectResourceKind.WORKFLOW, workflow.id
-                                                     )
-                                                     check(prefs.edit().putString("workflows_v1", WorkflowDefinitionCodec.encode(workflows))
-                                                         .putString("project_resource_scopes_v1", ProjectResourceScopeStore.encode(remainingWorkflowScopes))
-                                                         .commit()) { "工作流及项目范围删除失败" }
-                                                     projectResourceScopes = remainingWorkflowScopes
-                                                 }) { Text("删除", color = ColorStop) }
-                                             }
-                                         }
-                                     }
-                                 }
-                                 val activeWorkflowHistory = workflowHistory.filter { it.projectId == activeProjectId }
-                                 if (activeWorkflowHistory.isNotEmpty()) {
-                                     Text("最近运行记录", color = Ink, style = NestroTypeScale.rowTitle)
-                                     activeWorkflowHistory.take(5).forEach { record ->
-                                         Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                 Text(record.workflowName, color = Ink)
-                                                 Text(
-                                                     "${when (record.status) { "success" -> "成功"; "stopped" -> "已停止"; else -> "失败" }} · ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(record.startedAt))}",
-                                                     color = Muted,
-                                                     style = NestroTypeScale.secondary
-                                                 )
-                                                 Text(record.input.take(100), color = Muted, style = NestroTypeScale.secondary)
-                                                 record.stepRuns.take(5).forEach { stepRun ->
-                                                     Text(
-                                                         "${when (stepRun.status) { "success" -> "✓"; "skipped" -> "↷"; else -> "!" }} ${stepRun.title} · ${stepRun.attempts} 次尝试 · ${stepRun.iterations} 轮",
-                                                         color = Muted,
-                                                         style = NestroTypeScale.secondary
-                                                     )
-                                                 }
-                                             }
-                                         }
-                                     }
-                                 }
-                                 Button(onClick = {
-                                     editingWorkflowId = ""
-                                     workflowDraftName = ""
-                                     workflowDraftDescription = ""
-                                     workflowDraftSteps = listOf(
-                                         WorkflowStep(kind = WorkflowStepKind.PROMPT, title = "分析需求", instruction = "拆解用户目标，列出关键事实、约束和待解决问题。"),
-                                         WorkflowStep(kind = WorkflowStepKind.PROMPT, title = "形成结果", instruction = "根据上一步分析，形成可直接交付的结果，并检查完整性。")
-                                     )
-                                     showWorkflowDialog = true
-                                 }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("＋ 新建工作流") }
-                             }
-                         }
                          "experts" -> {
-                            Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Agent 与群聊", color = Ink, style = NestroTypeScale.pageTitle)
+                            val expertsScrollState = rememberPreservedScrollState("experts")
+                            Column(Modifier.weight(1f).fillMaxWidth().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(expertsScrollState), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                                TextButton(onClick = goBack) { Text("‹ 返回", color = Mint) }
+                                Text("Agent 与群聊", color = Ink, style = NestroTypeScale.screenTitle)
                                 Text("单个 Agent 可以独立聊天；群聊由多个 Agent 组成，可以在群聊上下文中协作。", color = Muted)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = { importExpertLauncher.launch(arrayOf("application/json", "text/plain")) }) { Text("导入 Agent") }
@@ -4139,7 +3597,7 @@ fun NestroApp(initialPage: String = "home") {
                                 if (expertExportStatus.isNotBlank()) Text(expertExportStatus, color = Muted, style = NestroTypeScale.secondary)
 
                                 experts.filter { !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.EXPERT, it, activeProjectId, readableProjectIds) }.sortedWith(compareBy<String> { expertProfiles[it]?.group ?: "默认" }.thenBy { experts.indexOf(it) }).forEach { name ->
-                                    Surface(color = if (selectedExpert == name) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(color = Card, shape = RoundedCornerShape(12.dp), shadowElevation = if (selectedExpert == name) 3.dp else 1.dp, modifier = Modifier.fillMaxWidth()) {
                                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Checkbox(
                                                 checked = name in manualExpertSelection,
@@ -4156,7 +3614,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 openExpertChat(name)
                                             }) {
                                                 Text("${expertProfiles[name]?.avatar ?: "✦"}  $name", color = if (selectedExpert == name) Mint else Ink, style = NestroTypeScale.rowTitle)
-                                                Text("分组：${expertProfiles[name]?.group ?: "默认"} · ${if (expertProfiles[name]?.enabled == false) "已停用" else "已启用"}", color = Muted, style = NestroTypeScale.groupLabel)
+                                                Text("分组：${expertProfiles[name]?.group ?: "默认"}" + if (expertProfiles[name]?.enabled == false) " · 已停用" else "", color = Muted, style = NestroTypeScale.groupLabel)
                                                 expertProfiles[name]?.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Muted, style = NestroTypeScale.secondary) }
                                                 val expertIsGlobal = projectResourceScopes[ProjectResourceScopeStore.resourceKey(ProjectResourceKind.EXPERT, name)]?.contains("*") ?: true
                                                 TextButton(onClick = { updateProjectResourceScope(ProjectResourceKind.EXPERT, name, expertIsGlobal.not()) }) {
@@ -4167,11 +3625,11 @@ fun NestroApp(initialPage: String = "home") {
                                             // 第十轮第 3 项：每个 Agent 都有自己的资料页（与主助手同构）。
                                             TextButton(onClick = { openProfile(name) }) { Text("资料", color = Mint) }
                                             TextButton(onClick = {
-                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
+                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) { expertImportStatus = "当前项目没有这个 Agent 的写入权限，不能修改。"; return@TextButton }
                                                 editingExpertName = name
                                                 expertDraft = name
                                                 expertPromptDraft = expertPrompts[name].orEmpty()
-                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
+                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) { expertImportStatus = "当前项目没有这个 Agent 的写入权限，不能修改。"; return@TextButton }
                                                 val profile = expertProfiles[name] ?: ExpertProfile()
                                                 expertGroupDraft = profile.group
                                                 expertAvatarDraft = profile.avatar
@@ -4189,7 +3647,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 showExpertDialog = true
                                             }) { Text("编辑", color = Mint) }
                                             TextButton(onClick = {
-                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
+                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) { expertImportStatus = "当前项目没有这个 Agent 的写入权限，不能修改。"; return@TextButton }
                                                 val profile = expertProfiles[name] ?: ExpertProfile()
                                                 expertProfiles = expertProfiles + (name to profile.copy(enabled = !profile.enabled))
                                                 prefs.edit().putString("expert_profiles_v1", ExpertProfileCodec.encode(expertProfiles)).apply()
@@ -4199,7 +3657,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 }
                                             }) { Text(if (expertProfiles[name]?.enabled == false) "启用" else "停用", color = if (expertProfiles[name]?.enabled == false) Mint else Muted) }
                                             TextButton(onClick = {
-                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
+                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) { expertImportStatus = "当前项目没有这个 Agent 的写入权限，不能修改。"; return@TextButton }
                                                  val index = experts.indexOf(name)
                                                 if (index > 0) {
                                                     val reordered = experts.toMutableList()
@@ -4210,7 +3668,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 }
                                             }) { Text("↑", color = Mint) }
                                             TextButton(onClick = {
-                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
+                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) { expertImportStatus = "当前项目没有这个 Agent 的写入权限，不能修改。"; return@TextButton }
                                                 val index = experts.indexOf(name)
                                                 if (index >= 0 && index < experts.lastIndex) {
                                                     val reordered = experts.toMutableList()
@@ -4227,8 +3685,8 @@ fun NestroApp(initialPage: String = "home") {
                                              exportExpertLauncher.launch("$safeName.nestro-expert.json")
                                          }) { Text("导出", color = Mint) }
                                          TextButton(onClick = {
-                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) return@TextButton
-                                                 if (!canWriteExpertDependents(name)) return@TextButton
+                                                if (!canWriteProjectResource(ProjectResourceKind.EXPERT, name)) { expertImportStatus = "当前项目没有这个 Agent 的写入权限，不能修改。"; return@TextButton }
+                                                 if (!canWriteExpertDependents(name)) { expertImportStatus = "有 Agent 或群聊正在使用它，不能删除。"; return@TextButton }
                                                  experts = experts - name
                                                 expertPrompts = expertPrompts - name
                                                 expertProfiles = expertProfiles - name
@@ -4319,7 +3777,7 @@ fun NestroApp(initialPage: String = "home") {
                                 if (teamImportStatus.isNotBlank()) Text(teamImportStatus, color = Muted, style = NestroTypeScale.secondary)
                                 if (teamExportStatus.isNotBlank()) Text(teamExportStatus, color = Muted, style = NestroTypeScale.secondary)
                                 expertTeams.filter { !projectResourceScopesReadOnly && ProjectResourceScopeStore.isTeamVisibleFromProjects(projectResourceScopes, it.id, it.members, activeProjectId, readableProjectIds) }.forEach { team ->
-                                    Surface(color = if (team.id == selectedTeamId) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(color = Card, shape = RoundedCornerShape(12.dp), shadowElevation = if (team.id == selectedTeamId) 3.dp else 1.dp, modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(team.name, color = if (team.id == selectedTeamId) Mint else Ink, style = NestroTypeScale.rowTitle)
                                             Text(team.description, color = Muted, style = NestroTypeScale.secondary)
@@ -4342,7 +3800,7 @@ fun NestroApp(initialPage: String = "home") {
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Button(onClick = { openExpertTeamChat(team.id, team.name) }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) { Text("进入群聊") }
                                                 TextButton(onClick = {
-                                                    if (!canWriteProjectResource(ProjectResourceKind.TEAM, team.id)) return@TextButton
+                                                    if (!canWriteProjectResource(ProjectResourceKind.TEAM, team.id)) { expertImportStatus = "当前项目没有这个群聊的写入权限，不能修改。"; return@TextButton }
                                                     editingTeamId = team.id
                                                     teamDraftName = team.name
                                                     teamDraftDescription = team.description
@@ -4369,9 +3827,11 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         "settings" -> {
                             // 第三轮第 5 项（效果图 14）：设置页走卡片语言——浅灰底＋白色大圆角卡片。
-                            Column(Modifier.weight(1f).fillMaxWidth().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                                Text("设置", color = Ink, style = NestroTypeScale.screenTitle)
-                                Text("免注册、本地优先。模型 API 由你自行配置；不需要 Nestro 账号。", color = Muted, style = NestroTypeScale.secondary)
+                            val settingsScrollState = rememberPreservedScrollState("settings:${settingsDetail ?: "root"}")
+                            Column(Modifier.weight(1f).fillMaxWidth().background(Card2).verticalScroll(settingsScrollState).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                                if (settingsDetail == null) {
+                                    Text("设置", color = Ink, style = NestroTypeScale.screenTitle)
+                                }
                                 // 第十轮第 3 项：设置是唯一的全局总目录——吸收原「工具与扩展」页 15 条
                                 // 与资料页搬出的 12 行，按意思分八组；工具目录页已退役，
                                 // 资料页只剩单 Agent 项。手机控制/记忆与备份/外观/关于在本页展开第二层。
@@ -4380,7 +3840,6 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                                 when (settingsDetail) {
                                     null -> {
-                                        val activeUsage = modelUsage[activeModelProfileId]
                                         val connectedMcpCount = remember(page) {
                                             appRuntime.mcpToolCenterRepository.listServers().count { it.enabled }
                                         }
@@ -4389,20 +3848,18 @@ fun NestroApp(initialPage: String = "home") {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Psychology,
                                                 "模型",
-                                                when {
-                                                    config.model.isBlank() -> "还没配置模型"
-                                                    activeUsage != null && activeUsage.requests > 0 ->
-                                                        "${config.model} · 已请求 ${activeUsage.requests} 次"
-                                                    else -> config.model
-                                                }
-                                            ) { page = "models" }
+                                                if (config.model.isBlank()) "还没配置模型" else config.model
+                                            ) {
+                                                pendingModelManagerKeyPage = null
+                                                page = "models"
+                                            }
                                         }
                                         SettingsGroupLabel("连接与扩展")
                                         SettingsGroupCard {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Extension,
                                                 "MCP",
-                                                if (connectedMcpCount > 0) "已连接 $connectedMcpCount 个" else "尚未连接"
+                                                if (connectedMcpCount > 0) "已启用 $connectedMcpCount 个" else "尚未连接"
                                             ) { page = "mcp" }
                                             SettingsGroupDivider()
                                             SettingsGroupRow(
@@ -4430,18 +3887,6 @@ fun NestroApp(initialPage: String = "home") {
                                                 "技能",
                                                 "${skills.size} 个"
                                             ) { page = "skills" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Schedule,
-                                                "自动化",
-                                                "${workflows.size} 个"
-                                            ) { page = "workflows" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Check,
-                                                "任务中心",
-                                                null
-                                            ) { page = "tasks" }
                                         }
                                         SettingsGroupLabel("数据")
                                         SettingsGroupCard {
@@ -4462,62 +3907,6 @@ fun NestroApp(initialPage: String = "home") {
                                                 "生成的文件",
                                                 null
                                             ) { page = "artifacts" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.GridView,
-                                                "项目空间",
-                                                null
-                                            ) { page = "spaces" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.History,
-                                                "最近对话",
-                                                null
-                                            ) { page = "conversations" }
-                                        }
-                                        SettingsGroupLabel("设备")
-                                        SettingsGroupCard {
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Computer,
-                                                "手机控制",
-                                                when {
-                                                    helperBinder != null -> "已配对"
-                                                    pairingSnapshot.paired -> "已配对（未连接）"
-                                                    else -> "未配对"
-                                                }
-                                            ) { settingsDetail = "phone" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Monitor,
-                                                "电脑（虚拟屏）",
-                                                null
-                                            ) { page = "phone-agent" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Call,
-                                                "电话与语音",
-                                                "AI 语音通话"
-                                            ) { page = "voice" }
-                                        }
-                                        SettingsGroupLabel("创作与开发")
-                                        SettingsGroupCard {
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Movie,
-                                                "媒体工作区",
-                                                null
-                                            ) { page = "media-editor" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Edit,
-                                                "代码工作区",
-                                                null
-                                            ) { page = "coworkbench" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Storage,
-                                                "Git 工作区",
-                                                null
-                                            ) { page = "git" }
                                         }
                                         SettingsGroupLabel("外观")
                                         SettingsGroupCard {
@@ -4538,42 +3927,13 @@ fun NestroApp(initialPage: String = "home") {
                                             ) { settingsDetail = "about" }
                                         }
                                     }
-                                    "phone" -> {
-                                        SettingsGroupCard {
-                                            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text("系统默认助手", color = Ink, style = NestroTypeScale.rowTitle)
-                                                val assistantAvailable = app.nestro.phone.AndroidAssistantRoleSupport.isAvailable(context)
-                                                val assistantHeld = app.nestro.phone.AndroidAssistantRoleSupport.isHeld(context)
-                                                Text(
-                                                    when {
-                                                        assistantHeld -> "Nestro 已获得系统助手角色。具体唤起方式取决于 Android 版本和设备厂商。"
-                                                        assistantAvailable -> "可向 Android 请求系统助手角色；是否可用由系统角色管理器和设备厂商决定。"
-                                                        else -> "当前系统未开放系统助手角色，仍可通过 Nestro 应用内聊天入口使用。"
-                                                    },
-                                                    color = Muted, style = NestroTypeScale.secondary
-                                                )
-                                                Button(
-                                                    enabled = assistantAvailable && !assistantHeld,
-                                                    onClick = {
-                                                        val requestIntent = app.nestro.phone.AndroidAssistantRoleSupport.createRequestIntent(context)
-                                                        if (requestIntent != null) assistantRoleLauncher.launch(requestIntent)
-                                                        else status = "当前设备不支持申请系统助手角色，或 Nestro 已经是默认助手。"
-                                                    },
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
-                                                ) { Text(if (assistantHeld) "已设为系统助手" else "设为系统默认助手") }
-                                            }
-                                        }
-                                        Button(onClick = { settingsDetail = null; page = "phone-agent" }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
-                                            Text("打开虚拟屏控制")
-                                        }
-                                    }
                                     "backup" -> {
+                                        Text("记忆与备份", color = Ink, style = NestroTypeScale.screenTitle)
                                         Text("本地备份可迁移会话与 Agent 配置。API Key 由当前设备的 Android Keystore 保护，不会写入备份。", color = Muted, style = NestroTypeScale.secondary)
                                         SettingsGroupCard {
                                             Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 Text("本地数据备份", color = Ink, style = NestroTypeScale.rowTitle)
-                                                Text("包含本机完整会话与消息、项目空间、知识库文档索引与文本片段、全局及项目记忆、模型配置元数据、Agent/群聊、技能、工作流和 Phone Agent 记录。API Key 不进入备份，迁移设备后需重新配置。备份带完整性校验，请保存到安全位置。", color = Muted, style = NestroTypeScale.body)
+                                                Text("包含本机完整会话与消息、项目、知识库文档索引与文本片段、全局及项目记忆、模型配置元数据、Agent/群聊、技能、工作流和 Phone Agent 记录。API Key 不进入备份，迁移设备后需重新配置。备份带完整性校验，请保存到安全位置。", color = Muted, style = NestroTypeScale.body)
                                                 Button(onClick = {
                                                     val name = "Nestro-backup-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
                                                     exportBackupLauncher.launch(name)
@@ -4583,7 +3943,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.fillMaxWidth()) {
                                                     Text("从备份恢复")
                                                 }
-                                                Text(backupStatus, color = if (backupStatus.startsWith("恢复失败") || backupStatus.startsWith("导出失败")) ColorStop else Muted, style = NestroTypeScale.secondary)
+                                                if (backupStatus.isNotBlank()) Text(backupStatus, color = if (backupStatus.startsWith("恢复失败") || backupStatus.startsWith("导出失败")) ColorStop else Muted, style = NestroTypeScale.secondary)
                                             }
                                         }
                                         // 真机回归第 2 轮：自动备份是软件级的，开关从资料页搬到这里（全自动，默认开）。
@@ -4611,9 +3971,9 @@ fun NestroApp(initialPage: String = "home") {
                                         TextButton(onClick = { settingsDetail = null; page = "memory" }) { Text("查看它记住了什么", color = Mint) }
                                     }
                                     "appearance" -> {
+                                        Text("外观", color = Ink, style = NestroTypeScale.screenTitle)
                                         SettingsGroupCard {
                                         Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text("外观", color = Ink, style = NestroTypeScale.rowTitle)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 FilterChip(
                                                     selected = appearanceMode == "system",
@@ -4672,133 +4032,6 @@ fun NestroApp(initialPage: String = "home") {
                                                 }.onFailure { status = "没有可写信的邮件应用" }
                                             }
                                         )
-                                    }
-                                }
-                            }
-                        }
-                        "conversations" -> {
-                            Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("对话历史", color = Ink, style = NestroTypeScale.pageTitle)
-                                OutlinedTextField(
-                                    value = conversationSearch, onValueChange = { conversationSearch = it },
-                                    modifier = Modifier.fillMaxWidth(), singleLine = true,
-                                    label = { Text("搜索会话标题与内容") }
-                                )
-                                Button(onClick = {
-                                    val id = UUID.randomUUID().toString()
-                                    val record = ConversationRecord(id, "新对话", System.currentTimeMillis(), emptyList(), activeProjectId)
-                                    conversations = listOf(record) + conversations
-                                    activeConversationId = id
-                                    applyConversationContext(id, activeProjectId)
-                                    messages = emptyList()
-                                    prefs.edit().putString("active_conversation_id", id).putString("active_project_id", activeProjectId).remove("selected_team_id").apply()
-                                    ConversationPreferencesStore.saveConversationList(prefs, conversations)
-                                    page = "home"
-                                }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg), modifier = Modifier.fillMaxWidth()) {
-                                    Text("＋ 新建对话")
-                                }
-                                LazyColumn(
-                                    state = conversationHistoryListState,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    items(conversationPageItems, key = { it.id }) { record ->
-                                        Surface(color = if (record.id == activeConversationId) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Column(Modifier.weight(1f).clickable {
-                                                    scope.launch {
-                                                        val loadedMessages = appRuntime.conversationPersistenceService.loadMessages(record.id)
-                                                            ?: conversations.firstOrNull { it.id == record.id }?.messages.orEmpty()
-                                                        activeConversationId = record.id
-                                                        activeProjectId = record.projectId
-                                                        applyConversationContext(record.id, record.projectId)
-                                                        messages = loadedMessages
-                                                        conversations = conversations.map { item ->
-                                                            if (item.id == record.id) item.copy(messages = loadedMessages, messagesLoaded = true) else item
-                                                        }
-                                                        conversations.firstOrNull { it.id == record.id }?.let { persistedConversationVersions[record.id] = it.hashCode() }
-                                                        prefs.edit().putString("active_conversation_id", record.id).putString("active_project_id", record.projectId)
-                                                            .putString("selected_team_id", selectedTeamId).apply()
-                                                        page = "home"
-                                                    }
-                                                }) {
-                                                    Text(record.title, color = if (record.id == activeConversationId) Mint else Ink)
-                                                    Text(record.lastMessagePreview.take(72).ifBlank { "空白对话" }, color = Muted, style = NestroTypeScale.secondary)
-                                                    Text("${record.messageCount} 条消息", color = Muted, style = NestroTypeScale.groupLabel)
-                                                }
-                                                TextButton(onClick = {
-                                                    renameConversationId = record.id
-                                                    renameConversationDraft = record.title
-                                                    showRenameConversation = true
-                                                }) { Text("重命名", color = Mint) }
-                                                TextButton(onClick = {
-                                                    scope.launch {
-                                                        if (!canDeleteConversation(record.id, activeRequestConversationId, busy)) {
-                                                            status = "该会话正在生成，请先停止生成后再删除"
-                                                            return@launch
-                                                        }
-                                                        val remaining = conversations.filterNot { it.id == record.id }
-                                                        if (activeConversationId == record.id) {
-                                                            val next = remaining.firstOrNull { it.projectId == record.projectId }
-                                                                ?: ConversationRecord(UUID.randomUUID().toString(), "新对话", System.currentTimeMillis(), emptyList(), record.projectId)
-                                                            conversations = if (remaining.any { it.id == next.id }) remaining else listOf(next) + remaining
-                                                            activeConversationId = next.id
-                                                            activeProjectId = record.projectId
-                                                            applyConversationContext(next.id, record.projectId)
-                                                            val nextMessages = if (databaseReady && remaining.any { it.id == next.id }) {
-                                                                withContext(Dispatchers.IO) {
-                                                                    appRuntime.conversationPersistenceService.loadMessages(next.id).orEmpty()
-                                                                }
-                                                            } else next.messages
-                                                            messages = nextMessages
-                                                            conversations = conversations.map { item ->
-                                                                if (item.id == next.id) item.copy(messages = nextMessages, messagesLoaded = true) else item
-                                                            }
-                                                            if (remaining.any { it.id == next.id }) {
-                                                                conversations.firstOrNull { it.id == next.id }?.let { persistedConversationVersions[next.id] = it.hashCode() }
-                                                            }
-                                                            prefs.edit().putString("active_conversation_id", next.id).putString("active_project_id", record.projectId)
-                                                                .putString("selected_team_id", selectedTeamId).apply()
-                                                        } else {
-                                                            conversations = remaining
-                                                        }
-                                                        ConversationPreferencesStore.saveConversationList(prefs, conversations)
-                                                        conversationPageItems = conversationPageItems.filterNot { it.id == record.id }
-                                                        conversationPageRefreshKey++
-                                                    }
-                                                }) { Text("删除", color = ColorStop) }
-                                            }
-                                        }
-                                    }
-                                    if (conversationPageLoading) {
-                                        item { Text("正在加载会话…", color = Muted, modifier = Modifier.padding(12.dp)) }
-                                    }
-                                    if (conversationPageHasMore) {
-                                        item {
-                                            TextButton(
-                                                enabled = !conversationPageLoading,
-                                                onClick = {
-                                                    scope.launch {
-                                                        conversationPageLoading = true
-                                                        val nextPage = withContext(Dispatchers.IO) {
-                                                            appRuntime.conversationPersistenceService.loadConversationPage(
-                                                                projectId = activeProjectId,
-                                                                query = conversationSearch.trim().take(120),
-                                                                limit = 30,
-                                                                offset = conversationPageItems.size,
-                                                                archivedIds = archivedConversationIds.toList()
-                                                            )
-                                                        }
-                                                        val existingIds = conversationPageItems.mapTo(mutableSetOf()) { it.id }
-                                                        conversationPageItems = conversationPageItems + nextPage.filterNot { it.id in existingIds }
-                                                        conversationPageHasMore = nextPage.size == 30
-                                                        conversationPageLoading = false
-                                                    }
-                                                }
-                                            ) { Text("加载更多会话") }
-                                        }
-                                    }
-                                    if (conversationPageItems.isEmpty() && !conversationPageLoading) {
-                                        item { Text("暂无匹配的对话", color = Muted, modifier = Modifier.padding(12.dp)) }
                                     }
                                 }
                             }
@@ -4961,9 +4194,13 @@ fun NestroApp(initialPage: String = "home") {
                             // 第五轮补充六：记忆分两层——手动指令（无来源会话）与自动总结（有来源会话）；存储本就以 sourceConversationId 区分。
                             val manualMemories = automaticMemories.filter { it.sourceConversationId.isBlank() }
                             val autoMemories = automaticMemories.filter { it.sourceConversationId.isNotBlank() }
-                            Column(Modifier.fillMaxSize().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("指令设定", color = Ink, style = NestroTypeScale.pageTitle)
-                                Text("你亲手定的规矩、人设类指令：所有会话都会参考；随时改、随时清。自动总结的记忆在下面一层。", color = Muted)
+                            val memoryScrollState = rememberPreservedScrollState("memory", contentReady = memoriesLoaded)
+                            Column(Modifier.fillMaxSize().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(memoryScrollState), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                                TextButton(onClick = goBack) { Text("‹ 返回", color = Mint) }
+                                Text("指令设定", color = Ink, style = NestroTypeScale.screenTitle)
+                                SettingsGroupCard {
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("你亲手定的规矩、人设类指令：所有会话都会参考；随时改、随时清。自动总结的记忆在下面一层。", color = Muted, style = NestroTypeScale.secondary)
                                 OutlinedTextField(
                                     value = memoryDraft, onValueChange = { memoryDraft = it },
                                     modifier = Modifier.fillMaxWidth(),
@@ -4986,7 +4223,11 @@ fun NestroApp(initialPage: String = "home") {
                                     },
                                     enabled = globalMemory.isNotBlank() || memoryDraft.isNotBlank()
                                 ) { Text("清空指令设定", color = ColorStop) }
-                                Text("本项目指令 · 手动添加", color = Ink, style = NestroTypeScale.rowTitle)
+                                    }
+                                }
+                                SettingsGroupLabel("本项目指令 · 手动添加")
+                                SettingsGroupCard {
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedTextField(
                                     value = manualMemoryDraft,
                                     onValueChange = { manualMemoryDraft = it },
@@ -5050,12 +4291,14 @@ fun NestroApp(initialPage: String = "home") {
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("添加到当前项目") }
+                                    }
+                                }
                                 // 第五轮补充六：手动指令列在指令设定这一层，与自动总结分开。
                                 if (manualMemories.isNotEmpty()) {
                                     Text("已添加的手动指令", color = Ink, style = NestroTypeScale.rowTitle)
                                     manualMemories.forEach { memory -> MemoryItemCard(memory) }
                                 }
-                                Text("聊天总结记忆", color = Ink, style = NestroTypeScale.pageTitle)
+                                Text("聊天总结记忆", color = Ink, style = NestroTypeScale.screenTitle)
                                 Text("从日常聊天里自动总结沉淀的记忆；每条都能查看、修改、删除。", color = Muted)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(
@@ -5067,6 +4310,8 @@ fun NestroApp(initialPage: String = "home") {
                                         enabled = automaticMemories.isNotEmpty()
                                     ) { Text("清空本项目", color = ColorStop) }
                                 }
+                                SettingsGroupCard {
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.weight(1f)) {
                                         Text("允许自动提取记忆", color = Ink)
@@ -5087,13 +4332,17 @@ fun NestroApp(initialPage: String = "home") {
                                     )
                                 }
                                 Text("自动记忆仅保存在本机。敏感内容会在本地进行基础规则预检，但规则无法保证识别所有敏感信息。", color = Muted, style = NestroTypeScale.secondary)
-                                Text("本地语义检索", color = Ink, style = NestroTypeScale.rowTitle)
+                                    }
+                                }
+                                SettingsGroupLabel("本地语义检索")
+                                SettingsGroupCard {
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Text(
                                     "可选下载 BGE-small-zh-v1.5 量化模型（下载文件限制 35 MB）到本机。安装后，向量在本机生成和缓存，不会单独上传；被召回的记忆文本会随聊天请求发送给当前配置的模型。不安装时仍可使用关键词检索。",
                                     color = Muted,
                                     style = NestroTypeScale.secondary
                                 )
-                                Row(
+                                if (!embeddingModelInstalled || embeddingModelInstalling) Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -5130,7 +4379,9 @@ fun NestroApp(initialPage: String = "home") {
                                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                     }
                                 }
-                                Text(embeddingModelStatus, color = Muted, style = NestroTypeScale.secondary)
+                                if (embeddingModelStatus.isNotBlank()) Text(embeddingModelStatus, color = Muted, style = NestroTypeScale.secondary)
+                                    }
+                                }
                                 // 第五轮补充六：本层只列自动总结的记忆；手动指令列在上一层。
                                 if (autoMemories.isEmpty()) {
                                     Text("当前项目还没有自动总结的记忆。明确表达长期偏好或项目约束后，系统会尝试从聊天里总结。", color = Muted, style = NestroTypeScale.secondary)
@@ -5167,375 +4418,49 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                             }
                         }
-                        "spaces" -> {
-                            Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("项目空间", color = Ink, style = NestroTypeScale.pageTitle)
-                                Text("每个空间拥有独立会话与项目指令。切换空间不会把其他项目的聊天记录注入当前请求。", color = Muted)
-                                if (projectStorageReadOnly) {
-                                    Text("项目空间数据校验失败：原始数据已保留，当前仅允许查看和切换默认空间。请先导出备份并修复数据。", color = ColorStop)
-                                }
-                                if (projectResourceScopesReadOnly) {
-                                    Text("Agent、群聊、技能和工作流的项目归属数据校验失败，已停止加载这些资源以防跨项目泄漏。请恢复有效备份后再使用。", color = ColorStop)
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Button(enabled = deletingProjectId.isBlank() && !projectStorageReadOnly, onClick = {
-                                        editingProjectId = ""
-                                        projectDraftName = ""
-                                        projectDraftInstructions = ""
-                                        showProjectDialog = true
-                                    }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
-                                        Text("＋ 创建项目")
-                                    }
-                                    OutlinedButton(enabled = deletingProjectId.isBlank(), onClick = {
-                                        importProjectPackageLauncher.launch(arrayOf("application/json", "application/octet-stream"))
-                                    }, modifier = Modifier.weight(1f)) { Text("导入项目包") }
-                                }
-                                if (projectPackageStatus.isNotBlank()) Text(projectPackageStatus, color = Muted, style = NestroTypeScale.secondary)
-                                val activeProjects = remember(projects, activeProjectId) {
-                                    projects.filter { it.archivedAt == 0L }
-                                        .sortedByDescending { prefs.getLong("project_last_opened_${it.id}", it.createdAt) }
-                                }
-                                val conversationCountByProject = remember(conversations) {
-                                    conversations.groupingBy { it.projectId }.eachCount()
-                                }
-                                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(activeProjects, key = { it.id }) { project ->
-                                        val count = conversationCountByProject[project.id] ?: 0
-                                        Surface(color = if (project.id == activeProjectId) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Column(Modifier.weight(1f).clickable(enabled = deletingProjectId.isBlank()) {
-                                                        scope.launch {
-                                                            activeProjectId = project.id
-                                                            readableProjectIds = readableSourcesFor(project.id)
-                                                            writableProjectIds = writableSourcesFor(project.id)
-                                                            automaticMemoryEnabled = ProjectMemorySettingsStore.isEnabled(prefs, project.id)
-                                                            if (!projectResourceScopesReadOnly &&
-                                                                !ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.EXPERT, selectedExpert, project.id, readableProjectIds)) {
-                                                                selectedExpert = "通用助手"
-                                                                prefs.edit().putString("selected_expert", selectedExpert).apply()
-                                                            }
-                                                            if (!projectResourceScopesReadOnly &&
-                                                                !ProjectResourceScopeStore.isTeamVisibleFromProjects(projectResourceScopes, selectedTeamId,
-                                                                    expertTeams.firstOrNull { it.id == selectedTeamId }?.members.orEmpty(), project.id, readableProjectIds)) {
-                                                                selectedTeamId = ""
-                                                                prefs.edit().putString("selected_team_id", "").apply()
-                                                            }
-                                                            if (!projectResourceScopesReadOnly &&
-                                                                !ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.SKILL, selectedSkill, project.id, readableProjectIds)) {
-                                                                selectedSkill = ""
-                                                            }
-                                                            prefs.edit().putString("active_project_id", project.id)
-                                                                .putLong("project_last_opened_${project.id}", System.currentTimeMillis())
-                                                                .putString("selected_team_id", selectedTeamId).apply()
-                                                            val target = conversations.firstOrNull { it.projectId == project.id }
-                                                            if (target == null) {
-                                                                val created = ConversationRecord(UUID.randomUUID().toString(), "新对话", System.currentTimeMillis(), emptyList(), project.id)
-                                                                conversations = listOf(created) + conversations
-                                                                ConversationPreferencesStore.saveConversationList(prefs, conversations)
-                                                                activeConversationId = created.id
-                                                                applyConversationContext(created.id, project.id)
-                                                                messages = emptyList()
-                                                            } else {
-                                                                activeConversationId = target.id
-                                                                applyConversationContext(target.id, project.id)
-                                                                val targetMessages = if (databaseReady) {
-                                                                    withContext(Dispatchers.IO) {
-                                                                        appRuntime.conversationPersistenceService.loadMessages(target.id).orEmpty()
-                                                                    }
-                                                                } else target.messages
-                                                                messages = targetMessages
-                                                                conversations = conversations.map { item ->
-                                                                    if (item.id == target.id) item.copy(messages = targetMessages, messagesLoaded = true) else item
-                                                                }
-                                                                conversations.firstOrNull { it.id == target.id }?.let { persistedConversationVersions[target.id] = it.hashCode() }
-                                                            }
-                                                            prefs.edit().putString("active_conversation_id", activeConversationId)
-                                                                .putString("selected_team_id", selectedTeamId).apply()
-                                                            page = "home"
-                                                        }
-                                                    }) {
-                                                        Text(project.name, color = if (project.id == activeProjectId) Mint else Ink, style = NestroTypeScale.rowTitle)
-                                                        Text("$count 个对话 · 点击切换", color = Muted, style = NestroTypeScale.secondary)
-                                                    }
-                                                    TextButton(enabled = deletingProjectId.isBlank() && !projectStorageReadOnly, onClick = {
-                                                        editingProjectId = project.id
-                                                        projectDraftName = project.name
-                                                        projectDraftInstructions = project.instructions
-                                                        showProjectDialog = true
-                                                    }) { Text("编辑", color = Mint) }
-                                                    TextButton(enabled = deletingProjectId.isBlank(), onClick = {
-                                                        projectPackageExportProjectId = project.id
-                                                        val safeName = project.name.replace(Regex("[^\\p{L}\\p{N}_-]"), "_").take(40).ifBlank { "project" }
-                                                        exportProjectPackageLauncher.launch(safeName + ".nestro-project.json")
-                                                    }) { Text("导出项目包", color = Mint) }
-                                                    TextButton(
-                                                        enabled = deletingProjectId.isBlank() && !projectStorageReadOnly && !projectResourceScopesReadOnly && projects.size < 100,
-                                                        onClick = {
-                                                            val baseName = "${project.name} 副本".take(40)
-                                                            val existingNames = projects.map { it.name.trim().lowercase() }.toSet()
-                                                            var copyName = baseName
-                                                            var suffix = 2
-                                                            while (copyName.trim().lowercase() in existingNames && suffix <= 100) {
-                                                                val tail = " 副本$suffix"
-                                                                copyName = project.name.take((40 - tail.length).coerceAtLeast(1)) + tail
-                                                                suffix++
-                                                            }
-                                                            val copyId = UUID.randomUUID().toString()
-                                                            scope.launch {
-                                                                val artifactCopy = runCatching {
-                                                                    withContext(Dispatchers.IO) {
-                                                                        ArtifactStore.duplicateProject(context, project.id, copyId)
-                                                                        MediaProjectStore.duplicateProject(context, project.id, copyId)
-                                                                    }
-                                                                }
-                                                                if (artifactCopy.isFailure) {
-                                                                    withContext(Dispatchers.IO) {
-                                                                        runCatching { ArtifactStore.deleteProject(context, copyId) }
-                                                                        runCatching { MediaProjectStore.deleteProject(context, copyId) }
-                                                                    }
-                                                                    status = "项目复制中止：项目产物或媒体素材复制失败，未创建新项目。"
-                                                                    return@launch
-                                                                }
-                                                                val copyAttempt = runCatching {
-                                                                    withContext(Dispatchers.IO) {
-                                                                        appRuntime.projectSpaceRepository.duplicate(
-                                                                            project.id, copyId, copyName, System.currentTimeMillis()
-                                                                        )
-                                                                    }
-                                                                }
-                                                                val copied = copyAttempt.getOrDefault(false)
-                                                                if (!copied) {
-                                                                    withContext(Dispatchers.IO) {
-                                                                        runCatching { ArtifactStore.deleteProject(context, copyId) }
-                                                                        runCatching { MediaProjectStore.deleteProject(context, copyId) }
-                                                                    }
-                                                                }
-                                                                if (copied) {
-                                                                    val originalScopes = projectResourceScopes
-                                                                    val finalizeCopy = runCatching {
-                                                                        val copiedScopes = ProjectResourceScopeStore.duplicateProjectScope(
-                                                                            originalScopes, project.id, copyId
-                                                                        )
-                                                                        ProjectResourceScopeStore.save(prefs, copiedScopes)
-                                                                        projectResourceScopes = copiedScopes
-                                                                        ProjectMemorySettingsStore.duplicateProject(prefs, project.id, copyId)
-                                                                        val restored = withContext(Dispatchers.IO) {
-                                                                            appRuntime.conversationPersistenceService.restore(prefs)
-                                                                        }
-                                                                        restored
-                                                                    }
-                                                                    finalizeCopy.onSuccess { restored ->
-                                                                        projects = restored.projects
-                                                                        conversations = restored.conversations
-                                                                        status = "已复制「${project.name}」及其会话、知识库、项目记忆和媒体素材。"
-                                                                    }.onFailure { error ->
-                                                                        withContext(Dispatchers.IO) {
-                                                                            runCatching { appRuntime.projectSpaceRepository.rollbackDuplicate(copyId) }
-                                                                            runCatching { ArtifactStore.deleteProject(context, copyId) }
-                                                                            runCatching { MediaProjectStore.deleteProject(context, copyId) }
-                                                                        }
-                                                                        runCatching { ProjectResourceScopeStore.save(prefs, originalScopes) }
-                                                                        projectResourceScopes = originalScopes
-                                                                        runCatching { ProjectMemorySettingsStore.removeProject(prefs, copyId) }
-                                                                        status = "项目复制后续保存失败，已执行回滚：" + (error.message ?: "未知错误")
-                                                                    }
-                                                                } else {
-                                                                    status = "复制失败：项目不存在、名称重复或项目空间数量已达上限。"
-                                                                }
-                                                            }
-                                                        }
-                                                    ) { Text("复制", color = Mint) }
-                                                    if (project.id != "default") {
-                                                        TextButton(
-                                                            enabled = deletingProjectId.isBlank() && !projectStorageReadOnly && ProjectSpaceRules.canArchive(project.id, activeProjectId),
-                                                            onClick = {
-                                                                val archivedAt = System.currentTimeMillis()
-                                                                projects = projects.map { if (it.id == project.id) it.copy(archivedAt = archivedAt) else it }
-                                                                ProjectPreferencesStore.saveProjects(prefs, projects)
-                                                                status = "项目已归档，原有会话、知识库、记忆和任务均保留；恢复后可继续使用。"
-                                                            }
-                                                        ) { Text("归档", color = Muted) }
-                                                        TextButton(
-                                                            enabled = deletingProjectId.isBlank() && !projectStorageReadOnly && !projectResourceScopesReadOnly,
-                                                            onClick = {
-                                                            if (projectStorageReadOnly || projectResourceScopesReadOnly) {
-                                                                status = "项目数据或资源范围校验失败，已锁定删除操作。"
-                                                            } else if (project.id == activeProjectId) {
-                                                                status = "当前空间正在使用，请先切换到其他空间再删除"
-                                                            } else if (!prefs.edit().putString("pending_project_delete_id", project.id).commit()) {
-                                                                status = "删除保护标记写入失败，未执行删除"
-                                                            } else {
-                                                                deletingProjectId = project.id
-                                                                scope.launch {
-                                                                    var projectConversationIds = emptySet<String>()
-                                                                    runCatching {
-                                                                        withContext(Dispatchers.IO) {
-                                                                            projectConversationIds = (conversations.filter { it.projectId == project.id }.map { it.id } +
-                                                                                appRuntime.projectSpaceRepository.conversationIds(project.id)).toSet()
-                                                                            val latestActiveProjectId = prefs.getString("active_project_id", activeProjectId) ?: activeProjectId
-                                                                            val hasDraft = projectConversationIds.any { id -> (prefs.getString("draft_$id", "") ?: "").isNotBlank() }
-                                                                            val hasLocalConversationData = conversations.any {
-                                                                                it.projectId == project.id && (it.messages.isNotEmpty() || it.title != "新对话")
-                                                                            }
-                                                                            check(ArtifactStore.deleteProjectIfEmpty(context, project.id)) {
-                                                                                "该空间还有项目产物或未登记文件，请先导出、清理后再删除项目"
-                                                                            }
-                                                                            check(!MediaProjectStore.hasProjectMedia(context, project.id)) {
-                                                                                "该空间还有媒体素材、时间线或导出文件，请先导出并清理媒体项目后再删除"
-                                                                            }
-                                                                            check(ProjectResourceScopeStore.resourcesOwnedOnlyByProject(projectResourceScopes, project.id).isEmpty()) {
-                                                                                "该空间仍有专属 Agent、群聊、技能或工作流，请先转为全局共享或删除这些资源"
-                                                                            }
-                                                                            val hasLinkedData = appRuntime.projectSpaceRepository.hasLinkedData(project.id)
-                                                                            val pendingRequest = runCatching { JSONObject(prefs.getString("chat_request_state_v1", "{}") ?: "{}") }.getOrNull()
-                                                                            check(!hasDraft) { "该空间还有未保存的对话草稿，请先处理草稿后再删除" }
-                                                                            check(!hasLocalConversationData) { "该空间还有尚未同步的会话内容，请等待保存完成后再删除" }
-                                                                            check(pendingRequest?.optString("status") != "running" || pendingRequest?.optString("project_id") != project.id) {
-                                                                                "该空间仍有正在执行的请求，请等待请求结束后再删除"
-                                                                            }
-                                                                            check(ProjectSpaceRules.canDelete(
-                                                                                project.id, latestActiveProjectId,
-                                                                                if (hasLinkedData) setOf(project.id) else emptySet()
-                                                                            )) { "默认空间、当前空间或含有关联数据的空间不可删除" }
-                                                                            MediaProjectStore.deleteProject(context, project.id)
-                                                                            check(appRuntime.projectSpaceRepository.deleteIfEmpty(project.id, latestActiveProjectId)) {
-                                                                                "该空间仍有关联数据（有效会话、知识文档、记忆或 Agent 任务），或空间状态已变化，请先处理后再删除"
-                                                                            }
-                                                                        }
-                                                                    }.onSuccess {
-                                                                        val removedPlaceholderIds = conversations.filter {
-                                                                            it.id in projectConversationIds && it.title == "新对话" && it.messages.isEmpty()
-                                                                        }.map { it.id }.toSet()
-                                                                        if (removedPlaceholderIds.isNotEmpty()) {
-                                                                            conversations = conversations.filterNot { it.id in removedPlaceholderIds }
-                                                                        }
-                                                                        ConversationPreferencesStore.saveConversationList(prefs, conversations)
-                                                                        projects = projects.filterNot { it.id == project.id }
-                                                                        ProjectPreferencesStore.saveProjects(prefs, projects)
-                                                                        val remainingScopes = ProjectResourceScopeStore.removeProjectScope(projectResourceScopes, project.id)
-                                                                        ProjectResourceScopeStore.save(prefs, remainingScopes)
-                                                                        projectResourceScopes = remainingScopes
-                                                                        ProjectMemorySettingsStore.removeProject(prefs, project.id)
-                                                                        ProjectAccessControlStore.removeProject(prefs, project.id)
-                                                                        workflowHistory = workflowHistory.filterNot { it.projectId == project.id }
-                                                                        expertTeamRunHistory = expertTeamRunHistory.filterNot { it.projectId == project.id }
-                                                                        val editor = prefs.edit()
-                                                                        projectConversationIds.forEach { id -> editor.remove("draft_$id") }
-                                                                        editor.putString("workflow_runs_v1", WorkflowRunHistoryCodec.encode(workflowHistory))
-                                                                            .putString("expert_team_runs_v1", ExpertTeamRunHistoryCodec.encode(expertTeamRunHistory))
-                                                                        editor.remove("project_last_opened_${project.id}")
-                                                                        val markerCleared = editor.remove("pending_project_delete_id").commit()
-                                                                        status = if (markerCleared) "空项目空间已删除" else "项目已删除，启动时会自动清理残留标记"
-                                                                    }.onFailure {
-                                                                        if (it is java.util.concurrent.CancellationException) {
-                                                                            status = "删除操作中断，下次启动会自动核对删除状态"
-                                                                        } else {
-                                                                            val projectStillExists = withContext(Dispatchers.IO) {
-                                                                                appRuntime.projectSpaceRepository.exists(project.id)
-                                                                            }
-                                                                            if (projectStillExists) {
-                                                                                prefs.edit().remove("pending_project_delete_id").commit()
-                                                                                status = it.message ?: "删除失败，项目空间已保留"
-                                                                            } else {
-                                                                                status = "项目主体已删除，剩余设置清理未完成；启动时会继续清理"
-                                                                            }
-                                                                        }
-                                                                    }.also {
-                                                                        deletingProjectId = ""
-                                                                    }
-                                                                }
-                                                            }
-                                                        }) {
-                                                            Text(if (deletingProjectId == project.id) "删除中…" else "删除", color = ColorStop)
-                                                        }
-                                                    }
-                                                }
-                                                if (project.id != activeProjectId) {
-                                                    val currentGrant = runCatching {
-                                                        ProjectAccessControlStore.loadGrants(prefs).firstOrNull {
-                                                            it.sourceProjectId == project.id && it.targetProjectId == activeProjectId
-                                                        }
-                                                    }.getOrNull()
-                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        Text(
-                                                            if (currentGrant == null) "当前项目尚未获得此空间的访问权限"
-                                                            else "当前项目权限：" + currentGrant.access.joinToString("、") { if (it == ProjectAccessControlStore.Access.READ) "读取" else "写入" },
-                                                            color = Muted, style = NestroTypeScale.secondary, modifier = Modifier.weight(1f)
-                                                        )
-                                                        TextButton(enabled = !projectResourceScopesReadOnly, onClick = {
-                                                            pendingAccessSourceProjectId = project.id
-                                                            showProjectAccessDialog = true
-                                                        }) { Text("管理授权", color = Mint) }
-                                                    }
-                                                }
-                                                Text(project.instructions.ifBlank { "尚未设置项目指令" }.take(180), color = Muted, style = NestroTypeScale.secondary)
-                                            }
-                                        }
-                                    }
-                                    if (projects.any { it.archivedAt > 0L }) {
-                                        item { Text("已归档项目", color = Ink, style = NestroTypeScale.rowTitle) }
-                                        items(projects.filter { it.archivedAt > 0L }, key = { it.id }) { project ->
-                                            Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-                                                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        Text(project.name, color = Ink, style = NestroTypeScale.rowTitle)
-                                                        Text("已归档 · ${conversations.count { it.projectId == project.id }} 个对话 · 数据保留在本机", color = Muted, style = NestroTypeScale.secondary)
-                                                    }
-                                                    TextButton(
-                                                        enabled = deletingProjectId.isBlank() && !projectStorageReadOnly && ProjectSpaceRules.canRestore(project.id),
-                                                        onClick = {
-                                                            projects = projects.map { if (it.id == project.id) it.copy(archivedAt = 0L) else it }
-                                                            ProjectPreferencesStore.saveProjects(prefs, projects)
-                                                            status = "项目已恢复，可以切换进入。"
-                                                        }
-                                                    ) { Text("恢复", color = Mint) }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        "phone-agent" -> PhoneAgentPage(context, onBack = { page = "home" })
-                        "workflow-schedule" -> CalendarPage(appRuntime.calendarRepository, activeProjectId, onBack = { page = "workflows" })
-                        "artifacts" -> ArtifactLibraryPage(activeProjectId)
-                        "media-editor" -> MediaEditorPage(context, activeProjectId, pendingOpenMediaAssetId) { prompt ->
-                            draft = prompt
-                            page = "home"
-                        }
-                        "tasks" -> AgentTaskCenterPage(appRuntime, activeProjectId)
-                        "capabilities" -> CapabilityDirectoryPage(activeProjectId)
-                        "mcp" -> McpToolCenterPage(appRuntime, activeProjectId)
+                        "phone-agent" -> PhoneAgentPage(context, onBack = goBack)
+                        "artifacts" -> ArtifactLibraryPage(activeProjectId, onBack = goBack)
+                        "capabilities" -> CapabilityDirectoryPage(activeProjectId, onBack = goBack)
+                        "mcp" -> McpToolCenterPage(appRuntime, activeProjectId, onBack = goBack)
                         "plugins" -> GeneratedPluginCenterPage(
                             application = appRuntime,
                             configs = requestModelConfigs,
                             onUsage = recordModelUsage,
                             onProviderUsage = recordProviderModelUsage,
-                            onChanged = { }
+                            onBack = goBack
                         )
-                        "git" -> GitWorkbenchPage(context)
-                        "coworkbench" -> AiCoworkbenchPage(
-                            onBack = { page = "home" },
-                            initialPatchJson = coworkbenchGeneratedPatch,
-                            onPatchConsumed = { coworkbenchGeneratedPatch = "" },
-                            onUseChatPrompt = { prompt -> pendingCoworkbenchPrompt = prompt; draft = prompt; page = "home" }
-                        )
-                        "voice" -> VoiceSystemPage()
                         "call" -> CallPage(
                             calleeName = if (selectedExpert != "通用助手") selectedExpert else assistantDisplayName,
                             onHangup = { page = "home" },
-                            onOpenVoiceSettings = { page = "voice" },
+                            onOpenVoiceSettings = {
+                                pendingModelManagerKeyPage = "category:voice"
+                                page = "models"
+                            },
                             customImage = customMascotBitmap,
+                            hasChatModel = requestModelConfigs.isNotEmpty() || (config.apiKey.isNotBlank() && config.model.isNotBlank()),
+                            onReplyTurn = { _, history ->
+                                val targetConfigs = requestModelConfigs.ifEmpty { listOf(config) }
+                                val chatHistory = history.map { (role, content) ->
+                                    ChatMessage(UUID.randomUUID().toString(), role, content)
+                                }
+                                appRuntime.chatExecutionService.completeWithFallback(
+                                    configs = targetConfigs,
+                                    history = chatHistory,
+                                    systemPrompt = "你正在和用户进行语音通话。请用自然简洁的口语直接回答，不要输出 Markdown 符号或过长列表，每次控制在 1 到 3 句话内。",
+                                    onUsage = recordModelUsage
+                                )
+                            }
                         )
-                        "knowledge" -> KnowledgePage(appRuntime.knowledgeRepository, activeProjectId, readableProjectIds, writableProjectIds)
+                        "knowledge" -> KnowledgePage(appRuntime.knowledgeRepository, activeProjectId, readableProjectIds, writableProjectIds, onBack = goBack)
                         "skills" -> {
-                            Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("本地技能库", color = Ink, style = NestroTypeScale.pageTitle)
+                            val skillsScrollState = rememberPreservedScrollState("skills")
+                            Column(Modifier.weight(1f).fillMaxWidth().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(skillsScrollState), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+                                TextButton(onClick = goBack) { Text("‹ 返回", color = Mint) }
+                                Text("本地技能库", color = Ink, style = NestroTypeScale.screenTitle)
                                 Text("技能是可复用的工作指令。导入包只读取文本和元数据，不执行其中代码，也不会自动授予权限。", color = Muted, style = NestroTypeScale.secondary)
                                 skills.filter { (name, _) -> !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.SKILL, name, activeProjectId, readableProjectIds) }.forEach { (name, prompt) ->
                                     val isDisabled = name in disabledSkills
-                                    Surface(color = if (selectedSkill == name && !isDisabled) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Surface(color = Card, shape = RoundedCornerShape(12.dp), shadowElevation = if (selectedSkill == name && !isDisabled) 3.dp else 1.dp, modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
@@ -5554,7 +4479,7 @@ fun NestroApp(initialPage: String = "home") {
                                                         if (metadata != null) Text("v${metadata.optString("version")} · ${metadata.optString("source")}", color = Muted, style = NestroTypeScale.groupLabel)
                                                     }
                                                 }
-                                                Text(if(isDisabled) "已停用" else "已启用", color = if(isDisabled) Muted else Mint, style = NestroTypeScale.groupLabel)
+                                                if (isDisabled) Text("已停用", color = Muted, style = NestroTypeScale.groupLabel)
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 TextButton(enabled = !isDisabled, onClick = {
@@ -5563,7 +4488,7 @@ fun NestroApp(initialPage: String = "home") {
                                                     if(draft.isBlank()) draft = "请使用「$name」处理：\n"
                                                 }) { Text("试用", color = if(isDisabled) Muted else Mint) }
                                                 TextButton(onClick = {
-                                                    if (!canWriteProjectResource(ProjectResourceKind.SKILL, name)) return@TextButton
+                                                    if (!canWriteProjectResource(ProjectResourceKind.SKILL, name)) { skillImportStatus = "当前项目没有这个技能的写入权限，不能修改。"; return@TextButton }
                                                     editingSkillName = name
                                                     skillDraftName = name
                                                     skillDraftPrompt = prompt
@@ -5571,8 +4496,8 @@ fun NestroApp(initialPage: String = "home") {
                                                     showSkillDialog = true
                                                 }) { Text("编辑", color = Mint) }
                                                 TextButton(onClick = {
-                                                    if (!canWriteProjectResource(ProjectResourceKind.SKILL, name)) return@TextButton
-                                                    if (!isDisabled && !canDisableSkill(name)) return@TextButton
+                                                    if (!canWriteProjectResource(ProjectResourceKind.SKILL, name)) { skillImportStatus = "当前项目没有这个技能的写入权限，不能修改。"; return@TextButton }
+                                                    if (!isDisabled && !canDisableSkill(name)) { skillImportStatus = "有 Agent 正在使用这个技能，不能停用。"; return@TextButton }
                                                     disabledSkills = if(isDisabled) disabledSkills - name else disabledSkills + name
                                                     if(!isDisabled && selectedSkill==name) selectedSkill = ""
                                                     prefs.edit().putString("disabled_skills_v1", disabledSkillsToJson(disabledSkills)).apply()
@@ -5583,8 +4508,8 @@ fun NestroApp(initialPage: String = "home") {
                                                     exportSkillLauncher.launch("$safeName.nestro-skill.json")
                                                 }) { Text("导出", color = Mint) }
                                                 if(name !in DEFAULT_SKILLS.keys) TextButton(onClick = {
-                                                    if (!canWriteProjectResource(ProjectResourceKind.SKILL, name)) return@TextButton
-                                                     if (!canWriteSkillDependents(name)) return@TextButton
+                                                    if (!canWriteProjectResource(ProjectResourceKind.SKILL, name)) { skillImportStatus = "当前项目没有这个技能的写入权限，不能修改。"; return@TextButton }
+                                                     if (!canWriteSkillDependents(name)) { skillImportStatus = "有 Agent 或工作流正在使用这个技能，不能删除。"; return@TextButton }
                                                      skills = skills - name
                                                     skillMetadata = skillMetadata - name
                                                     disabledSkills = disabledSkills - name
@@ -5629,7 +4554,7 @@ fun NestroApp(initialPage: String = "home") {
                                         Text("导入技能包")
                                     }
                                 }
-                                OutlinedButton(onClick = { selectedSkill = ""; page = "home" }, modifier = Modifier.fillMaxWidth()) { Text("本轮不使用技能") }
+                                if (selectedSkill.isNotBlank()) OutlinedButton(onClick = { selectedSkill = "" }, modifier = Modifier.fillMaxWidth()) { Text("本轮不使用技能") }
                                 if (skillImportStatus.isNotBlank()) Text(skillImportStatus, color = Muted, style = NestroTypeScale.secondary)
                                  if (skillExportStatus.isNotBlank()) Text(skillExportStatus, color = Muted, style = NestroTypeScale.secondary)
                             }
@@ -5702,86 +4627,6 @@ fun NestroApp(initialPage: String = "home") {
         )
     }
 
-    if (showProjectPackageImportConfirm && pendingProjectPackageUri != null) {
-        AlertDialog(
-            onDismissRequest = { showProjectPackageImportConfirm = false; pendingProjectPackageUri = null },
-            title = { Text("导入项目包？") },
-            text = { Text("导入会新建一个独立项目，不覆盖现有项目。会复制项目会话、知识、记忆、产物和项目资源；本机模型/API 设置与跨项目授权保持不变，不随项目包导入。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val uri = pendingProjectPackageUri
-                    showProjectPackageImportConfirm = false
-                    pendingProjectPackageUri = null
-                    if (uri != null) performProjectPackageImport(uri)
-                }) { Text("导入项目", color = Mint) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showProjectPackageImportConfirm = false; pendingProjectPackageUri = null }) { Text("取消") }
-            }
-        )
-    }
-
-    if (showProjectAccessDialog && pendingAccessSourceProjectId.isNotBlank()) {
-        val sourceProject = projects.firstOrNull { it.id == pendingAccessSourceProjectId }
-        AlertDialog(
-            onDismissRequest = { showProjectAccessDialog = false; pendingAccessSourceProjectId = "" },
-            title = { Text("跨项目访问授权") },
-            text = {
-                Text(
-                    "允许当前项目「" + (projects.firstOrNull { it.id == activeProjectId }?.name ?: activeProjectId) +
-                        "」访问「" + (sourceProject?.name ?: pendingAccessSourceProjectId) +
-                        "」中的资源。读取权限用于检索该项目的知识、记忆及调用可见 Agent/技能/工作流；写入权限用于管理该项目知识文档，并允许修改由该项目拥有的共享资源。授权仅对这两个项目生效。",
-                    color = Muted
-                )
-            },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        runCatching {
-                            ProjectAccessControlStore.grant(
-                                prefs, pendingAccessSourceProjectId, activeProjectId,
-                                setOf(ProjectAccessControlStore.Access.READ)
-                            )
-                            readableProjectIds = readableSourcesFor(activeProjectId)
-                            writableProjectIds = writableSourcesFor(activeProjectId)
-                            status = "已授权当前项目读取「" + (sourceProject?.name ?: pendingAccessSourceProjectId) + "」的资源"
-                        }.onFailure { status = "授权失败：" + (it.message ?: "数据无效") }
-                        showProjectAccessDialog = false
-                        pendingAccessSourceProjectId = ""
-                    }) { Text("仅读取", color = Mint) }
-                    TextButton(onClick = {
-                        runCatching {
-                            ProjectAccessControlStore.grant(
-                                prefs, pendingAccessSourceProjectId, activeProjectId,
-                                setOf(ProjectAccessControlStore.Access.READ, ProjectAccessControlStore.Access.WRITE)
-                            )
-                            readableProjectIds = readableSourcesFor(activeProjectId)
-                            writableProjectIds = writableSourcesFor(activeProjectId)
-                            status = "已授权当前项目读取和写入「" + (sourceProject?.name ?: pendingAccessSourceProjectId) + "」"
-                        }.onFailure { status = "授权失败：" + (it.message ?: "数据无效") }
-                        showProjectAccessDialog = false
-                        pendingAccessSourceProjectId = ""
-                    }) { Text("读取和写入", color = Mint) }
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        runCatching { ProjectAccessControlStore.revoke(prefs, pendingAccessSourceProjectId, activeProjectId) }
-                            .onSuccess {
-                                readableProjectIds = readableSourcesFor(activeProjectId)
-                                writableProjectIds = writableSourcesFor(activeProjectId)
-                                status = "已撤销跨项目授权"
-                            }
-                            .onFailure { status = "撤销失败：" + (it.message ?: "数据无效") }
-                        showProjectAccessDialog = false
-                        pendingAccessSourceProjectId = ""
-                    }) { Text("撤销授权", color = ColorStop) }
-                    TextButton(onClick = { showProjectAccessDialog = false; pendingAccessSourceProjectId = "" }) { Text("取消") }
-                }
-            }
-        )
-    }
 
     if (showTeamDialog) {
         AlertDialog(
@@ -5967,53 +4812,6 @@ fun NestroApp(initialPage: String = "home") {
         )
     }
 
-    if (showProjectDialog) {
-        AlertDialog(
-            onDismissRequest = { showProjectDialog = false },
-            title = { Text(if (editingProjectId.isBlank()) "创建项目空间" else "编辑项目空间") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(projectDraftName, { projectDraftName = it.take(40) }, singleLine = true, label = { Text("项目名称") })
-                    OutlinedTextField(projectDraftInstructions, { projectDraftInstructions = it.take(4000) }, minLines = 4, label = { Text("项目指令（可选）") })
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val name = projectDraftName.trim()
-                    val validation = ProjectSpaceRules.validate(
-                        name = name,
-                        currentId = editingProjectId,
-                        existing = projects.map { ProjectSpaceRules.Entry(it.id, it.name) }
-                    )
-                    if (validation != null) {
-                        status = validation
-                    } else {
-                        if (editingProjectId.isBlank()) {
-                            val project = ProjectRecord(UUID.randomUUID().toString(), name, projectDraftInstructions.trim(), System.currentTimeMillis())
-                            projects = listOf(project) + projects
-                            activeProjectId = project.id
-                            automaticMemoryEnabled = ProjectMemorySettingsStore.isEnabled(prefs, project.id)
-                            prefs.edit().putLong("project_last_opened_${project.id}", System.currentTimeMillis()).apply()
-                            val conversation = ConversationRecord(UUID.randomUUID().toString(), "新对话", System.currentTimeMillis(), emptyList(), project.id)
-                            conversations = listOf(conversation) + conversations
-                            activeConversationId = conversation.id
-                            applyConversationContext(conversation.id, project.id)
-                            messages = emptyList()
-                            prefs.edit().putString("active_project_id", project.id).putString("active_conversation_id", conversation.id).remove("selected_team_id").apply()
-                            ConversationPreferencesStore.saveConversationList(prefs, conversations)
-                            page = "home"
-                        } else {
-                            projects = projects.map { if (it.id == editingProjectId) it.copy(name = name, instructions = projectDraftInstructions.trim()) else it }
-                        }
-                        ProjectPreferencesStore.saveProjects(prefs, projects)
-                        showProjectDialog = false
-                    }
-                }) { Text("保存", color = Mint) }
-            },
-            dismissButton = { TextButton(onClick = { showProjectDialog = false }) { Text("取消") } }
-        )
-    }
-
     if (showRecallDialog) {
         AlertDialog(
             onDismissRequest = { showRecallDialog = false },
@@ -6054,38 +4852,6 @@ fun NestroApp(initialPage: String = "home") {
                 }
             },
             confirmButton = { TextButton(onClick = { showRecallDialog = false }) { Text("关闭", color = Mint) } }
-        )
-    }
-
-    if (showRenameConversation) {
-        AlertDialog(
-            onDismissRequest = { showRenameConversation = false },
-            title = { Text("重命名对话") },
-            text = {
-                OutlinedTextField(
-                    value = renameConversationDraft,
-                    onValueChange = { renameConversationDraft = it.take(80) },
-                    singleLine = true,
-                    label = { Text("对话名称") }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val title = renameConversationDraft.trim()
-                    if (title.isNotBlank()) {
-                        conversations = conversations.map { record ->
-                            if (record.id == renameConversationId) record.copy(title = title, updatedAt = System.currentTimeMillis()) else record
-                        }
-                        ConversationPreferencesStore.saveConversationList(prefs, conversations)
-                        conversationPageItems = conversationPageItems.map { item ->
-                            if (item.id == renameConversationId) item.copy(title = title) else item
-                        }
-                        conversationPageRefreshKey++
-                    }
-                    showRenameConversation = false
-                }) { Text("保存", color = Mint) }
-            },
-            dismissButton = { TextButton(onClick = { showRenameConversation = false }) { Text("取消") } }
         )
     }
 
@@ -6320,262 +5086,6 @@ fun NestroApp(initialPage: String = "home") {
         )
     }
 
-    if (showWorkflowTargetPicker && workflowTargetPickerIndex in workflowDraftSteps.indices) {
-        val targetStep = workflowDraftSteps[workflowTargetPickerIndex]
-        val workflowReadableProjectIds = if (projectResourceScopesReadOnly) emptySet() else
-            ProjectAccessControlStore.readableSourceProjects(prefs, activeProjectId, projects.filter { it.archivedAt == 0L }.map { it.id }.toSet())
-        val targets = when (targetStep.kind) {
-            WorkflowStepKind.EXPERT -> experts.filter { expert ->
-                !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(
-                    projectResourceScopes, ProjectResourceKind.EXPERT, expert, activeProjectId, workflowReadableProjectIds
-                )
-            }
-            WorkflowStepKind.SKILL -> skills.keys.filter { skill ->
-                skill !in disabledSkills && !projectResourceScopesReadOnly &&
-                    ProjectResourceScopeStore.isVisibleFromProjects(
-                        projectResourceScopes, ProjectResourceKind.SKILL, skill, activeProjectId, workflowReadableProjectIds
-                    )
-            }
-            WorkflowStepKind.PROMPT -> emptyList()
-        }
-        AlertDialog(
-            onDismissRequest = { showWorkflowTargetPicker = false },
-            title = { Text(if (targetStep.kind == WorkflowStepKind.EXPERT) "选择 Agent" else "选择技能") },
-            text = {
-                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                    if (targets.isEmpty()) {
-                        Text(if (targetStep.kind == WorkflowStepKind.EXPERT) "Agent 列表为空，请先创建 Agent。" else "技能库为空，请先创建或导入技能。", color = Muted)
-                    }
-                    targets.forEach { target ->
-                        TextButton(
-                            onClick = {
-                                workflowDraftSteps = workflowDraftSteps.mapIndexed { index, step ->
-                                    if (index == workflowTargetPickerIndex) step.copy(targetId = target) else step
-                                }
-                                showWorkflowTargetPicker = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text(target, color = Ink) }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showWorkflowTargetPicker = false }) { Text("关闭") }
-            }
-        )
-    }
-
-    if (showWorkflowDialog) {
-        AlertDialog(
-            onDismissRequest = { showWorkflowDialog = false },
-            title = { Text(if (editingWorkflowId.isBlank()) "新建工作流" else "编辑工作流") },
-            text = {
-                Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(workflowDraftName, { workflowDraftName = it.take(40) }, label = { Text("工作流名称") }, singleLine = true)
-                    OutlinedTextField(workflowDraftDescription, { workflowDraftDescription = it.take(300) }, label = { Text("用途说明") }, minLines = 2)
-                    workflowDraftSteps.forEachIndexed { index, step ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("步骤 ${index + 1}", color = Mint, modifier = Modifier.weight(1f))
-                                TextButton(onClick = {
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(enabled = !item.enabled) else item
-                                    }
-                                }) { Text(if (step.enabled) "已启用" else "已停用", color = if (step.enabled) Mint else Muted) }
-                                TextButton(
-                                    enabled = index > 0,
-                                    onClick = {
-                                        val updated = workflowDraftSteps.toMutableList()
-                                        val current = updated[index]
-                                        updated[index] = updated[index - 1]
-                                        updated[index - 1] = current
-                                        workflowDraftSteps = updated
-                                    }
-                                ) { Text("上移") }
-                                TextButton(
-                                    enabled = index < workflowDraftSteps.lastIndex,
-                                    onClick = {
-                                        val updated = workflowDraftSteps.toMutableList()
-                                        val current = updated[index]
-                                        updated[index] = updated[index + 1]
-                                        updated[index + 1] = current
-                                        workflowDraftSteps = updated
-                                    }
-                                ) { Text("下移") }
-                                TextButton(
-                                    enabled = workflowDraftSteps.size > 1,
-                                    onClick = {
-                                        workflowDraftSteps = workflowDraftSteps.filterIndexed { stepIndex, _ -> stepIndex != index }
-                                    }
-                                ) { Text("删除", color = ColorStop) }
-                            }
-                            OutlinedTextField(
-                                value = step.title,
-                                onValueChange = { value ->
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(title = value.take(40)) else item
-                                    }
-                                },
-                                label = { Text("步骤名称") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextButton(
-                                onClick = {
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(
-                                            kind = WorkflowStepKind.values()[(item.kind.ordinal + 1) % WorkflowStepKind.values().size]
-                                        ) else item
-                                    }
-                                }
-                            ) {
-                                Text(
-                                    "节点类型：${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "Agent"; WorkflowStepKind.SKILL -> "技能" }}（点击切换）",
-                                    color = Mint
-                                )
-                            }
-                            if (step.kind != WorkflowStepKind.PROMPT) {
-                                TextButton(onClick = {
-                                    workflowTargetPickerIndex = index
-                                    showWorkflowTargetPicker = true
-                                }) {
-                                    Text(
-                                        when (step.kind) {
-                                            WorkflowStepKind.EXPERT -> "选择 Agent：${step.targetId.ifBlank { step.title }}"
-                                            WorkflowStepKind.SKILL -> "选择技能：${step.targetId.ifBlank { step.title }}"
-                                            WorkflowStepKind.PROMPT -> ""
-                                        },
-                                        color = Mint
-                                    )
-                                }
-                            }
-                            OutlinedTextField(
-                                value = step.instruction,
-                                onValueChange = { value ->
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(instruction = value.take(4000)) else item
-                                    }
-                                },
-                                label = { Text("执行指令") },
-                                minLines = 3,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = {
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(retries = (item.retries + 1) % 4) else item
-                                    }
-                                }) { Text("失败重试：${step.retries} 次", color = Mint) }
-                                TextButton(onClick = {
-                                    val limits = listOf(30, 60, 120, 180, 300)
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) {
-                                            val next = limits.indexOf(item.timeoutSeconds).let { (it + 1).mod(limits.size) }
-                                            item.copy(timeoutSeconds = limits[next])
-                                        } else item
-                                    }
-                                }) { Text("超时：${step.timeoutSeconds} 秒", color = Mint) }
-                            }
-                            TextButton(onClick = {
-                                workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                    if (stepIndex == index) item.copy(continueOnError = !item.continueOnError) else item
-                                }
-                            }) {
-                                Text(
-                                    if (step.continueOnError) "失败后：继续执行" else "失败后：停止工作流",
-                                    color = if (step.continueOnError) Mint else Muted
-                                )
-                            }
-                            OutlinedTextField(
-                                value = step.skipIfPreviousContains,
-                                onValueChange = { value ->
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(skipIfPreviousContains = value.take(120)) else item
-                                    }
-                                },
-                                label = { Text("条件跳过：前一步包含此词时跳过（可留空）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextButton(onClick = {
-                                workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                    if (stepIndex == index) item.copy(repeatCount = item.repeatCount % 3 + 1) else item
-                                }
-                            }) { Text("本步骤循环：${step.repeatCount} 次", color = Mint) }
-                            OutlinedTextField(
-                                value = step.condition,
-                                onValueChange = { value ->
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(condition = value.take(200)) else item
-                                    }
-                                },
-                                label = { Text("执行条件：always / nonblank / contains:关键词 / not_contains:关键词") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            OutlinedTextField(
-                                value = step.parallelGroup,
-                                onValueChange = { value ->
-                                    workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                        if (stepIndex == index) item.copy(parallelGroup = value.trim().take(40)) else item
-                                    }
-                                },
-                                label = { Text("并行组名称（连续相同步骤并行；留空为顺序执行）") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            TextButton(onClick = {
-                                workflowDraftSteps = workflowDraftSteps.mapIndexed { stepIndex, item ->
-                                    if (stepIndex == index) item.copy(approvalRequired = !item.approvalRequired) else item
-                                }
-                            }) {
-                                Text(if (step.approvalRequired) "执行前审批：开启" else "执行前审批：关闭", color = if (step.approvalRequired) Mint else Muted)
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        enabled = workflowDraftSteps.size < 20,
-                        onClick = {
-                            workflowDraftSteps = workflowDraftSteps + WorkflowStep(
-                                kind = WorkflowStepKind.PROMPT,
-                                title = "新步骤 ${workflowDraftSteps.size + 1}",
-                                instruction = "描述这一步需要完成的任务。"
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (workflowDraftSteps.size >= 20) "已达到 20 步上限" else "＋ 添加步骤") }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (projectResourceScopesReadOnly) {
-                        workflowRunStatus = "项目资源范围数据校验失败，已锁定资源创建与修改。"
-                        return@TextButton
-                    }
-                    val workflow = WorkflowDefinition(
-                        id = editingWorkflowId.ifBlank { UUID.randomUUID().toString() },
-                        name = workflowDraftName.trim(),
-                        description = workflowDraftDescription.trim(),
-                        steps = workflowDraftSteps.map { step ->
-                            step.copy(title = step.title.trim(), instruction = step.instruction.trim())
-                        }
-                    )
-                    if (editingWorkflowId.isNotBlank() && !canWriteProjectResource(ProjectResourceKind.WORKFLOW, editingWorkflowId)) return@TextButton
-                    runCatching { WorkflowDefinitionCodec.validate(workflow) }.onSuccess {
-                        if (editingWorkflowId.isBlank() && !assignNewProjectResourceScope(ProjectResourceKind.WORKFLOW, workflow.id)) return@onSuccess
-                        workflows = if (editingWorkflowId.isBlank()) workflows + workflow else workflows.map { if (it.id == editingWorkflowId) workflow else it }
-                        prefs.edit().putString("workflows_v1", WorkflowDefinitionCodec.encode(workflows)).apply()
-                        showWorkflowDialog = false
-                    }.onFailure { workflowRunStatus = it.message ?: "工作流内容无效" }
-                }) { Text("保存工作流", color = Mint) }
-            },
-            dismissButton = { TextButton(onClick = { showWorkflowDialog = false }) { Text("取消") } }
-        )
-    }
-
     if (agentApprovalPrompt != null && !workflowApprovalVisible) {
         Surface(
             color = Card,
@@ -6624,9 +5134,6 @@ fun NestroApp(initialPage: String = "home") {
                             if (restoredRequest?.status == "restored" && restoredRequest.requestId == approval.request.scopeId) {
                                 status = "授权已记录，重新发送恢复的原请求即可继续。"
                             }
-                            if (prefs.getString("workflow_task_id_v1", "").orEmpty() == approval.request.scopeId) {
-                                workflowRunStatus = "授权已记录，点击“继续未完成工作流”即可恢复。"
-                            }
                             refreshApprovalQueue(showNext = true)
                         }
                     }) { Text("授权一次", color = Mint) }
@@ -6641,9 +5148,6 @@ fun NestroApp(initialPage: String = "home") {
                             val restoredRequest = ChatRequestStateStore.load(prefs)
                             if (restoredRequest?.status == "restored" && restoredRequest.requestId == approval.request.scopeId) {
                                 status = "当前请求已授权，重新发送恢复的原请求即可继续。"
-                            }
-                            if (prefs.getString("workflow_task_id_v1", "").orEmpty() == approval.request.scopeId) {
-                                workflowRunStatus = "当前工作流已授权，点击“继续未完成工作流”即可恢复。"
                             }
                             refreshApprovalQueue(showNext = true)
                         }
@@ -6667,9 +5171,6 @@ fun NestroApp(initialPage: String = "home") {
                             val restoredRequest = ChatRequestStateStore.load(prefs)
                             if (restoredRequest?.status == "restored" && restoredRequest.requestId == approval.request.scopeId) {
                                 status = "已拒绝，重新发送恢复的原请求后将按拒绝结果处理。"
-                            }
-                            if (prefs.getString("workflow_task_id_v1", "").orEmpty() == approval.request.scopeId) {
-                                workflowRunStatus = "该操作已拒绝，继续工作流时将按拒绝结果处理。"
                             }
                             refreshApprovalQueue(showNext = true)
                         }
@@ -7184,10 +5685,9 @@ fun NestroApp(initialPage: String = "home") {
             dismissButton = { TextButton(onClick = { pendingTemplateBundle = null }) { Text("取消") } }
         )
     }
+        }
 }
 }
-
-private fun jsonStringList(array: JSONArray?): List<String> = array?.let { value -> (0 until value.length()).mapNotNull { value.optString(it).takeIf(String::isNotBlank) }.take(20) }.orEmpty()
 
 /** P0 #3：聊天一句话自创技能安装并启用后，在对话里确认它已是可调用的工具。 */
 internal fun chatPluginInstalledMessage(plugin: GeneratedPluginPackage): String =

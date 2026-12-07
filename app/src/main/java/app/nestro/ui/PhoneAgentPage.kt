@@ -8,7 +8,6 @@ import app.nestro.phone.AdbPairingNotification
 import app.nestro.phone.AdbPairingState
 import app.nestro.phone.AdbPairingWatchdogService
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
-import app.nestro.phone.PhoneAgentGrantStore
 import app.nestro.phone.PairingDeviceState
 import app.nestro.phone.PairingStep
 import app.nestro.phone.StepTimeoutException
@@ -27,7 +26,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -68,7 +66,7 @@ private fun PairingStepRow(
  * 页面只留「当前状态 + 一个授权按钮」：未配对时直接就是引导流，每一刻只有一个
  * 主按钮；配对端口自动发现、助手重连、虚拟屏创建、授权发放全部由系统自动执行，
  * 不再让用户在页面上点技术控件、填端口、开关授权、翻任务日志。
- * 任务的查看与取消在任务中心；引导顺序照 Mika setup-guide 与 Adrian 的描述：
+ * 任务的查看与取消在聊天里；引导顺序照 Mika setup-guide 与 Adrian 的描述：
  * 一键授权 → 自动跳开发者选项 → 引导开无线调试 → 通知里输一次六位码（配对页不关）→ 自动连上并返回对话页。
  *
  * 第 9 轮：输码不离开系统配对页（2026-12-06 真机回归第 8 轮问题 1，命门）——
@@ -384,9 +382,11 @@ internal fun PhoneAgentPage(
         }
     }
 
+    val scrollState = rememberPreservedScrollState("phone-agent")
+
     Box(Modifier.fillMaxSize()) {
     Column(
-        Modifier.fillMaxSize().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

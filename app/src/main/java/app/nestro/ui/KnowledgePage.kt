@@ -1,5 +1,4 @@
 package app.nestro.ui
-import androidx.compose.foundation.background
 
 import app.nestro.ui.theme.NestroTypeScale
 import android.content.Context
@@ -28,7 +27,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 private val KnowledgeCard: androidx.compose.ui.graphics.Color
-    @Composable get() = MaterialTheme.colorScheme.surfaceVariant
+    @Composable get() = MaterialTheme.colorScheme.surface
 private val KnowledgeInk: androidx.compose.ui.graphics.Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
 private val KnowledgeMuted: androidx.compose.ui.graphics.Color
@@ -36,12 +35,12 @@ private val KnowledgeMuted: androidx.compose.ui.graphics.Color
 private val KnowledgeMint: androidx.compose.ui.graphics.Color
     @Composable get() = MaterialTheme.colorScheme.primary
 @Composable
-fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjectIds:Set<String> = emptySet(),writableProjectIds:Set<String> = emptySet()) {
+fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjectIds:Set<String> = emptySet(),writableProjectIds:Set<String> = emptySet(),onBack:(() -> Unit)? = null) {
  val context=LocalContext.current; val scope=rememberCoroutineScope()
  val prefs=remember { context.getSharedPreferences("nestro_local",Context.MODE_PRIVATE) }
  val latestProjectId by rememberUpdatedState(projectId)
  val documents=remember { mutableStateListOf<KnowledgeDocumentEntity>() }
- var status by remember { mutableStateOf("文档保存在本机，并按项目空间隔离。") }
+ var status by remember { mutableStateOf("") }
  var loading by remember { mutableStateOf(false) }
  var pendingDelete by remember { mutableStateOf<KnowledgeDocumentEntity?>(null) }
  var searchQuery by remember { mutableStateOf("") }
@@ -51,6 +50,7 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
  var searching by remember { mutableStateOf(false) }
  var semanticModelReady by remember { mutableStateOf(KnowledgeEmbeddingModelManager.isInstalled(context)) }
  var semanticModelBusy by remember { mutableStateOf(false) }
+ var loaded by remember(projectId) { mutableStateOf(false) }
  val searchResults=remember { mutableStateListOf<KnowledgeSearchResult>() }
  suspend fun accessibleProjectIds():List<String> {
   val granted=readableProjectIds.filter { sourceProjectId ->
@@ -75,9 +75,12 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
   loading=false
   searching=false
   semanticModelBusy=false
-  status="正在读取当前项目的本地知识库…"
   semanticModelReady = KnowledgeEmbeddingModelManager.isInstalled(context)
-  runCatchingCancellable { refresh(projectId) }.onFailure { status="读取知识库失败：${it.message ?: "未知错误"}" }
+  try {
+   runCatchingCancellable { refresh(projectId) }.onFailure { status="读取知识库失败：${it.message ?: "未知错误"}" }
+  } finally {
+   loaded = true
+  }
  }
  val launcher=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
   if(uri!=null) {
@@ -102,14 +105,13 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
    }
   }
  }
- Column(Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-  Text("本地知识库",color=KnowledgeInk,style=NestroTypeScale.pageTitle)
-  Text("当前空间：$projectId。已授权读取的项目知识库也会显示；写入授权可管理对应项目的文档。资料保存在本机 Room 数据库。",color=KnowledgeMuted,style=NestroTypeScale.secondary)
+ SettingsPageScaffold(title="本地知识库",subtitle="文档保存在本机，按项目隔离；已授权读取的项目文档也会显示。",scrollKey="knowledge",contentReady=loaded,onBack=onBack) {
+  SettingsGroupCard {
+   Column(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
   Button(onClick={launcher.launch(arrayOf("text/*","application/json","application/xml","application/octet-stream","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/vnd.openxmlformats-officedocument.presentationml.presentation","application/pdf"))},enabled=!loading,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=KnowledgeMint,contentColor=Bg)) { Text(if(loading) "处理中…" else "＋ 导入文档") }
   Text("支持 TXT、Markdown、HTML、CSV、JSON、XML、DOCX、XLSX、PPTX、PDF。单文件上限 2 MB，Office 文件解压后上限 8 MB。PDF 文本层直接提取，扫描页自动使用本机中文 OCR 后进入索引。",color=KnowledgeMuted,style=NestroTypeScale.secondary)
-  Text(
-   if (semanticModelReady) "本地语义模型：BGE-small-zh-v1.5 已安装；检索支持 BM25 + 向量混合排序。"
-   else "本地语义模型尚未安装；当前使用 BM25。首次下载约 24 MB，下载后可离线检索。",
+  if (!semanticModelReady) Text(
+   "本地语义模型尚未安装；当前使用 BM25。首次下载约 24 MB，下载后可离线检索。",
    color = KnowledgeMuted,
    style = NestroTypeScale.secondary
   )
@@ -147,7 +149,12 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
     }
    )
   }
-  Text(status,color=KnowledgeMuted,style=NestroTypeScale.secondary)
+  if(status.isNotBlank()) Text(status,color=KnowledgeMuted,style=NestroTypeScale.secondary)
+   }
+  }
+  SettingsGroupLabel("检索测试")
+  SettingsGroupCard {
+   Column(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
   OutlinedTextField(
    value=searchQuery,
    onValueChange={searchQuery=it},
@@ -183,8 +190,10 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
    enabled=!searching && searchQuery.isNotBlank() && documents.isNotEmpty(),
    modifier=Modifier.fillMaxWidth()
   ) { Text(if(searching) "正在检索…" else "测试知识库检索") }
+   }
+  }
   if(searchResults.isNotEmpty()) {
-   Text("检索命中",color=KnowledgeInk,style=NestroTypeScale.rowTitle)
+   SettingsGroupLabel("检索命中")
    searchResults.forEach { result ->
     Surface(color=KnowledgeCard,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
      Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
@@ -195,7 +204,8 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
     }
    }
   }
-  if(documents.isEmpty()) Text("这里还没有文档。导入资料后，Nestro 会在当前项目内检索，不会混入其他项目。",color=KnowledgeMuted)
+  SettingsGroupLabel("文档（${documents.size}）")
+  if(documents.isEmpty()) SettingsGroupCard { Text("这里还没有文档。导入资料后，Nestro 会在当前项目内检索，不会混入其他项目。",color=KnowledgeMuted,style=NestroTypeScale.secondary,modifier=Modifier.padding(vertical=12.dp)) }
   else Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
    documents.forEach { doc ->
     Surface(color=KnowledgeCard,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
@@ -244,7 +254,7 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
   AlertDialog(
    onDismissRequest={pendingDelete=null},
    title={Text("删除这份文档？")},
-   text={Text("「"+target.name+"」及其全部索引片段都会从所属项目「"+target.projectId+"」删除，且无法撤销。")},
+   text={Text("「"+target.name+"」及其全部索引片段都会被删除，且无法撤销。")},
    confirmButton={
     TextButton(onClick={
      pendingDelete=null

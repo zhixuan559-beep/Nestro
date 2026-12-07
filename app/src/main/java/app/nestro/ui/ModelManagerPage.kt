@@ -35,7 +35,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -86,7 +85,10 @@ internal fun ModelManager(
     onTestEndpoint: suspend (baseUrl: String, apiKey: String, path: String, headers: Map<String, String>) -> String =
         { baseUrl, apiKey, path, headers -> ModelConnectionService().testEndpoint(baseUrl, apiKey, path, headers) },
     onDiscoverModels: suspend (ModelProvider, String) -> List<String>,
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    initialKeyPage: String? = null,
+    reasoningEffort: String = "low",
+    onReasoningEffortChange: (String) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -133,7 +135,19 @@ internal fun ModelManager(
     // keyPage：null = 第一层分类列表；"category:<language|voice|video|image>" = 第二层某一类；
     // "provider:<id>" = 语言服务商 Key 页；"voice-preset:<id>" / "video-preset:<id>" / "image-preset:<id>" = 预置 Key 页；
     // "voice" / "video" = 语音/视频手动配置页（高级入口，不占主路径）。
-    var keyPage by remember { mutableStateOf<String?>(null) }
+    var keyPage by remember(initialKeyPage) { mutableStateOf(initialKeyPage) }
+    val scrollRegistry = LocalPageScrollPositionRegistry.current
+    var lastKeyPage by remember(initialKeyPage) { mutableStateOf(initialKeyPage) }
+    var lastShowAdvanced by remember { mutableStateOf(false) }
+    if (showAdvanced && !lastShowAdvanced) {
+        scrollRegistry?.clear("models:advanced")
+    } else if (!showAdvanced && keyPage != lastKeyPage && keyPage != null && keyPage != modelKeyPageParent(lastKeyPage)) {
+        scrollRegistry?.clear("models:$keyPage")
+    }
+    LaunchedEffect(keyPage, showAdvanced) {
+        lastKeyPage = keyPage
+        lastShowAdvanced = showAdvanced
+    }
     // 第十一轮第 4 项：模型配置三层逐层退（预置/Key 页→分类页→第一层），不跳层。
     BackHandler(enabled = showAdvanced || keyPage != null) {
         if (showAdvanced) showAdvanced = false else keyPage = modelKeyPageParent(keyPage)
@@ -231,11 +245,27 @@ internal fun ModelManager(
         testStatus = ""
         formError = ""
     }
-    Column(Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TextButton(onClick = { showAdvanced = false }) { Text("‹ 返回模型与用量", color = Mint) }
+    val advancedScrollState = rememberPreservedScrollState("models:advanced")
+    Column(Modifier.fillMaxSize().background(Card2).verticalScroll(advancedScrollState).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = { showAdvanced = false }) { Text("‹ 返回", color = Mint) }
         Text("高级设置", color = Ink, style = NestroTypeScale.pageTitle)
-        Text("角色、推理强度、上下文、备用模型、自定义服务商与模型目录都在这里；日常只用第一层就够了。", color = Muted)
+        Text("推理强度、上下文、备用模型、自定义服务商与模型目录都在这里；日常只用第一层就够了。", color = Muted)
         Text("支持官方服务商预置、自定义服务商、多 Key、多模型，以及 OpenAI 兼容、Claude 原生和 Gemini 原生模型目录发现与请求。", color = Muted)
+        ModelGroupCard {
+            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("推理强度", color = Ink, style = NestroTypeScale.rowTitle)
+                Text("只对支持 reasoning_effort 的模型生效；改完立即保存。", color = Muted, style = NestroTypeScale.secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("none" to "关闭", "low" to "低", "medium" to "中", "high" to "高").forEach { (value, label) ->
+                        androidx.compose.material3.FilterChip(
+                            selected = reasoningEffort == value,
+                            onClick = { onReasoningEffortChange(value) },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+        }
         Text("新版模型目录 · 服务商 / API Key / 模型独立管理", color = Ink, style = NestroTypeScale.rowTitle)
         Text("新版目录与旧版配置并存兼容。密钥只进入加密存储，目录中仅保存 Key 标识。", color = Muted, style = NestroTypeScale.secondary)
         if (registryMessage.isNotBlank()) Text(registryMessage, color = Mint, style = NestroTypeScale.secondary)
@@ -284,7 +314,7 @@ internal fun ModelManager(
                 modifier = Modifier.fillMaxWidth()
             ) { Text("查看魔搭当前免费额度与魔粒") }
             Text("魔搭免费额度、可用模型和并发限制由账户实时决定；部分 API-Inference 服务可能要求绑定阿里云账号并完成实名认证。Nestro 不承诺永久免费或固定调用次数。", color = Muted, style = NestroTypeScale.secondary)
-            Text("魔搭 OAuth 登录链路已集成；部署方完成一次应用注册和服务端配置后，用户即可在这里登录授权并自动绑定账号。", color = Muted, style = NestroTypeScale.secondary)
+            if (BuildConfig.MODELSCOPE_OAUTH_BACKEND_URL.startsWith("https://")) {
             OutlinedButton(
                 onClick = {
                     val backend = BuildConfig.MODELSCOPE_OAUTH_BACKEND_URL.trim().trimEnd('/')
@@ -301,11 +331,10 @@ internal fun ModelManager(
                 modifier = Modifier.fillMaxWidth()
             ) { Text("连接魔搭账号（OAuth）") }
             Text(
-                if (BuildConfig.MODELSCOPE_OAUTH_BACKEND_URL.startsWith("https://"))
-                    "登录并授权后自动返回 Nestro，完成账号绑定和密钥保存。"
-                else "待部署 OAuth 服务并通过 Gradle 属性 modelscopeOAuthBackendUrl 配置服务地址。",
+                "登录并授权后自动返回 Nestro，完成账号绑定和密钥保存。",
                 color = Muted, style = NestroTypeScale.secondary
             )
+            }
         }
         ModelProviderPresetCatalog.byId("siliconflow")?.let {
             Text("硅基流动使用 OpenAI 兼容协议；添加 API Key 后可直接刷新实时模型目录。模型价格、可用状态与速率限制以硅基流动平台为准。", color = Muted, style = NestroTypeScale.secondary)
@@ -768,9 +797,10 @@ private fun ModelManagerFirstLayer(
         return registry.apiKeys.any { it.providerId == provider.id && it.enabled && loadApiKey(it.id).isNotBlank() }
     }
     val languageConnected = ModelProviderPresetCatalog.all.count { isConnected(it.id) }
+    val scrollState = rememberPreservedScrollState("models:root")
 
     Column(
-        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -847,9 +877,10 @@ private fun LanguageCategoryPage(
         val provider = registry.providers.firstOrNull { it.presetId == presetId } ?: return false
         return registry.apiKeys.any { it.providerId == provider.id && it.enabled && loadApiKey(it.id).isNotBlank() }
     }
+    val scrollState = rememberPreservedScrollState("models:category:language")
 
     Column(
-        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -938,9 +969,10 @@ private fun VoiceCategoryPage(
     val voiceStore = remember(context) { SpeechProviderConfigStore(context) }
     val asrConfiguredId = remember(context) { voiceStore.readSlot(SpeechPresetKind.ASR)?.presetId.orEmpty() }
     val ttsConfiguredId = remember(context) { voiceStore.readSlot(SpeechPresetKind.TTS)?.presetId.orEmpty() }
+    val scrollState = rememberPreservedScrollState("models:category:voice")
 
     Column(
-        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -1006,9 +1038,10 @@ private fun VideoCategoryPage(
 ) {
     val context = LocalContext.current
     val savedVideos = remember(context) { MediaProviderConfigStore(context).list() }
+    val scrollState = rememberPreservedScrollState("models:category:video")
 
     Column(
-        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -1069,27 +1102,28 @@ private fun VoicePresetKeyPage(
     val preset = SpeechProviderPresetCatalog.byId(presetId)
     val store = remember(context) { SpeechProviderConfigStore(context) }
     val scope = rememberCoroutineScope()
-    var editingKey by remember { mutableStateOf(false) }
-    var apiKeyDraft by remember { mutableStateOf("") }
-    var savedKey by remember { mutableStateOf(preset?.let { store.readSlot(it.kind)?.takeIf { slot -> slot.presetId == it.id }?.apiKey }.orEmpty()) }
-    var configured by remember { mutableStateOf(savedKey.isNotBlank()) }
-    var message by remember { mutableStateOf("") }
-    var testing by remember { mutableStateOf(false) }
-    var testResult by remember { mutableStateOf("") }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var editingKey by remember(presetId) { mutableStateOf(false) }
+    var apiKeyDraft by remember(presetId) { mutableStateOf("") }
+    var savedKey by remember(presetId) { mutableStateOf(preset?.let { store.readSlot(it.kind)?.takeIf { slot -> slot.presetId == it.id }?.apiKey }.orEmpty()) }
+    var configured by remember(presetId) { mutableStateOf(savedKey.isNotBlank()) }
+    var message by remember(presetId) { mutableStateOf("") }
+    var testing by remember(presetId) { mutableStateOf(false) }
+    var testResult by remember(presetId) { mutableStateOf("") }
+    var confirmDelete by remember(presetId) { mutableStateOf(false) }
     // 第十一轮第 1 项：所选音色（已存值优先）；清单 >1 个才显示选择器。
-    var selectedVoice by remember {
+    var selectedVoice by remember(presetId) {
         mutableStateOf(
             preset?.let {
                 it.effectiveVoice(store.readSlot(it.kind)?.takeIf { slot -> slot.presetId == it.id }?.voice)
             }
         )
     }
-    var voicePickerOpen by remember { mutableStateOf(false) }
+    var voicePickerOpen by remember(presetId) { mutableStateOf(false) }
+    val scrollState = rememberPreservedScrollState("models:voice-preset:$presetId")
 
     if (preset == null) {
         Column(
-            Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
@@ -1179,7 +1213,7 @@ private fun VoicePresetKeyPage(
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语音模型", color = Mint) }
@@ -1350,6 +1384,8 @@ private fun VoicePresetKeyPage(
                         configured = false
                         savedKey = ""
                         apiKeyDraft = ""
+                        selectedVoice = preset.voice
+                        voicePickerOpen = false
                         message = "语音配置已删除"
                         testResult = ""
                     }.onFailure {
@@ -1443,10 +1479,11 @@ private fun VideoPresetKeyPage(
     var message by remember { mutableStateOf("") }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
+    val scrollState = rememberPreservedScrollState("models:video-preset:$presetId")
 
     if (preset == null) {
         Column(
-            Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
@@ -1545,7 +1582,7 @@ private fun VideoPresetKeyPage(
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回视频模型", color = Mint) }
@@ -1681,9 +1718,10 @@ private fun ImageCategoryPage(
 ) {
     val context = LocalContext.current
     val savedImage = remember(context) { ImageProviderConfigStore(context).read() }
+    val scrollState = rememberPreservedScrollState("models:category:image")
 
     Column(
-        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
@@ -1742,10 +1780,11 @@ private fun ImagePresetKeyPage(
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
+    val scrollState = rememberPreservedScrollState("models:image-preset:$presetId")
 
     if (preset == null) {
         Column(
-            Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
@@ -1796,7 +1835,7 @@ private fun ImagePresetKeyPage(
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回图片模型", color = Mint) }
@@ -2111,10 +2150,12 @@ private fun ProviderKeyPage(
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
 
+    val scrollState = rememberPreservedScrollState("models:provider:$providerId")
+
     // 服务商还没进目录（预置添加失败时）不硬画：回列表重试，保存失败的原因走全局 status。
     if (provider == null) {
         Column(
-            Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
+            Modifier.fillMaxSize().background(Card2).verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
@@ -2201,7 +2242,7 @@ private fun ProviderKeyPage(
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语言模型", color = Mint) }
@@ -2355,7 +2396,7 @@ private fun ProviderKeyPage(
                 ModelIconRow(
                     icon = Icons.Outlined.Settings,
                     title = "高级设置",
-                    value = "角色 / 推理 / 备用模型",
+                    value = "推理 / 备用模型",
                     onClick = onOpenAdvanced
                 )
             }
@@ -2400,11 +2441,11 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val providerStore = remember(context) { SpeechProviderConfigStore(context) }
     val saved = remember(context) { providerStore.read() }
-    var baseUrl by remember { mutableStateOf(saved?.baseUrl ?: "https://api.openai.com/v1") }
+    var baseUrl by remember { mutableStateOf(saved?.baseUrl.orEmpty()) }
     var realtimeModel by remember { mutableStateOf(saved?.model.orEmpty()) }
-    var inputModel by remember { mutableStateOf(saved?.inputModel ?: "gpt-transcribe") }
-    var outputModel by remember { mutableStateOf(saved?.outputModel ?: "gpt-4o-mini-tts") }
-    var voice by remember { mutableStateOf(saved?.voice ?: "alloy") }
+    var inputModel by remember { mutableStateOf(saved?.inputModel.orEmpty()) }
+    var outputModel by remember { mutableStateOf(saved?.outputModel.orEmpty()) }
+    var voice by remember { mutableStateOf(saved?.voice.orEmpty()) }
     var editingKey by remember { mutableStateOf(false) }
     var apiKeyDraft by remember { mutableStateOf("") }
     var savedKey by remember { mutableStateOf(saved?.apiKey.orEmpty()) }
@@ -2449,9 +2490,11 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
         }
     }
 
+    val scrollState = rememberPreservedScrollState("models:voice")
+
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语音模型", color = Mint) }
@@ -2556,11 +2599,11 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
                         configured = false
                         savedKey = ""
                         apiKeyDraft = ""
-                        baseUrl = "https://api.openai.com/v1"
+                        baseUrl = ""
                         realtimeModel = ""
-                        inputModel = "gpt-transcribe"
-                        outputModel = "gpt-4o-mini-tts"
-                        voice = "alloy"
+                        inputModel = ""
+                        outputModel = ""
+                        voice = ""
                         message = "语音服务配置已删除"
                     }.onFailure {
                         message = "删除失败：" + (it.message ?: "未知错误")
@@ -2643,9 +2686,11 @@ private fun VideoProviderKeyPage(onBack: () -> Unit) {
         }
     }
 
+    val scrollState = rememberPreservedScrollState("models:video")
+
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回视频模型", color = Mint) }

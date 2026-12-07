@@ -2,19 +2,13 @@ package app.nestro.ui
 
 import app.nestro.ui.theme.NestroTypeScale
 
-import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -53,13 +47,14 @@ private data class GeneratedPluginAuditEntry(
     val traces: List<AgentTaskTraceEntity>
 )
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun GeneratedPluginCenterPage(
     application: NestroApplication,
     configs: List<ModelConfig>,
     onUsage: (ModelConfig, Int, Int) -> Unit,
     onProviderUsage: (ModelConfig, Int, Int) -> Unit,
-    onChanged: () -> Unit
+    onBack: (() -> Unit)? = null
 ) {
     val store = remember(application) { GeneratedPluginStore(application) }
     val scope = rememberCoroutineScope()
@@ -73,7 +68,7 @@ internal fun GeneratedPluginCenterPage(
         })
     }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("插件以声明式工作流安装，不执行任意代码。") }
+    var status by remember { mutableStateOf("") }
     var pluginToExport by remember { mutableStateOf<GeneratedPluginPackage?>(null) }
     var auditEntries by remember { mutableStateOf<List<GeneratedPluginAuditEntry>>(emptyList()) }
 
@@ -153,7 +148,6 @@ internal fun GeneratedPluginCenterPage(
                 result.onSuccess { imported ->
                     application.refreshGeneratedPluginTools()
                     reload()
-                    onChanged()
                     status = "插件包“${imported.name}”已导入并安装，默认关闭。请检查后再启用。"
                 }.onFailure {
                     status = "插件导入失败：" + (it.message ?: "插件包无效或依赖工具不匹配")
@@ -163,17 +157,20 @@ internal fun GeneratedPluginCenterPage(
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("插件工坊", style = NestroTypeScale.pageTitle, modifier = Modifier.weight(1f))
+    SettingsPageScaffold(
+        title = "插件",
+        subtitle = "描述流程，主模型组合已注册能力生成插件；不执行任意代码。",
+        scrollKey = "plugins",
+        onBack = onBack,
+        headerTrailing = {
             OutlinedButton(onClick = { pluginImportLauncher.launch(arrayOf("application/json", "text/json")) }, enabled = !busy) {
                 Text("导入插件")
             }
         }
-        Text(
-            "描述你想自动化的流程，主模型会从已注册能力中组合工作步骤。插件仅允许调用只读或外部写入工具；执行时由统一 AgentRuntime 调度。",
-            style = NestroTypeScale.secondary
-        )
+    ) {
+        SettingsGroupLabel("创建插件")
+        SettingsGroupCard {
+            Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             value = request,
             onValueChange = { request = it.take(8_000) },
@@ -222,11 +219,13 @@ internal fun GeneratedPluginCenterPage(
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "生成中…" else "AI 生成插件草案") }
 
+            }
+        }
         if (status.isNotBlank()) AnimatedStatusText(status, style = NestroTypeScale.secondary)
 
         draft?.let { candidate ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingsGroupCard {
+                Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("草案预览", style = NestroTypeScale.rowTitle)
                     Text("${candidate.name} · ${candidate.id} · v${candidate.version}")
                     Text(candidate.description, style = NestroTypeScale.secondary)
@@ -251,8 +250,7 @@ internal fun GeneratedPluginCenterPage(
                                 updateTarget = null
                                 application.refreshGeneratedPluginTools()
                                 reload()
-                                onChanged()
-                                status = if (wasUpdate) "插件版本已更新并默认停用，可检查后重新启用。" else "插件已安装，默认关闭。启用后才能在主聊天中调用。"
+                                            status = if (wasUpdate) "插件版本已更新并默认停用，可检查后重新启用。" else "插件已安装，默认关闭。启用后才能在主聊天中调用。"
                             }.onFailure { status = it.message ?: "插件安装/更新失败" }
                         }) { Text(if (updateTarget == null) "安装（默认关闭）" else "更新版本（默认关闭）") }
                         OutlinedButton(onClick = { draft = null; updateTarget = null }) { Text("丢弃草案") }
@@ -261,16 +259,27 @@ internal fun GeneratedPluginCenterPage(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("执行审计", style = NestroTypeScale.rowTitle, modifier = Modifier.weight(1f))
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            SettingsGroupLabel("执行审计")
             OutlinedButton(onClick = { scope.launch { reloadAudit() } }, enabled = !busy) { Text("刷新记录") }
         }
         if (auditEntries.isEmpty()) {
-            Text("暂无插件执行记录。插件运行后会记录工具调用、结果和失败原因。", style = NestroTypeScale.secondary)
+            SettingsGroupCard {
+                Text(
+                    "暂无插件执行记录。",
+                    style = NestroTypeScale.secondary,
+                    color = Muted,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
         } else {
             auditEntries.forEach { entry ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SettingsGroupCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             "${entry.state.owner.removePrefix("generated-plugin:")} · ${entry.state.status}",
                             style = NestroTypeScale.rowTitle
@@ -396,25 +405,38 @@ internal fun GeneratedPluginCenterPage(
             }
         }
 
-        Text("已安装插件（${plugins.size}）", style = NestroTypeScale.rowTitle)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(plugins, key = { it.id }) { plugin ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SettingsGroupLabel("已安装插件（${plugins.size}）")
+        if (plugins.isEmpty()) {
+            SettingsGroupCard {
+                Text(
+                    "还没有安装插件。",
+                    style = NestroTypeScale.secondary,
+                    color = Muted,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+        }
+        plugins.forEach { plugin ->
+                SettingsGroupCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${plugin.name} · v${plugin.version}", style = NestroTypeScale.rowTitle)
                         Text(plugin.id, style = NestroTypeScale.groupLabel)
                         Text(plugin.description, style = NestroTypeScale.secondary)
                         val compatibility = runCatching {
                             GeneratedPluginPackageValidator.validate(plugin, application.agentToolCatalog)
                         }
-                        Text(
-                            if (compatibility.isSuccess) "工具依赖匹配"
-                            else "依赖不兼容：${compatibility.exceptionOrNull()?.message ?: "请重新审查插件"}",
-                            style = NestroTypeScale.groupLabel,
-                            color = if (compatibility.isSuccess) Mint else ColorStop
-                        )
+                        if (compatibility.isFailure) {
+                            Text(
+                                "依赖不兼容：${compatibility.exceptionOrNull()?.message ?: "请重新审查插件"}",
+                                style = NestroTypeScale.groupLabel,
+                                color = ColorStop
+                            )
+                        }
                         Text("${plugin.steps.size} 个步骤 · ${plugin.inputs.size} 个输入参数", style = NestroTypeScale.groupLabel)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Button(onClick = {
                                 val result = runCatching {
                                     store.setEnabled(plugin.id, !plugin.enabled, application.agentToolCatalog)
@@ -422,16 +444,14 @@ internal fun GeneratedPluginCenterPage(
                                 result.onSuccess {
                                     application.refreshGeneratedPluginTools()
                                     reload()
-                                    onChanged()
-                                    status = if (it.enabled) "插件已启用，可在主聊天中由模型按需调用。" else "插件已停用，已从工具目录移除。"
+                                                    status = if (it.enabled) "插件已启用，可在主聊天中由模型按需调用。" else "插件已停用，已从工具目录移除。"
                                 }.onFailure { status = it.message ?: "插件状态更新失败" }
                             }) { Text(if (plugin.enabled) "停用" else "启用") }
                             OutlinedButton(onClick = {
                                 if (store.remove(plugin.id)) {
                                     application.refreshGeneratedPluginTools()
                                     reload()
-                                    onChanged()
-                                    status = "插件已卸载。"
+                                                    status = "插件已卸载。"
                                 }
                             }) { Text("卸载") }
                             if (store.historyVersions(plugin.id).isNotEmpty()) {
@@ -440,8 +460,7 @@ internal fun GeneratedPluginCenterPage(
                                     result.onSuccess {
                                         application.refreshGeneratedPluginTools()
                                         reload()
-                                        onChanged()
-                                        status = "已回滚到 ${it.version}，插件默认停用。"
+                                                            status = "已回滚到 ${it.version}，插件默认停用。"
                                     }.onFailure { status = it.message ?: "插件回滚失败" }
                                 }) { Text("回滚上一版本") }
                             }
@@ -458,7 +477,6 @@ internal fun GeneratedPluginCenterPage(
                         }
                     }
                 }
-            }
         }
     }
 }
