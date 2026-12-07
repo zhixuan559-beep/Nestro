@@ -1,4 +1,11 @@
 package app.nestro.mcp
+import androidx.compose.foundation.background
+import app.nestro.ui.Card2
+import app.nestro.ui.Mint
+import app.nestro.ui.Muted
+import app.nestro.ui.ColorStop
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import app.nestro.NestroApplication
 import app.nestro.data.CapabilityRegistryStore
@@ -107,17 +114,17 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        modifier = Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("MCP 工具中心", style = MaterialTheme.typography.headlineSmall)
+        Text("MCP 工具中心", style = NestroTypeScale.pageTitle)
         Text(
             "连接支持 Streamable HTTP 的远程 MCP 服务。服务地址仅接受 HTTPS；不会在手机上启动或运行任意本地 MCP Server。工具发现不等于授权，必须逐个授权后才会进入任务工具目录。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = NestroTypeScale.secondary,
+            color = Muted
         )
-        Text("连接管理", style = MaterialTheme.typography.titleLarge)
-        Text("添加远程服务", style = MaterialTheme.typography.titleMedium)
+        Text("连接管理", style = NestroTypeScale.pageTitle)
+        Text("添加远程服务", style = NestroTypeScale.rowTitle)
         OutlinedTextField(
             value = serverName, onValueChange = { serverName = it },
             label = { Text("服务名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true
@@ -174,19 +181,19 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
         if (endpoint.isNotBlank() && McpEndpointPolicy.validate(endpoint) != null) {
             Text(
                 McpEndpointPolicy.validate(endpoint).orEmpty(),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall
+                color = ColorStop,
+                style = NestroTypeScale.secondary
             )
         }
         if (status.isNotBlank()) {
-            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(status, style = NestroTypeScale.secondary, color = Muted)
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
 
         HorizontalDivider()
-        Text("已连接服务（${servers.size}）", style = MaterialTheme.typography.titleMedium)
+        Text("已连接服务（${servers.size}）", style = NestroTypeScale.rowTitle)
         if (servers.isEmpty()) {
-            Text("还没有添加 MCP 服务。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("还没有添加 MCP 服务。", style = NestroTypeScale.secondary, color = Muted)
         }
         servers.forEach { server ->
             Card(Modifier.fillMaxWidth()) {
@@ -197,8 +204,8 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(server.name, style = MaterialTheme.typography.titleSmall)
-                            Text(server.endpoint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(server.name, style = NestroTypeScale.rowTitle)
+                            Text(server.endpoint, style = NestroTypeScale.secondary, color = Muted)
                         }
                         Switch(
                             checked = server.enabled,
@@ -222,7 +229,7 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                     }
                     Text(
                         if (repository.hasCredential(server.id)) "Bearer Token：已加密保存" else "Bearer Token：未配置",
-                        style = MaterialTheme.typography.labelSmall
+                        style = NestroTypeScale.groupLabel
                     )
                     OutlinedTextField(
                         value = credentialDrafts[server.id].orEmpty(),
@@ -274,7 +281,7 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                             }) { Text("清除凭据") }
                         }
                         TextButton(enabled = !loading, onClick = { deleteServer = server }) {
-                            Text("删除服务", color = MaterialTheme.colorScheme.error)
+                            Text("删除服务", color = ColorStop)
                         }
                     }
                 }
@@ -282,9 +289,9 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
         }
 
         HorizontalDivider()
-        Text("工具授权与调用", style = MaterialTheme.typography.titleLarge)
-        Text("全局授权", style = MaterialTheme.typography.titleMedium)
-        Text("已发现工具（${tools.size}）", style = MaterialTheme.typography.titleMedium)
+        Text("工具授权与调用", style = NestroTypeScale.pageTitle)
+        Text("全局授权", style = NestroTypeScale.rowTitle)
+        Text("已发现工具（${tools.size}）", style = NestroTypeScale.rowTitle)
         OutlinedTextField(
             value = toolSearch,
             onValueChange = { toolSearch = it },
@@ -297,7 +304,7 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                 it.description.contains(toolSearch, true) || it.serverName.contains(toolSearch, true)
         }
         if (tools.isEmpty()) {
-            Text("连接服务并刷新后，工具会显示在这里。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("连接服务并刷新后，工具会显示在这里。", style = NestroTypeScale.secondary, color = Muted)
         }
         visibleTools.forEach { tool ->
             Card(Modifier.fillMaxWidth()) {
@@ -308,11 +315,11 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(tool.name, style = MaterialTheme.typography.titleSmall)
+                            Text(tool.name, style = NestroTypeScale.rowTitle)
                             Text(
                                 tool.serverName + " · " + if (tool.readOnlyHint) "服务声明只读" else "写入/未知权限",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = NestroTypeScale.groupLabel,
+                                color = Muted
                             )
                         }
                         Switch(
@@ -335,10 +342,10 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                             }
                         )
                     }
-                    Text(tool.description.ifBlank { "服务未提供工具说明" }, style = MaterialTheme.typography.bodySmall)
+                    Text(tool.description.ifBlank { "服务未提供工具说明" }, style = NestroTypeScale.secondary)
                     Text(
                         if (tool.granted) "已授权：任务可发现此工具，每次调用仍需确认" else "未授权：不会注册到任务工具目录",
-                        style = MaterialTheme.typography.labelSmall
+                        style = NestroTypeScale.groupLabel
                     )
                     OutlinedButton(
                         enabled = tool.granted && !loading,
@@ -350,14 +357,14 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
         }
         // 项目授权（第十轮第 3 项自「能力与授权」页并入）：开关只控制当前项目，
         // 工具仍必须先在上面的全局授权里获得启用授权，规则与搬家前一致。
-        Text("项目授权", style = MaterialTheme.typography.titleMedium)
+        Text("项目授权", style = NestroTypeScale.rowTitle)
         Text(
             "这里的开关只控制当前项目；MCP 工具仍必须先获得上面的全局授权。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = NestroTypeScale.secondary,
+            color = Muted
         )
         if (tools.isEmpty()) {
-            Text("连接服务并发现工具后，项目授权会显示在这里。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("连接服务并发现工具后，项目授权会显示在这里。", style = NestroTypeScale.secondary, color = Muted)
         }
         tools.forEach { tool ->
             Card(Modifier.fillMaxWidth()) {
@@ -367,13 +374,13 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(tool.name, style = MaterialTheme.typography.titleSmall)
+                        Text(tool.name, style = NestroTypeScale.rowTitle)
                         Text(
                             tool.serverName + " · " + if (tool.granted) "全局已授权" else "全局未授权",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = NestroTypeScale.groupLabel,
+                            color = Muted
                         )
-                        Text(tool.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tool.description, style = NestroTypeScale.secondary, color = Muted)
                     }
                     Switch(
                         checked = projectGrantStates[tool.id] == true,
@@ -388,20 +395,20 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
             }
         }
         HorizontalDivider()
-        Text("记录与恢复", style = MaterialTheme.typography.titleLarge)
+        Text("记录与恢复", style = NestroTypeScale.pageTitle)
         if (recoverableTasks.isNotEmpty()) {
-            Text("待恢复的 MCP 调用（${recoverableTasks.size}）", style = MaterialTheme.typography.titleMedium)
+            Text("待恢复的 MCP 调用（${recoverableTasks.size}）", style = NestroTypeScale.rowTitle)
             recoverableTasks.forEach { task ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(task.title.ifBlank { task.capabilityId }, style = MaterialTheme.typography.titleSmall)
+                        Text(task.title.ifBlank { task.capabilityId }, style = NestroTypeScale.rowTitle)
                         Text(
                             if (task.status == AgentTaskStatus.WAITING_FOR_USER) "等待用户审批"
                             else "任务状态：${task.status}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            style = NestroTypeScale.secondary,
+                            color = Mint
                         )
-                        if (task.lastError.isNotBlank()) Text(task.lastError.take(240), style = MaterialTheme.typography.bodySmall)
+                        if (task.lastError.isNotBlank()) Text(task.lastError.take(240), style = NestroTypeScale.secondary)
                         Button(
                             enabled = !loading,
                             onClick = {
@@ -447,17 +454,17 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
         }
 
         HorizontalDivider()
-        Text("最近调用记录（${audits.size}）", style = MaterialTheme.typography.titleMedium)
+        Text("最近调用记录（${audits.size}）", style = NestroTypeScale.rowTitle)
         if (audits.isEmpty()) {
-            Text("MCP 工具调用记录会保存在本机，不记录调用参数或返回正文。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("MCP 工具调用记录会保存在本机，不记录调用参数或返回正文。", style = NestroTypeScale.secondary, color = Muted)
         }
         audits.take(20).forEach { audit ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
-                    Text(audit.serverName + " · " + audit.toolName, style = MaterialTheme.typography.bodySmall)
-                    Text(DateFormat.getDateTimeInstance().format(Date(audit.createdAt)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(audit.serverName + " · " + audit.toolName, style = NestroTypeScale.secondary)
+                    Text(DateFormat.getDateTimeInstance().format(Date(audit.createdAt)), style = NestroTypeScale.groupLabel, color = Muted)
                 }
-                Text(if (audit.succeeded) "成功" else "失败", color = if (audit.succeeded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                Text(if (audit.succeeded) "成功" else "失败", color = if (audit.succeeded) Mint else ColorStop, style = NestroTypeScale.groupLabel)
             }
         }
     }
@@ -472,10 +479,10 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                     Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("服务：" + tool.serverName, style = MaterialTheme.typography.bodySmall)
-                    Text(tool.description, style = MaterialTheme.typography.bodySmall)
-                    Text("参数 Schema", style = MaterialTheme.typography.labelLarge)
-                    Text(tool.inputSchemaJson.take(4_000), style = MaterialTheme.typography.bodySmall)
+                    Text("服务：" + tool.serverName, style = NestroTypeScale.secondary)
+                    Text(tool.description, style = NestroTypeScale.secondary)
+                    Text("参数 Schema", style = NestroTypeScale.value)
+                    Text(tool.inputSchemaJson.take(4_000), style = NestroTypeScale.secondary)
                     OutlinedTextField(
                         value = argumentsJson,
                         onValueChange = { argumentsJson = it },
@@ -485,12 +492,12 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                         maxLines = 10
                     )
                     if (validation != null) {
-                        Text(validation, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        Text(validation, color = ColorStop, style = NestroTypeScale.secondary)
                     }
                     Text(
                         "每次调用都会展示参数预览；服务端返回内容视为不可信数据，不会自动获得其他工具或设备权限。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = NestroTypeScale.groupLabel,
+                        color = Muted
                     )
                 }
             },
@@ -548,7 +555,7 @@ fun McpToolCenterPage(app: NestroApplication, projectId: String = "default") {
                             reload()
                         }
                     }
-                }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text("确认删除", color = ColorStop) }
             },
             dismissButton = { TextButton(onClick = { deleteServer = null }) { Text("取消") } }
         )
