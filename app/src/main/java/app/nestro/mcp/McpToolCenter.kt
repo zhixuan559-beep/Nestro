@@ -395,7 +395,7 @@ private object McpCredentialVault {
   return c.getSharedPreferences("nestro_local",Context.MODE_PRIVATE).contains(PREFIX+id)
  }
  fun read(c:Context,id:String):String{
-  if(!id.matches(Regex("[A-Za-z0-9_.-]{1,100}")))return 
+  if(!id.matches(Regex("[A-Za-z0-9_.-]{1,100}")))return ""
   val packed=c.getSharedPreferences("nestro_local",Context.MODE_PRIVATE).getString(PREFIX+id,null)?:return ""
   return runCatching{val p=packed.split(":");require(p.size==2);val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,Base64.decode(p[0],Base64.NO_WRAP)));cipher.updateAAD(id.toByteArray(Charsets.UTF_8));String(cipher.doFinal(Base64.decode(p[1],Base64.NO_WRAP)),Charsets.UTF_8)}.getOrElse{throw IllegalStateException("MCP 凭据无法解密，请重新保存 Bearer Token",it)}
  }
