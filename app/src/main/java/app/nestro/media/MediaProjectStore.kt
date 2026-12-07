@@ -203,6 +203,8 @@ object MediaProjectStore {
     private data class ExtractedMetadata(val durationMs: Long, val width: Int, val height: Int, val rotation: Int)
 
     private fun readMetadata(file: File, kind: MediaAssetKind): ExtractedMetadata {
+        // 普通文件没有媒体时长/尺寸，不走媒体解析（否则导入必失败）。
+        if (kind == MediaAssetKind.FILE) return ExtractedMetadata(0L, 0, 0, 0)
         if (kind == MediaAssetKind.IMAGE) {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, options)
@@ -263,7 +265,8 @@ object MediaProjectStore {
             mime.startsWith("video/") || listOf(".mp4", ".mov", ".mkv", ".webm").any(lower::endsWith) -> MediaAssetKind.VIDEO
             mime.startsWith("audio/") || listOf(".mp3", ".m4a", ".wav", ".aac", ".ogg", ".flac").any(lower::endsWith) -> MediaAssetKind.AUDIO
             mime.startsWith("image/") || listOf(".jpg", ".jpeg", ".png", ".webp", ".heic").any(lower::endsWith) -> MediaAssetKind.IMAGE
-            else -> error("仅支持视频、音频和图片素材")
+            // 第十一轮第 12 项：其余文件（文档/文本/压缩包等）按 FILE 入库，聊天里可发。
+            else -> MediaAssetKind.FILE
         }
     }
 
@@ -290,11 +293,16 @@ object MediaProjectStore {
             MediaAssetKind.VIDEO -> setOf("mp4", "mov", "mkv", "webm")
             MediaAssetKind.AUDIO -> setOf("mp3", "m4a", "wav", "aac", "ogg", "flac")
             MediaAssetKind.IMAGE -> setOf("jpg", "jpeg", "png", "webp", "heic")
+            MediaAssetKind.FILE -> setOf(
+                "txt", "md", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+                "csv", "json", "xml", "zip", "rar", "7z", "log", "rtf", "odt"
+            )
         }
         return extension.takeIf { it in allowed } ?: when (kind) {
             MediaAssetKind.VIDEO -> "mp4"
             MediaAssetKind.AUDIO -> "m4a"
             MediaAssetKind.IMAGE -> "jpg"
+            MediaAssetKind.FILE -> "bin"
         }
     }
 
@@ -311,7 +319,28 @@ object MediaProjectStore {
         "png" -> "image/png"
         "webp" -> "image/webp"
         "heic" -> "image/heic"
-        else -> "image/jpeg"
+        "txt", "md", "log" -> "text/plain"
+        "pdf" -> "application/pdf"
+        "csv" -> "text/csv"
+        "json" -> "application/json"
+        else -> if (kind == MediaAssetKind.FILE) "application/octet-stream" else "image/jpeg"
+    }
+
+    /**
+     * 第十一轮第 12 项：文本类文件把内容读出来随消息发给模型（上限 12000 字，
+     * 超出截断并注明）；非文本文件返回 null，靠 asset_id 标记让工具按需处理。
+     */
+    fun readTextFileContent(context: Context, asset: MediaAsset, maxChars: Int = 12_000): String? {
+        if (asset.kind != MediaAssetKind.FILE) return null
+        val textLike = asset.mimeType.startsWith("text/") ||
+            asset.fileName.substringAfterLast('.', "").lowercase() in
+            setOf("txt", "md", "csv", "json", "xml", "log", "rtf")
+        if (!textLike) return null
+        val file = assetFile(context, asset)
+        if (!file.isFile || file.length() > 2L * 1024 * 1024) return null
+        val text = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: return null
+        return if (text.length <= maxChars) text
+        else text.take(maxChars) + "\n…（文件较长，只附带了前 $maxChars 字）"
     }
 
     @Synchronized
@@ -340,6 +369,7 @@ object MediaProjectStore {
             MediaAssetKind.VIDEO -> setOf("mp4", "mov", "mkv", "webm")
             MediaAssetKind.AUDIO -> setOf("mp3", "m4a", "wav", "aac", "ogg", "flac")
             MediaAssetKind.IMAGE -> setOf("jpg", "jpeg", "png", "webp", "heic")
+            MediaAssetKind.FILE -> emptySet()
         }
         require(extension in allowedExtensions) { "处理结果文件类型与素材类别不匹配" }
         val mime = mimeFor(extension, kind)

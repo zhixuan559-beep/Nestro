@@ -88,6 +88,8 @@ internal object ChatMediaAttachmentResolver {
                     if (videoCount >= MAX_VIDEO_FILES_PER_REQUEST) null
                     else runCatching { prepareInlineMedia(context, asset, estimateVideoTokens(asset.durationMs)) }.getOrNull()
                 }
+                // 文件类不走内联媒体部件：文本内容已随草稿附带，非文本靠 asset_id 标记。
+                MediaAssetKind.FILE -> null
             } ?: continue
             val byteCount = (part.dataBase64.length * 3L / 4L).toInt()
             if (byteCount !in 1..remainingBytes) continue
@@ -97,6 +99,7 @@ internal object ChatMediaAttachmentResolver {
                 MediaAssetKind.IMAGE -> imageCount++
                 MediaAssetKind.AUDIO -> audioCount++
                 MediaAssetKind.VIDEO -> videoCount++
+                MediaAssetKind.FILE -> Unit
             }
         }
 
@@ -145,6 +148,7 @@ internal object ChatMediaAttachmentResolver {
             MediaAssetKind.AUDIO -> mime in supportedAudioMimeTypes
             MediaAssetKind.VIDEO -> mime in supportedVideoMimeTypes
             MediaAssetKind.IMAGE -> false
+            MediaAssetKind.FILE -> false
         }
         if (!supported) return null
         val bytes = file.readBytes()

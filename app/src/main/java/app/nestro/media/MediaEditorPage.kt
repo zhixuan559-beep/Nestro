@@ -1,10 +1,10 @@
 // 文件级 OptIn 标注必须写在 package 之前，否则 import 会被判非法（#1616：ksp 编译失败）。
-import app.nestro.ui.ColorStop
-
-import app.nestro.ui.theme.NestroTypeScale
 @file:OptIn(UnstableApi::class, ExperimentalApi::class)
 
 package app.nestro.media
+
+import app.nestro.ui.ColorStop
+import app.nestro.ui.theme.NestroTypeScale
 
 import android.content.Context
 import android.net.Uri
@@ -110,7 +110,7 @@ fun MediaEditorPage(
     suspend fun reload() {
         val result = withContext(Dispatchers.IO) {
             Triple(
-                MediaProjectStore.listAssets(context, projectId),
+                MediaProjectStore.listAssets(context, projectId).filter { it.kind != MediaAssetKind.FILE },
                 MediaProjectStore.readTimeline(context, projectId),
                 MediaRenderScheduler.list(context, projectId)
             )

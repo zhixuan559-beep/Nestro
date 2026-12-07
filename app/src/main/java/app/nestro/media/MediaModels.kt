@@ -3,7 +3,8 @@ package app.nestro.media
 import java.util.UUID
 import kotlin.math.roundToLong
 
-enum class MediaAssetKind { VIDEO, AUDIO, IMAGE }
+// 第十一轮第 12 项：FILE 为聊天上传的普通文件（文档/文本等），与媒体素材同库存储。
+enum class MediaAssetKind { VIDEO, AUDIO, IMAGE, FILE }
 enum class MediaTrackKind { VIDEO, AUDIO }
 enum class MediaRenderStatus { QUEUED, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED }
 enum class MediaIntelligenceCapability { TRANSCRIPTION, SCENE_DETECTION, AUDIO_PROCESSING, IMAGE_UNDERSTANDING }
