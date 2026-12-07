@@ -20,10 +20,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -177,16 +180,19 @@ internal fun rememberCustomMascotBitmap(path: String?, maxDimensionPx: Int = 512
     val cached = remember(normalized, maxDimensionPx) {
         normalized?.let { customMascotBitmapCache.get(customMascotCacheKey(it, maxDimensionPx)) }
     }
-    return produceState(initialValue = cached, key1 = normalized, key2 = maxDimensionPx) {
-        // 无条件赋值（lint ProduceStateDoesNotAssignValue 要求 producer 内必赋值）
-        value = when {
+    // 不用 produceState：其 lint 检测器不认 value = when{...} 赋值（#2212/#2213 两轮同红），
+    // 改 remember+LaunchedEffect 语义等价：命中缓存立即显示，未命中 IO 解码后回填。
+    var bitmap by remember(normalized, maxDimensionPx) { mutableStateOf(cached) }
+    LaunchedEffect(normalized, maxDimensionPx) {
+        bitmap = when {
             normalized == null -> null
             cached != null -> cached
             else -> withContext(Dispatchers.IO) {
                 loadCustomMascotBitmap(normalized, maxDimensionPx)
             }
         }
-    }.value
+    }
+    return bitmap
 }
 
 /**
