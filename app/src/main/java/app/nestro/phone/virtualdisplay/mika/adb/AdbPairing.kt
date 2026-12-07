@@ -1,6 +1,7 @@
 /* Adapted from Mika (https://github.com/wangzan101/Mika), Apache License 2.0. Original path: core/src/main/kotlin/com/wangzan101/mika/core/adb/AdbPairing.kt */
 package app.nestro.phone.virtualdisplay.mika.adb
 
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
@@ -46,19 +47,29 @@ class AdbPeerInfo(val type: Int, val data: String)
  */
 class AdbPairing(private val tls: AdbTls) {
     /** 与本机设备配对;校验结果同时就是实际连接地址,不再解析原 host。 */
-    fun pair(host: String, port: Int, code: String, timeoutMs: Int = 15_000): AdbPeerInfo {
+    fun pair(
+        host: String,
+        port: Int,
+        code: String,
+        timeoutMs: Int = 15_000,
+        onSocketOpened: ((Closeable) -> Unit)? = null,
+    ): AdbPeerInfo {
         val target = AdbHosts.ownSocketAddress(host, port) ?: throw AdbPairingException(
             AdbPairingException.Reason.NOT_LOCAL,
             "refusing to pair with $host: adb is only reachable on this device",
         )
         val socket = try {
-            tls.connect(target, timeoutMs)
+            tls.connect(target, timeoutMs, onSocketOpened)
         } catch (e: SSLException) {
             throw AdbPairingException(AdbPairingException.Reason.TLS_FAILED, "TLS handshake failed", e)
         } catch (e: IOException) {
             throw AdbPairingException(AdbPairingException.Reason.CONNECT_FAILED, "cannot connect to $host:$port", e)
         }
-        socket.use { return exchange(it, code) }
+        onSocketOpened?.invoke(socket)
+        socket.use {
+            it.soTimeout = timeoutMs
+            return exchange(it, code)
+        }
     }
 
     private fun exchange(socket: SSLSocket, code: String): AdbPeerInfo {

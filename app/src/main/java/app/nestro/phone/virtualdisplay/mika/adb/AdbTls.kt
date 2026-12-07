@@ -1,6 +1,7 @@
 /* Adapted from Mika (https://github.com/wangzan101/Mika), Apache License 2.0. Original path: core/src/main/kotlin/com/wangzan101/mika/core/adb/AdbTls.kt */
 package app.nestro.phone.virtualdisplay.mika.adb
 
+import java.io.Closeable
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.Principal
@@ -34,8 +35,13 @@ class AdbTls(
     }
 
     /** 用调用方已核对的 [target] 新建 TCP 连接并完成 TLS 握手;不重新解析主机名。 */
-    fun connect(target: InetSocketAddress, timeoutMs: Int): SSLSocket {
+    fun connect(
+        target: InetSocketAddress,
+        timeoutMs: Int,
+        onSocketOpened: ((Closeable) -> Unit)? = null,
+    ): SSLSocket {
         val plain = Socket()
+        onSocketOpened?.invoke(plain)
         try {
             plain.tcpNoDelay = true
             plain.connect(target, timeoutMs)

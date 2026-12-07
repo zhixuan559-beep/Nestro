@@ -64,8 +64,8 @@ internal class NsdWatchCoordinator<T>(
     private val resolveOnce: suspend (T) -> ResolveOutcome,
     private val resolveAttempts: Int = NsdAdbServiceFinder.DEFAULT_RESOLVE_ATTEMPTS,
     private val retryDelayMs: Long = NsdAdbServiceFinder.DEFAULT_RESOLVE_RETRY_MS,
+    private val resolveMutex: Mutex = Mutex(),
 ) {
-    private val resolveMutex = Mutex()
     private val portsByService = LinkedHashMap<String, Int>()
     private val lock = Any()
     private val closed = AtomicBoolean(false)
@@ -207,6 +207,7 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             onPorts = onPorts,
             onError = onError,
             resolveOnce = ::resolve,
+            resolveMutex = resolveMutex,
         )
         val usingWifiNetwork = AtomicBoolean(false)
         val closed = AtomicBoolean(false)

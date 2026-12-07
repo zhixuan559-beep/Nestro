@@ -200,12 +200,19 @@ class AdbConnection private constructor(
         private val HOST_BANNER = "host::\u0000".toByteArray(Charsets.US_ASCII)
 
         /** 连上本机 [host]:[port] 的 adbd。校验结果同时就是实际连接地址,不再解析原 host。 */
-        fun open(host: String, port: Int, tls: AdbTls, timeoutMs: Int = 10_000): AdbConnection {
+        fun open(
+            host: String,
+            port: Int,
+            tls: AdbTls,
+            timeoutMs: Int = 10_000,
+            onSocketOpened: ((Closeable) -> Unit)? = null,
+        ): AdbConnection {
             val target = AdbHosts.ownSocketAddress(host, port) ?: throw AdbConnectionException(
                 AdbConnectionException.Reason.NOT_LOCAL,
                 "refusing to connect to $host: adb is only reachable on this device",
             )
             val plain = Socket()
+            onSocketOpened?.invoke(plain)
             try {
                 plain.tcpNoDelay = true
                 plain.connect(target, timeoutMs)
