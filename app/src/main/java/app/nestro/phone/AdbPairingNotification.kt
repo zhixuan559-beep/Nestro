@@ -18,10 +18,16 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import app.nestro.MainActivity
 import app.nestro.NestroApplication
+import app.nestro.phone.virtualdisplay.mika.ConnectFailure
+import app.nestro.phone.virtualdisplay.mika.ConnectFailureException
+import app.nestro.phone.virtualdisplay.mika.ConnectFailureReason
+import app.nestro.phone.virtualdisplay.mika.ConnectOutcome
+import app.nestro.phone.virtualdisplay.mika.ConnectStage
 import app.nestro.phone.virtualdisplay.mika.MikaVirtualDisplayController
 import app.nestro.phone.virtualdisplay.mika.adb.AdbConnectionException
 import app.nestro.phone.virtualdisplay.mika.adb.AdbKeyUnreadableException
 import app.nestro.phone.virtualdisplay.mika.adb.AdbPairingException
+import app.nestro.phone.virtualdisplay.mika.adb.NsdDiscoveryException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +70,9 @@ data class AdbPairingSnapshot(
     val stageMessage: String = "",
     val lastError: String? = null,
     val failedStage: String? = null,
+    val failureReason: String? = null,
+    val attempt: Int = 0,
+    val maxAttempts: Int = 0,
     val lastPairedAtMillis: Long = 0L,
 )
 
@@ -81,6 +90,7 @@ object AdbPairingState {
     private const val KEY_PAIRED_PORT = "adb_pairing_last_port"
     private const val KEY_LAST_ERROR = "adb_pairing_last_error"
     private const val KEY_FAILED_STAGE = "adb_pairing_failed_stage"
+    private const val KEY_FAILURE_REASON = "adb_pairing_failure_reason"
     private const val KEY_PAIRED_AT = "adb_pairing_paired_at"
 
     private val lock = Any()
@@ -105,12 +115,14 @@ object AdbPairingState {
                     paired = value,
                     lastError = if (value) _snapshot.value.lastError else null,
                     failedStage = if (value) _snapshot.value.failedStage else null,
+                    failureReason = if (value) _snapshot.value.failureReason else null,
                 )
                 appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()?.apply {
                     putBoolean(KEY_PAIRED, value)
                     if (!value) {
                         remove(KEY_LAST_ERROR)
                         remove(KEY_FAILED_STAGE)
+                        remove(KEY_FAILURE_REASON)
                         remove(KEY_PAIRED_AT)
                     }
                 }?.commit()
@@ -139,6 +151,7 @@ object AdbPairingState {
             val savedPaired = prefs.getBoolean(KEY_PAIRED, false)
             val savedError = prefs.getString(KEY_LAST_ERROR, null)
             val savedStage = prefs.getString(KEY_FAILED_STAGE, null)
+            val savedReason = prefs.getString(KEY_FAILURE_REASON, null)
             val savedAt = prefs.getLong(KEY_PAIRED_AT, 0L)
             loadedFromPrefs = true
             val current = _snapshot.value
@@ -146,6 +159,7 @@ object AdbPairingState {
                 paired = current.paired || savedPaired,
                 lastError = current.lastError ?: savedError,
                 failedStage = current.failedStage ?: savedStage,
+                failureReason = current.failureReason ?: savedReason,
                 lastPairedAtMillis = if (current.lastPairedAtMillis > 0L) current.lastPairedAtMillis else savedAt,
             )
             _snapshot.value = merged
@@ -155,13 +169,16 @@ object AdbPairingState {
 
     fun isPaired(context: Context): Boolean = ensureLoaded(context).paired
 
-    fun markInProgress(stageMessage: String) {
+    fun markInProgress(stageMessage: String, attempt: Int = 0, maxAttempts: Int = 0) {
         synchronized(lock) {
             _snapshot.value = _snapshot.value.copy(
                 inProgress = true,
                 stageMessage = stageMessage,
+                attempt = attempt,
+                maxAttempts = maxAttempts,
                 lastError = null,
                 failedStage = null,
+                failureReason = null,
             )
         }
     }
@@ -179,13 +196,17 @@ object AdbPairingState {
                 putLong(KEY_PAIRED_AT, now)
                 remove(KEY_LAST_ERROR)
                 remove(KEY_FAILED_STAGE)
+                remove(KEY_FAILURE_REASON)
                 if (port != null && port in 1..65535) putInt(KEY_PAIRED_PORT, port)
             }.commit()
             _snapshot.value = _snapshot.value.copy(
                 paired = true,
                 discoveredPort = null,
+                attempt = 0,
+                maxAttempts = 0,
                 lastError = null,
                 failedStage = null,
+                failureReason = null,
                 lastPairedAtMillis = now,
             )
         }
@@ -200,35 +221,48 @@ object AdbPairingState {
                 .putBoolean(KEY_PAIRED, true)
                 .remove(KEY_LAST_ERROR)
                 .remove(KEY_FAILED_STAGE)
+                .remove(KEY_FAILURE_REASON)
                 .commit()
             _snapshot.value = _snapshot.value.copy(
                 paired = true,
                 discoveredPort = null,
                 inProgress = false,
                 stageMessage = "",
+                attempt = 0,
+                maxAttempts = 0,
                 lastError = null,
                 failedStage = null,
+                failureReason = null,
             )
         }
     }
 
     /** 已配对但后续连接/建屏/激活失败：保留 `paired = true`，记录具体卡住的步骤和原因。 */
-    fun markConnectionFailed(context: Context, stage: String, errorMessage: String) {
+    fun markConnectionFailed(
+        context: Context,
+        stage: String,
+        errorMessage: String,
+        reason: String? = null,
+    ) {
         val app = context.applicationContext
         synchronized(lock) {
             appContext = app
             loadedFromPrefs = true
-            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                .putBoolean(KEY_PAIRED, true)
-                .putString(KEY_LAST_ERROR, errorMessage)
-                .putString(KEY_FAILED_STAGE, stage)
-                .commit()
+            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+                putBoolean(KEY_PAIRED, true)
+                putString(KEY_LAST_ERROR, errorMessage)
+                putString(KEY_FAILED_STAGE, stage)
+                if (reason != null) putString(KEY_FAILURE_REASON, reason) else remove(KEY_FAILURE_REASON)
+            }.commit()
             _snapshot.value = _snapshot.value.copy(
                 paired = true,
                 inProgress = false,
                 stageMessage = "",
+                attempt = 0,
+                maxAttempts = 0,
                 lastError = errorMessage,
                 failedStage = stage,
+                failureReason = reason,
             )
         }
     }
@@ -242,12 +276,16 @@ object AdbPairingState {
             app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                 .putString(KEY_LAST_ERROR, errorMessage)
                 .putString(KEY_FAILED_STAGE, stage)
+                .remove(KEY_FAILURE_REASON)
                 .commit()
             _snapshot.value = _snapshot.value.copy(
                 inProgress = false,
                 stageMessage = "",
+                attempt = 0,
+                maxAttempts = 0,
                 lastError = errorMessage,
                 failedStage = stage,
+                failureReason = null,
             )
         }
     }
@@ -262,6 +300,7 @@ object AdbPairingState {
                     .remove(KEY_PAIRED_PORT)
                     .remove(KEY_LAST_ERROR)
                     .remove(KEY_FAILED_STAGE)
+                    .remove(KEY_FAILURE_REASON)
                     .remove(KEY_PAIRED_AT)
                     .commit()
                 loadedFromPrefs = true
@@ -553,46 +592,64 @@ object AdbPairingNotification {
         }
     }
 
-    /** 失败提示（已配对，后续连接/建屏/激活失败）：明确告知无需重输码，回手机控制页点「连接重试」。 */
-    internal fun humanizeConnectionFailure(stage: String, t: Throwable?): String {
+    /** 失败提示（已配对，后续连接/建屏/激活失败）：明确告知卡在哪步、为什么及下一步怎么办。 */
+    internal fun humanizeConnectionFailure(stage: String, t: Throwable?): String =
+        classifyConnectionFailure(stage, t).toUserMessage()
+
+    internal fun classifyConnectionFailure(stage: String, t: Throwable?): ConnectFailure {
         val cause = unwrapCause(t)
+        if (cause is ConnectFailureException) return cause.failure
         val timedOut = t is StepTimeoutException || cause is TimeoutCancellationException
-        if (cause is AdbKeyUnreadableException ||
-            (cause as? AdbConnectionException)?.reason == AdbConnectionException.Reason.UNAUTHORIZED
-        ) {
-            return "已配对，但设备未认可当前配对密钥（可能在系统设置里被撤销）：回 Nestro 手机控制页先点「连接重试」，不行再点「重新配对」。"
+        if (cause is AdbKeyUnreadableException) {
+            return ConnectFailure(ConnectStage.TLS_HANDSHAKE, ConnectFailureReason.KEY_UNREADABLE, cause.message, cause)
         }
-        return when (stage) {
-            STAGE_CONNECT_HELPER ->
-                if (timedOut) {
-                    "已配对成功，但连接无线调试助手超时：不用再输码，确认「无线调试」开着后回 Nestro 手机控制页点「连接重试」。"
-                } else {
-                    "已配对成功，但无线调试助手没连上：不用再输码，确认「无线调试」开着后回 Nestro 手机控制页点「连接重试」。"
-                }
-            STAGE_CREATE_SESSION ->
-                if (timedOut) {
-                    "已配对并连上助手，但创建虚拟屏超时：不用再输码，回 Nestro 手机控制页点「连接重试」。"
-                } else {
-                    "已配对并连上助手，但创建虚拟屏失败：不用再输码，回 Nestro 手机控制页点「连接重试」。"
-                }
-            STAGE_ACTIVATE ->
-                if (timedOut) {
-                    "已配对并建好虚拟屏，但激活手机控制超时：回 Nestro 手机控制页点「连接重试」。"
-                } else {
-                    "已配对并建好虚拟屏，但激活手机控制失败：回 Nestro 手机控制页点「连接重试」。"
-                }
-            else ->
-                "已配对成功，但后续连接未完成：不用再输码，回 Nestro 手机控制页点「连接重试」。"
+        if (cause is NsdDiscoveryException) {
+            return ConnectFailure(ConnectStage.DISCOVER_PORT, ConnectFailureReason.NSD_DISCOVERY_ERROR, cause.message, cause)
         }
+        if (cause is AdbConnectionException) {
+            return when (cause.reason) {
+                AdbConnectionException.Reason.UNAUTHORIZED ->
+                    ConnectFailure(ConnectStage.TLS_HANDSHAKE, ConnectFailureReason.UNAUTHORIZED, cause.message, cause)
+                AdbConnectionException.Reason.TLS_FAILED ->
+                    ConnectFailure(ConnectStage.TLS_HANDSHAKE, ConnectFailureReason.TLS_HANDSHAKE_FAILED, cause.message, cause)
+                AdbConnectionException.Reason.NOT_LOCAL,
+                AdbConnectionException.Reason.CONNECT_FAILED,
+                AdbConnectionException.Reason.PROTOCOL ->
+                    ConnectFailure(ConnectStage.TCP_CONNECT, ConnectFailureReason.TCP_CONNECT_FAILED, cause.message, cause)
+            }
+        }
+        val mappedStage = when (stage) {
+            ConnectStage.DISCOVER_PORT.id -> ConnectStage.DISCOVER_PORT
+            ConnectStage.TCP_CONNECT.id -> ConnectStage.TCP_CONNECT
+            ConnectStage.TLS_HANDSHAKE.id -> ConnectStage.TLS_HANDSHAKE
+            STAGE_CREATE_SESSION, ConnectStage.CREATE_SESSION.id -> ConnectStage.CREATE_SESSION
+            STAGE_ACTIVATE, ConnectStage.ACTIVATE.id -> ConnectStage.ACTIVATE
+            else -> ConnectStage.LAUNCH_HELPER
+        }
+        if (timedOut) {
+            val timeoutReason = when (mappedStage) {
+                ConnectStage.CREATE_SESSION -> ConnectFailureReason.SESSION_TIMEOUT
+                ConnectStage.ACTIVATE -> ConnectFailureReason.ACTIVATE_TIMEOUT
+                else -> ConnectFailureReason.TIMED_OUT
+            }
+            return ConnectFailure(mappedStage, timeoutReason, cause?.message, t)
+        }
+        val msg = cause?.message.orEmpty()
+        if (msg.contains("No local wireless-debugging connect port", ignoreCase = true)) {
+            return ConnectFailure(ConnectStage.DISCOVER_PORT, ConnectFailureReason.PORT_NOT_FOUND, msg, cause)
+        }
+        return ConnectFailure(mappedStage, ConnectFailureReason.UNEXPECTED, msg.ifBlank { null }, t)
     }
 
     private fun unwrapCause(t: Throwable?): Throwable? {
         var cur = t
         var depth = 0
         while (cur != null && depth < 6) {
-            if (cur is AdbPairingException ||
+            if (cur is ConnectFailureException ||
+                cur is AdbPairingException ||
                 cur is AdbConnectionException ||
                 cur is AdbKeyUnreadableException ||
+                cur is NsdDiscoveryException ||
                 cur is TimeoutCancellationException
             ) {
                 return cur
@@ -760,9 +817,15 @@ class AdbPairingService : Service() {
                     val stage = (t as? StageException)?.stage ?: currentStage
                     val failure = (t as? StageException)?.cause ?: t
                     val alreadyPaired = AdbPairingState.isPaired(this@AdbPairingService)
-                    if (alreadyPaired && t is TimeoutCancellationException) {
-                        val msg = AdbPairingNotification.humanizeConnectionFailure(stage, failure)
-                        AdbPairingState.markConnectionFailed(this@AdbPairingService, stage, msg)
+                    if (alreadyPaired && (t is TimeoutCancellationException || failure is ConnectFailureException)) {
+                        val classified = AdbPairingNotification.classifyConnectionFailure(stage, failure)
+                        val msg = classified.toUserMessage()
+                        AdbPairingState.markConnectionFailed(
+                            this@AdbPairingService,
+                            classified.stage.id,
+                            msg,
+                            classified.reason.name,
+                        )
                         postResultOnce(success = false, title = "已配对，但连接没完成", message = msg)
                     } else if (t !is CancellationException || t is TimeoutCancellationException) {
                         val msg = AdbPairingNotification.humanizePairingFailure(stage, failure)
@@ -846,29 +909,63 @@ class AdbPairingService : Service() {
             AdbPairingWatchdogService.stop(this@AdbPairingService)
 
             var connectStage = AdbPairingNotification.STAGE_CONNECT_HELPER
+            var activeFailureStage = ConnectStage.LAUNCH_HELPER
             return try {
                 onStageChanged(connectStage)
                 AdbPairingState.markInProgress("已配对，正在连接无线调试助手…")
-                val connected = withTimeoutOrNull(timeouts.connectHelperMs) {
-                    backend.connectHelper()
-                } ?: throw StepTimeoutException(connectStage)
-                if (!connected) throw IllegalStateException("未能连接到无线调试助手")
+                val helperOutcome = withTimeoutOrNull(timeouts.connectHelperMs) {
+                    backend.connectHelperResult()
+                }
+                when (helperOutcome) {
+                    null -> throw ConnectFailureException(
+                        ConnectFailure(
+                            stage = activeFailureStage,
+                            reason = ConnectFailureReason.TIMED_OUT,
+                        )
+                    )
+                    is ConnectOutcome.Failure -> {
+                        activeFailureStage = helperOutcome.failure.stage
+                        connectStage = helperOutcome.failure.stage.id
+                        throw ConnectFailureException(helperOutcome.failure)
+                    }
+                    ConnectOutcome.Success -> Unit
+                }
 
                 connectStage = AdbPairingNotification.STAGE_CREATE_SESSION
+                activeFailureStage = ConnectStage.CREATE_SESSION
                 onStageChanged(connectStage)
                 AdbPairingState.markInProgress("助手已连上，正在创建虚拟屏…")
-                withTimeoutOrNull(timeouts.createSessionMs) {
-                    backend.createSession(width = 540, height = 960, densityDpi = 420)
-                    true
-                } ?: throw StepTimeoutException(connectStage)
+                val sessionOutcome = withTimeoutOrNull(timeouts.createSessionMs) {
+                    backend.createSessionResult(width = 540, height = 960, densityDpi = 420)
+                }
+                when (sessionOutcome) {
+                    null -> throw ConnectFailureException(
+                        ConnectFailure(
+                            stage = ConnectStage.CREATE_SESSION,
+                            reason = ConnectFailureReason.SESSION_TIMEOUT,
+                        )
+                    )
+                    is ConnectOutcome.Failure -> throw ConnectFailureException(sessionOutcome.failure)
+                    ConnectOutcome.Success -> Unit
+                }
 
                 connectStage = AdbPairingNotification.STAGE_ACTIVATE
+                activeFailureStage = ConnectStage.ACTIVATE
                 onStageChanged(connectStage)
                 AdbPairingState.markInProgress("正在激活手机控制环境…")
-                val activated = withTimeoutOrNull(timeouts.activateMs) {
-                    backend.activatePhoneAgent()
-                } ?: throw StepTimeoutException(connectStage)
-                if (!activated) throw IllegalStateException("激活虚拟屏执行环境失败")
+                val activateOutcome = withTimeoutOrNull(timeouts.activateMs) {
+                    backend.activatePhoneAgentResult()
+                }
+                when (activateOutcome) {
+                    null -> throw ConnectFailureException(
+                        ConnectFailure(
+                            stage = ConnectStage.ACTIVATE,
+                            reason = ConnectFailureReason.ACTIVATE_TIMEOUT,
+                        )
+                    )
+                    is ConnectOutcome.Failure -> throw ConnectFailureException(activateOutcome.failure)
+                    ConnectOutcome.Success -> Unit
+                }
 
                 val prefs = applicationContext.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
                 if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
@@ -880,16 +977,28 @@ class AdbPairingService : Service() {
                     message = "配对成功，已连接：虚拟屏已就绪，可以直接派活。",
                 )
             } catch (cancelled: CancellationException) {
-                val msg = AdbPairingNotification.humanizeConnectionFailure(connectStage, cancelled)
-                AdbPairingState.markConnectionFailed(this@AdbPairingService, connectStage, msg)
+                val classified = AdbPairingNotification.classifyConnectionFailure(connectStage, cancelled)
+                val msg = classified.toUserMessage()
+                AdbPairingState.markConnectionFailed(
+                    this@AdbPairingService,
+                    classified.stage.id,
+                    msg,
+                    classified.reason.name,
+                )
                 throw cancelled
             } catch (t: Throwable) {
-                val msg = AdbPairingNotification.humanizeConnectionFailure(connectStage, t)
-                AdbPairingState.markConnectionFailed(this@AdbPairingService, connectStage, msg)
+                val classified = AdbPairingNotification.classifyConnectionFailure(connectStage, t)
+                val msg = classified.toUserMessage()
+                AdbPairingState.markConnectionFailed(
+                    this@AdbPairingService,
+                    classified.stage.id,
+                    msg,
+                    classified.reason.name,
+                )
                 PairingResult(
                     paired = true,
                     connected = false,
-                    failedStage = connectStage,
+                    failedStage = classified.stage.id,
                     message = msg,
                 )
             }
@@ -947,12 +1056,42 @@ class AdbPairingService : Service() {
         suspend fun connectHelper(): Boolean
         suspend fun createSession(width: Int, height: Int, densityDpi: Int)
         suspend fun activatePhoneAgent(): Boolean
+
+        suspend fun connectHelperResult(): ConnectOutcome =
+            if (connectHelper()) ConnectOutcome.Success
+            else ConnectOutcome.Failure(
+                ConnectFailure(ConnectStage.LAUNCH_HELPER, ConnectFailureReason.HELPER_EXEC_FAILED)
+            )
+
+        suspend fun createSessionResult(width: Int, height: Int, densityDpi: Int): ConnectOutcome {
+            return try {
+                createSession(width, height, densityDpi)
+                ConnectOutcome.Success
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                ConnectOutcome.Failure(
+                    AdbPairingNotification.classifyConnectionFailure(
+                        AdbPairingNotification.STAGE_CREATE_SESSION,
+                        t,
+                    )
+                )
+            }
+        }
+
+        suspend fun activatePhoneAgentResult(): ConnectOutcome =
+            if (activatePhoneAgent()) ConnectOutcome.Success
+            else ConnectOutcome.Failure(
+                ConnectFailure(ConnectStage.ACTIVATE, ConnectFailureReason.ACTIVATE_NO_SESSION)
+            )
     }
 
     internal data class PairingTimeouts(
         val discoveryMs: Long = 3_000L,
         val pairMs: Long = 12_000L,
-        val connectHelperMs: Long = 18_000L,
+        // 与 launchHelperResult 内部 20 秒预算对齐：管线不先于内部诊断截断，
+        // 否则最深失败原因还没落定就被笼统超时盖掉（整链总时限仍兜底）。
+        val connectHelperMs: Long = 20_000L,
         val createSessionMs: Long = 10_000L,
         val activateMs: Long = 5_000L,
         // 整链总时限 45 秒，远低于 Android 14+ shortService 的 180 秒上限，留出充裕的发结果通知时间。
@@ -971,11 +1110,21 @@ class AdbPairingService : Service() {
 
         override suspend fun connectHelper(): Boolean = controller.connectHelper()
 
+        override suspend fun connectHelperResult(): ConnectOutcome = controller.connectHelperResult()
+
         override suspend fun createSession(width: Int, height: Int, densityDpi: Int) {
             controller.createSession(width, height, densityDpi)
         }
 
+        override suspend fun createSessionResult(width: Int, height: Int, densityDpi: Int): ConnectOutcome =
+            when (val outcome = controller.createSessionResult(width, height, densityDpi)) {
+                is MikaVirtualDisplayController.SessionCreateOutcome.Created -> ConnectOutcome.Success
+                is MikaVirtualDisplayController.SessionCreateOutcome.Failed -> ConnectOutcome.Failure(outcome.failure)
+            }
+
         override suspend fun activatePhoneAgent(): Boolean = controller.activatePhoneAgent()
+
+        override suspend fun activatePhoneAgentResult(): ConnectOutcome = controller.activatePhoneAgentResult()
     }
 
     companion object {
