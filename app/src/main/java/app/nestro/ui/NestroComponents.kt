@@ -187,7 +187,12 @@ internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, o
                     ),
                     modifier = Modifier.widthIn(max = 320.dp)
                 ) {
-                    Text(displayContent, color = if (user) Bg else Ink, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
+                    // 第十一轮第 10 项：助手回复走 Markdown 轻渲染，** 星号不许裸露给用户。
+                    if (user) {
+                        Text(displayContent, color = Bg, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
+                    } else {
+                        Text(renderMarkdownLite(displayContent), color = Ink, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
+                    }
                 }
             }
             if (!user && setupMarker in message.content && onOpenMediaSetup != null) {
@@ -304,31 +309,6 @@ internal fun InputTagChip(label: String, onClear: () -> Unit) {
         ) {
             Text(label, color = Bg, style = NestroTypeScale.value)
             Text("×", color = Bg, style = NestroTypeScale.value)
-        }
-    }
-}
-
-/** 「＋」菜单里选 Agent/选技能用的单行选项：标题＋副标题，选中态打勾。 */
-@Composable
-internal fun PickerOptionRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        color = if (selected) Card2 else Card,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, color = Ink, style = NestroTypeScale.rowTitle)
-                if (subtitle.isNotBlank()) {
-                    Text(subtitle, color = Muted, style = NestroTypeScale.secondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                }
-            }
-            if (selected) Text("已选", color = Mint, style = NestroTypeScale.value)
         }
     }
 }

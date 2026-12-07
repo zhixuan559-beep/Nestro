@@ -140,6 +140,9 @@ fun CallPage(
     var connectionStatus by remember { mutableStateOf(CallConnectionStatus.NOT_CONFIGURED) }
     var connectionError by remember { mutableStateOf("") }
     var transcript by remember { mutableStateOf("") }
+    // 第十一轮第 8 项：真实电平驱动吉祥物——用户出声它聆听、它出声它张嘴说话。
+    var userSpeaking by remember { mutableStateOf(false) }
+    var assistantSpeaking by remember { mutableStateOf(false) }
     // P0 #2：视频自拍摄像头状态。cameraAvailable：null=未探查、true=有前置摄像头、false=无可用摄像头。
     var cameraPermissionGranted by remember {
         mutableStateOf(
@@ -166,6 +169,12 @@ fun CallPage(
                             mainHandler.post {
                                 connectionError = message
                                 connectionStatus = CallConnectionStatus.ERROR
+                            }
+                        }
+                        audio.onAudioLevels = { micLevel, speakerLevel ->
+                            mainHandler.post {
+                                userSpeaking = micLevel > app.nestro.speech.RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
+                                assistantSpeaking = speakerLevel > app.nestro.speech.RealtimeVoiceAudioController.SPEAKING_LEVEL_THRESHOLD
                             }
                         }
                         audio.start()
@@ -322,12 +331,15 @@ fun CallPage(
     val durationText = formatCallDuration(callSeconds)
     val subtitle = callSubtitle(connectionStatus, durationText, audioStateText, connectionError)
 
-    // 改版第 f 步：通话页吉祥物状态与顶栏/小窗一致——接通后说话、连接中思考、其余待机。
-    val callMascotState = when (connectionStatus) {
-        CallConnectionStatus.CONNECTED -> MascotState.Speaking
-        CallConnectionStatus.CONNECTING -> MascotState.Thinking
-        else -> MascotState.Idle
-    }
+    // 第十一轮第 8 项：通话吉祥物与真实音频绑定——此前接通恒为 Speaking 是假动；
+    // 现在用户说话它聆听、它出声才张嘴+手势、都没出声待听、连接中思考。
+    val callMascotState = deriveCallMascotState(
+        connected = connectionStatus == CallConnectionStatus.CONNECTED,
+        connecting = connectionStatus == CallConnectionStatus.CONNECTING,
+        userSpeaking = userSpeaking,
+        assistantSpeaking = assistantSpeaking,
+        muted = muted,
+    )
 
     Column(
         modifier = Modifier.fillMaxSize().background(Bg),

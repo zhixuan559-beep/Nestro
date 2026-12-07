@@ -162,6 +162,52 @@ fun mascotImageRes(state: MascotState): Int = when (state) {
 }
 
 /**
+ * 第十一轮第 8 项：通话页吉祥物状态与真实音频绑定（纯函数，便于单测）。
+ * 此前通话一接通就恒为 Speaking——用户说话时它也在「说话」，是假动。
+ * 现在：连接中思考、未接通待机、它出声（播放电平）才张嘴说话、
+ * 用户出声（麦克风电平且未静音）它聆听、都没出声时通话中待听。
+ */
+fun deriveCallMascotState(
+    connected: Boolean,
+    connecting: Boolean,
+    userSpeaking: Boolean,
+    assistantSpeaking: Boolean,
+    muted: Boolean,
+): MascotState = when {
+    connecting -> MascotState.Thinking
+    !connected -> MascotState.Idle
+    assistantSpeaking -> MascotState.Speaking
+    userSpeaking && !muted -> MascotState.Listening
+    else -> MascotState.Listening
+}
+
+/**
+ * 第十一轮第 8 项：状态手势（纯函数，phase 为 0..1 循环相位）。
+ * Speaking 摆头带手势感、Listening 点头、Working/Thinking 查资料式慢摆；
+ * Idle/Dozing/Happy 无手势——待机静止定版不回退。
+ */
+fun mascotGestureRotation(state: MascotState, phase: Float): Float {
+    val wave = sin(2.0 * PI * phase.coerceIn(0f, 1f)).toFloat()
+    return when (state) {
+        MascotState.Speaking -> wave * 2.5f
+        MascotState.Listening -> wave * 1.2f
+        MascotState.Working, MascotState.Thinking -> wave * 1.8f
+        else -> 0f
+    }
+}
+
+/** 手势上下浮动（dp）：Speaking 说话起伏、Listening 点头下压、干活小幅顿挫。 */
+fun mascotGestureBobDp(state: MascotState, phase: Float): Float {
+    val wave = sin(2.0 * PI * phase.coerceIn(0f, 1f)).toFloat()
+    return when (state) {
+        MascotState.Speaking -> wave * 1.2f
+        MascotState.Listening -> (if (wave > 0f) wave else 0f) * 1.5f
+        MascotState.Working, MascotState.Thinking -> wave * 0.7f
+        else -> 0f
+    }
+}
+
+/**
  * 分层脸部动画的纯函数（便于单测），时间一律取自组合开始后的毫秒数。
  * 眨眼：3.4 秒一个周期，闭合约 390ms（90ms 闭＋210ms 闭合保持＋90ms 睁），其余时间全睁。
  * （2026-11-30 第三轮：闭合保持 90ms→210ms——真机上 270ms 的眨眼在 56dp 头像上几乎看不见，
@@ -327,7 +373,18 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
     // 眨眼都只在非待机态跑；Idle 时不读无限过渡的值（不读就不触发重组），
     // 画面逐帧完全相同。状态切换的弹簧（倾斜/弹跳/变暗）仍保留，
     // Idle 的目标值本就是静止值（0/1/1），不会因此动起来。）
+    // 第十一轮第 8 项：手势相位（900ms 一循环）；still 时不读，保证待机逐帧静止。
+    val gesturePhaseState = breathTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "mascot-gesture-phase",
+    )
     val still = !animated || state == MascotState.Idle
+    val gesturePhase = if (still) 0f else gesturePhaseState.value
     val scale = (if (still) 1f else breathScale) *
         (if (animated) stateScale else 1f)
     val swayAmplitude = when (state) {
@@ -337,10 +394,11 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
     }
     return MascotMotion(
         scale = scale,
-        rotation = if (animated) rotation else 0f,
+        rotation = if (animated) rotation + mascotGestureRotation(state, gesturePhase) else 0f,
         alpha = if (animated) alpha else 1f,
         translationY = if (still) 0f else {
             -bobPhase * bobPx +
+                mascotGestureBobDp(state, gesturePhase) * with(density) { 1.dp.toPx() } +
                 if (state == MascotState.Working) (0.65f * typingFast + 0.35f * typingSlow) * typingPx else 0f
         },
         sway = if (still) 0f else (swayPhase * 2f - 1f) * swayAmplitude,

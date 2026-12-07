@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.Psychology
@@ -53,12 +52,11 @@ import app.nestro.data.ExpertProfile
 import app.nestro.ui.theme.NestroTypeScale
 
 /**
- * 第十轮第 3 项：资料页参数化为「某个 Agent 的资料页」——主助手与每个自建 Agent 同构，
- * 只剩单 Agent 项（头像、吉祥物形象与大小、该 Agent 的模型与参数、角色/简介/分组/
- * 挂载技能/启用），全局功能全部搬进设置栏，这里至多留一个跳设置页的入口行。
- * 编辑弹窗的字段并入本页各行（点行开对应编辑器），字段一个不删。
- * 「该 Agent 的模型」只选已配置模型（空 = 跟随全局），不在这里配 Key——
- * Key 配置只在设置 › 模型，一个意思一个坑。
+ * 第十一轮第 6 项：资料页「头像 / 吉祥物形象 / 吉祥物大小」三行合并成
+ * 「头像与吉祥物」一个入口；点击头卡头像或该行打开同一个弹窗，同页完成头像 Emoji
+ * 编辑、形象切换与吉祥物大小选择（除上传/全屏外不关弹窗）。
+ * 其余逻辑沿用：资料页仍参数化为某个 Agent，模型/参数/角色/简介/分组/挂载技能/
+ * 启用照旧，全局功能只在设置栏。
  */
 @Composable
 internal fun ProfilePage(
@@ -67,7 +65,6 @@ internal fun ProfilePage(
     isMainAssistant: Boolean,
     profile: ExpertProfile,
     rolePrompt: String,
-    // 已配置模型选项：id（注册表模型 id） to 显示名；空列表 = 还没配置模型。
     modelOptions: List<Pair<String, String>>,
     modelValueLabel: String,
     availableSkills: List<String>,
@@ -80,16 +77,25 @@ internal fun ProfilePage(
     onFullscreenMascot: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    // 当前打开的编辑器：rename/avatar/mascot/mascotSize/model/temperature/maxTokens/
+    // 当前打开的编辑器：rename/appearance/model/temperature/maxTokens/
     // role/description/group/skills，null = 没开。
     var editor by remember { mutableStateOf<String?>(null) }
     var draft by remember { mutableStateOf("") }
+    var editorError by remember { mutableStateOf("") }
     var skillDraft by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     fun openEditor(key: String, initial: String = "") {
         draft = initial
+        editorError = ""
         editor = key
     }
+
+    val mascotLabel = when {
+        profile.customMascotPath.isNotBlank() -> "已上传造型"
+        profile.mascot == "capybara" -> "卡皮巴拉"
+        else -> "无"
+    }
+    val currentMascotSize = MascotDisplaySize.fromStored(profile.mascotSize.ifBlank { null })
 
     when (editor) {
         "rename" -> ProfileTextEditorDialog(
@@ -105,29 +111,45 @@ internal fun ProfilePage(
                 editor = null
             }
         )
-        "avatar" -> ProfileTextEditorDialog(
-            title = "头像",
-            label = "头像 Emoji",
-            draft = draft,
-            onDraftChange = { draft = it.take(8) },
-            onDismiss = { editor = null },
-            onSave = {
-                onProfileChange(profile.copy(avatar = draft.trim().ifBlank { "✦" }))
-                editor = null
-            }
-        )
-        "mascot" -> AlertDialog(
+        "appearance" -> AlertDialog(
             onDismissRequest = { editor = null },
-            title = { Text("吉祥物形象") },
+            title = { Text("头像与吉祥物") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it.take(8) },
+                        label = { Text("头像 Emoji") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(
+                        onClick = {
+                            val clean = draft.trim().ifBlank { "✦" }
+                            onProfileChange(profile.copy(avatar = clean))
+                            draft = clean
+                        },
+                        modifier = Modifier.align(Alignment.End)
+                    ) { Text("保存") }
+
+                    if (profile.mascot.isNotBlank() || profile.customMascotPath.isNotBlank()) {
+                        Text(
+                            "现在显示的是吉祥物，头像 Emoji 在形象选「无」时才露出来。",
+                            color = Muted,
+                            style = NestroTypeScale.secondary
+                        )
+                    }
+                    ProfileGroupLabel("形象")
+
                     ProfileChoiceRow(
                         title = "卡皮巴拉",
                         subtitle = "毛绒拟真 3D，默认形象",
                         selected = profile.customMascotPath.isBlank() && profile.mascot == "capybara"
                     ) {
                         onProfileChange(profile.copy(mascot = "capybara", customMascotPath = ""))
-                        editor = null
                     }
                     ProfileChoiceRow(
                         title = "无（只用头像）",
@@ -135,7 +157,6 @@ internal fun ProfilePage(
                         selected = profile.customMascotPath.isBlank() && profile.mascot.isBlank()
                     ) {
                         onProfileChange(profile.copy(mascot = "", customMascotPath = ""))
-                        editor = null
                     }
                     ProfileChoiceRow(
                         title = "上传自己的造型图",
@@ -152,7 +173,6 @@ internal fun ProfilePage(
                             selected = false
                         ) {
                             onProfileChange(profile.copy(mascot = "capybara", customMascotPath = ""))
-                            editor = null
                         }
                     }
                     ProfileChoiceRow(
@@ -163,31 +183,22 @@ internal fun ProfilePage(
                         editor = null
                         onFullscreenMascot()
                     }
-                }
-            },
-            confirmButton = {},
-            dismissButton = { TextButton(onClick = { editor = null }) { Text("取消") } }
-        )
-        "mascotSize" -> AlertDialog(
-            onDismissRequest = { editor = null },
-            title = { Text("吉祥物大小") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val current = MascotDisplaySize.fromStored(profile.mascotSize.ifBlank { null })
+
+                    ProfileGroupLabel("大小")
+
                     MascotDisplaySize.values().forEach { option ->
                         ProfileChoiceRow(
                             title = option.title,
                             subtitle = option.description,
-                            selected = current == option
+                            selected = currentMascotSize == option
                         ) {
                             onProfileChange(profile.copy(mascotSize = option.key))
-                            editor = null
                         }
                     }
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = { editor = null }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { editor = null }) { Text("完成") } }
         )
         "model" -> AlertDialog(
             onDismissRequest = { editor = null },
@@ -234,12 +245,16 @@ internal fun ProfilePage(
             keyboardType = KeyboardType.Decimal,
             onDraftChange = { draft = it.take(8) },
             onDismiss = { editor = null },
+            error = editorError,
             onSave = {
                 val parsed = draft.trim().takeIf { it.isNotBlank() }?.toDoubleOrNull()
                 if (draft.isBlank() || (parsed != null && parsed in 0.0..2.0)) {
                     onProfileChange(profile.copy(temperature = parsed))
+                    editor = null
+                } else {
+                    // 第十一轮第 7 项：非法输入明说，不许静默关弹窗假装存了。
+                    editorError = "填 0 到 2 之间的数，或留空用模型默认"
                 }
-                editor = null
             }
         )
         "maxTokens" -> ProfileTextEditorDialog(
@@ -249,12 +264,15 @@ internal fun ProfilePage(
             keyboardType = KeyboardType.Number,
             onDraftChange = { draft = it.filter(Char::isDigit).take(5) },
             onDismiss = { editor = null },
+            error = editorError,
             onSave = {
                 val parsed = draft.trim().takeIf { it.isNotBlank() }?.toIntOrNull()
                 if (draft.isBlank() || (parsed != null && parsed in 1..32768)) {
                     onProfileChange(profile.copy(maxTokens = parsed))
+                    editor = null
+                } else {
+                    editorError = "填 1 到 32768 之间的整数，或留空用模型默认"
                 }
-                editor = null
             }
         )
         "role" -> ProfileTextEditorDialog(
@@ -338,7 +356,7 @@ internal fun ProfilePage(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // 头卡：头像是这个 Agent 的形象，点它改这个 Agent 的名字。
+        // 头卡：点名字区域改这个 Agent 的名字；点头像打开头像与吉祥物。
         Surface(
             onClick = { openEditor("rename", agentName) },
             color = Card,
@@ -353,13 +371,22 @@ internal fun ProfilePage(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                MascotAvatar(
-                    mascot = profile.mascot,
-                    avatar = profile.avatar,
-                    name = agentName,
-                    size = 54.dp,
-                    customImage = customImage
-                )
+                Surface(
+                    onClick = { openEditor("appearance", profile.avatar) },
+                    color = Card,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.size(54.dp).semantics {
+                        contentDescription = "头像与吉祥物"
+                    }
+                ) {
+                    MascotAvatar(
+                        mascot = profile.mascot,
+                        avatar = profile.avatar,
+                        name = agentName,
+                        size = 54.dp,
+                        customImage = customImage
+                    )
+                }
                 Column(Modifier.weight(1f)) {
                     Text(agentName, color = Ink, style = NestroTypeScale.pageTitle)
                     Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
@@ -370,28 +397,10 @@ internal fun ProfilePage(
         ProfileGroupLabel("形象")
         ProfileCard {
             ProfileRow(
-                icon = Icons.Outlined.Person,
-                title = "头像",
-                value = profile.avatar,
-                onClick = { openEditor("avatar", profile.avatar) }
-            )
-            ProfileDivider()
-            ProfileRow(
                 icon = Icons.Outlined.Pets,
-                title = "吉祥物形象",
-                value = when {
-                    profile.customMascotPath.isNotBlank() -> "已上传造型"
-                    profile.mascot == "capybara" -> "卡皮巴拉"
-                    else -> "无"
-                },
-                onClick = { openEditor("mascot") }
-            )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Palette,
-                title = "吉祥物大小",
-                value = MascotDisplaySize.fromStored(profile.mascotSize.ifBlank { null }).title,
-                onClick = { openEditor("mascotSize") }
+                title = "头像与吉祥物",
+                value = "$mascotLabel · ${currentMascotSize.title}",
+                onClick = { openEditor("appearance", profile.avatar) }
             )
         }
         ProfileGroupLabel("模型")
@@ -432,13 +441,17 @@ internal fun ProfilePage(
                 value = profile.description.ifBlank { "未设置" },
                 onClick = { openEditor("description", profile.description) }
             )
-            ProfileDivider()
-            ProfileRow(
-                icon = Icons.Outlined.Group,
-                title = "分组",
-                value = profile.group,
-                onClick = { openEditor("group", profile.group) }
-            )
+            // 第十一轮第 7 项：主助手没有「分组」与「启用」语义（分组只给自建 Agent 归类、
+            // 主助手停不掉），摆出来就是假功能——主助手资料页撤下这两行。
+            if (!isMainAssistant) {
+                ProfileDivider()
+                ProfileRow(
+                    icon = Icons.Outlined.Group,
+                    title = "分组",
+                    value = profile.group,
+                    onClick = { openEditor("group", profile.group) }
+                )
+            }
             ProfileDivider()
             ProfileRow(
                 icon = Icons.Outlined.Extension,
@@ -449,6 +462,7 @@ internal fun ProfilePage(
                     openEditor("skills")
                 }
             )
+            if (!isMainAssistant) {
             ProfileDivider()
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -462,6 +476,7 @@ internal fun ProfilePage(
                     onCheckedChange = { onProfileChange(profile.copy(enabled = it)) },
                     modifier = Modifier.semantics { contentDescription = "启用开关" }
                 )
+            }
             }
         }
         // 唯一保留的全局入口行：全局功能都在设置栏。
@@ -477,7 +492,7 @@ internal fun ProfilePage(
     }
 }
 
-/** 资料页行编辑器的单文本框弹窗（改名/头像/参数/角色/简介/分组共用）。 */
+/** 资料页行编辑器的单文本框弹窗（改名/参数/角色/简介/分组共用）。 */
 @Composable
 private fun ProfileTextEditorDialog(
     title: String,
@@ -487,6 +502,7 @@ private fun ProfileTextEditorDialog(
     onDismiss: () -> Unit,
     onSave: () -> Unit,
     testTag: String? = null,
+    error: String = "",
     minLines: Int = 1,
     keyboardType: KeyboardType = KeyboardType.Text,
 ) {
@@ -494,6 +510,7 @@ private fun ProfileTextEditorDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(
                 value = draft,
                 onValueChange = onDraftChange,
@@ -505,6 +522,8 @@ private fun ProfileTextEditorDialog(
                     if (testTag != null) Modifier.testTag(testTag) else Modifier
                 )
             )
+            if (error.isNotBlank()) Text(error, color = ColorStop, style = NestroTypeScale.secondary)
+            }
         },
         confirmButton = { TextButton(onClick = onSave) { Text("保存") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
