@@ -130,10 +130,10 @@ class AdbPairingServiceTest {
         val text = resultNotif.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         assertTrue("成功通知标题应包含配对成功: $title", title.contains("配对成功"))
         assertTrue("成功通知正文应说明已连接: $text", text.contains("已连接"))
-        assertFalse(
-            "配对成功后 4101 输码通知必须撤掉",
-            manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_ENTRY }
-        )
+        // cancel 是系统侧异步的：等它真撤掉再断言，不与通知服务赛跑。
+        waitUntil("配对成功后 4101 输码通知必须撤掉") {
+            manager.activeNotifications.none { it.id == AdbPairingNotification.NOTIFICATION_ID_ENTRY }
+        }
         assertEquals(listOf("pair:37123:123456", "connect", "session", "activate"), steps)
         assertTrue("配对后内存状态应为已配对", AdbPairingState.isPaired(context))
         AdbPairingState.reloadFromPrefsForTest(context)
