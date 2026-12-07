@@ -81,9 +81,10 @@ class SkillLibraryInteractionTest {
         // 用同级“删除”锚定新建技能卡内的“停用”按钮；先滚到可见再点（新建卡片在列表末尾）。
         composeRule.onNode(hasText("停用").and(hasAnySibling(hasText("删除")))).performScrollTo().performClick()
         composeRule.onNodeWithText("已停用").assertIsDisplayed()
-        // 重新启用后 13 张技能卡（12 个默认＋新建）都显示“已启用”，不能按文本断言唯一节点；
-        // 计 13 个即证明新建技能已回到启用态（若启用失败会只剩 12 个，且仍有“已停用”）。
+        // 第14轮项8：正常状态不播报，启用态不再显示“已启用”标签，只在停用时显示“已停用”。
+        // 重新启用后“已停用”消失、13 个“停用”按钮齐全，即证明新建技能已回到启用态。
         composeRule.onNodeWithText("启用").performClick()
-        composeRule.onAllNodesWithText("已启用").assertCountEquals(13)
+        composeRule.onAllNodesWithText("已停用").assertCountEquals(0)
+        composeRule.onAllNodesWithText("停用").assertCountEquals(13)
     }
 }

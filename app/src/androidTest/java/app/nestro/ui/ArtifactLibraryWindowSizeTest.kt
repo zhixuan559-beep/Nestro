@@ -5,22 +5,26 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import app.nestro.data.ArtifactStore
-import java.io.File
+import app.nestro.data.GeneratedFilesRepository
+import app.nestro.media.MediaProjectStore
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
-import org.junit.Assert.assertEquals
+import java.io.File
+import java.util.UUID
 
 class ArtifactLibraryWindowSizeTest {
     @get:Rule
@@ -30,64 +34,58 @@ class ArtifactLibraryWindowSizeTest {
     fun clearArtifacts() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         File(context.filesDir, "artifacts").deleteRecursively()
+        File(context.filesDir, "media-editor/artifact-ui-project").deleteRecursively()
+        File(context.filesDir, "media-editor/window-test-project").deleteRecursively()
     }
 
     @After
     fun removeArtifacts() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         File(context.filesDir, "artifacts").deleteRecursively()
+        File(context.filesDir, "media-editor/artifact-ui-project").deleteRecursively()
+        File(context.filesDir, "media-editor/window-test-project").deleteRecursively()
     }
 
     @Test
-    fun searchFiltersArtifactsAndHistoricalVersionCanBeRestoredAsNewVersion() {
+    fun listsRealGeneratedFilesAcrossStoresAndHandlesDeletion() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        ArtifactStore.save(context, "artifact-ui-project", "Keep Plan", "# first version")
-        ArtifactStore.save(context, "artifact-ui-project", "Other Notes", "# unrelated")
+        val projectId = "artifact-ui-project"
+        val savedDoc = ArtifactStore.save(context, projectId, "Keep Plan", "# first version")
+        val exportedVideo = MediaProjectStore.exportFile(context, projectId, UUID.randomUUID().toString())
+        exportedVideo.writeBytes(byteArrayOf(0, 0, 0, 24, 102, 116, 121, 112))
 
-        composeRule.setContent { ArtifactLibraryPage("artifact-ui-project") }
+        val loaded = GeneratedFilesRepository.list(context, projectId)
+        assertEquals(2, loaded.size)
+        assertTrue(loaded.any { it.displayName == "Keep Plan.md" })
+        assertTrue(loaded.any { it.displayName == exportedVideo.name })
+
+        composeRule.setContent { ArtifactLibraryPage(projectId) }
+        composeRule.waitUntil(timeoutMillis = 15_000) {
+            composeRule.onAllNodesWithText("Keep Plan.md").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithText(exportedVideo.name).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Keep Plan.md").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(exportedVideo.name).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("2 个").assertIsDisplayed()
+
+        // 真实删除一项并确认
+        composeRule.onNodeWithContentDescription("删除 Keep Plan.md").performScrollTo().performClick()
         composeRule.waitForIdle()
-
-        composeRule.onNodeWithText("搜索作品名称").performTextInput("Keep")
-        composeRule.onNodeWithText("Keep Plan").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Other Notes").assertCountEquals(0)
-
-        composeRule.onNodeWithText("预览").performClick()
-        // “预览”读文件是异步协程（Dispatchers.IO 读完才置 preview 态弹对话框），
-        // 按钮在断言瞬间可能尚未完成显示；等它真正显示出来再断言，避免时序抖动。
-        // #2108：API 30 模拟器上 10 秒内对话框没出现（ComposeTimeoutException），
-        // 不是断言错——放宽到 30 秒给慢模拟器留余量。
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithText("恢复为新版本").assertIsDisplayed()
-            }.isSuccess
+        composeRule.onNodeWithText("确认删除").performClick()
+        composeRule.waitUntil(timeoutMillis = 15_000) {
+            composeRule.onAllNodesWithText("Keep Plan.md").fetchSemanticsNodes().isEmpty()
         }
-        composeRule.onNodeWithText("恢复为新版本").assertIsDisplayed()
-        composeRule.onNodeWithText("恢复为新版本").performClick()
-        // 恢复是异步协程（Dispatchers.IO 保存，refresh 后 LaunchedEffect 再异步重读），
-        // waitForIdle 不覆盖这类协程；等新版本真正落盘再断言，避免时序抖动。
-        // #1948：裸 waitForIdle 后立即断言，存盘未完成时 list 只有 2 条而失败。
-        // #2108 同测第一处等待已证实 10 秒不够，同步放宽到 30 秒。
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            ArtifactStore.list(context, "artifact-ui-project").size == 3
-        }
+        assertTrue(ArtifactStore.list(context, projectId).isEmpty())
 
-        // list() 按版本逐条返回（ArtifactStoreTest 已定：同一标题保存两次即 2 条记录）；
-        // 恢复为新版本会新增一条 v2 记录：Keep Plan v1+v2、Other Notes v1，共 3 条。
-        assertEquals(3, ArtifactStore.list(context, "artifact-ui-project").size)
-        assertEquals(
-            listOf(1, 2),
-            ArtifactStore.list(context, "artifact-ui-project")
-                .filter { it.title == "Keep Plan" }.map { it.version }.sorted()
-        )
-        assertEquals(
-            listOf(1),
-            ArtifactStore.list(context, "artifact-ui-project")
-                .filter { it.title == "Other Notes" }.map { it.version }
-        )
+        // 外部直接删文件后数据源不崩溃、自动消失
+        assertTrue(exportedVideo.delete())
+        assertTrue(GeneratedFilesRepository.list(context, projectId).isEmpty())
     }
 
     @Test
     fun artifactLibraryRemainsScrollableAcrossPhoneFoldableAndTabletWidths() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        ArtifactStore.save(context, "window-test-project", "Window Doc", "# body")
         val windowSize = mutableStateOf(DpSize(320.dp, 640.dp))
         composeRule.setContent {
             DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(windowSize.value)) {
@@ -104,9 +102,9 @@ class ArtifactLibraryWindowSizeTest {
         ).forEach { size ->
             composeRule.runOnIdle { windowSize.value = size }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("产物库").assertIsDisplayed()
-            composeRule.onNodeWithText("产物名称").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithText("已保存的产物").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("生成的文件").assertIsDisplayed()
+            composeRule.onNodeWithText("Window Doc.md").performScrollTo().assertIsDisplayed()
+            composeRule.onAllNodesWithText("产物名称").assertCountEquals(0)
         }
     }
 }

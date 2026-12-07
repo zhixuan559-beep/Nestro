@@ -3,8 +3,10 @@ package app.nestro.ui
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.DpSize
@@ -36,10 +38,12 @@ class CapabilityDirectoryWindowSizeTest {
         ).forEach { size ->
             composeRule.runOnIdle { windowSize.value = size }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("能力目录").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithText("社区目录 HTTPS 地址").performScrollTo().assertIsDisplayed()
-            // 生产侧条目已改名：“语音输出（预留）”改为“语音输出”，状态另以“已接入”显示。
-            composeRule.onNodeWithText("语音输出").performScrollTo().assertExists()
+            composeRule.onNodeWithText("统一能力授权").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("项目授权与调用审计").performScrollTo().assertIsDisplayed()
+            composeRule.onAllNodesWithText("能力目录").assertCountEquals(0)
+            composeRule.onAllNodesWithText("内置目录").assertCountEquals(0)
+            composeRule.onAllNodesWithText("社区目录 HTTPS 地址").assertCountEquals(0)
+            composeRule.onAllNodesWithText("本地能力").assertCountEquals(0)
         }
     }
 }

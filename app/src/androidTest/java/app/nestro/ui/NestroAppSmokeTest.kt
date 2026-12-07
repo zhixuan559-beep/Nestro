@@ -96,15 +96,6 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithContentDescription("菜单").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("电话").assertIsDisplayed()
     }
-    @Test
-    fun opensConversationHistoryFromSettings() {
-        // 第十轮第 3 项：最近对话在设置 › 数据。
-        openSettings()
-        composeRule.onNodeWithText("最近对话", substring = true).performScrollTo().performClick()
-
-        composeRule.onNodeWithText("搜索会话标题与内容").assertIsDisplayed()
-        composeRule.onNodeWithText("＋ 新建对话").assertIsDisplayed()
-    }
 
     @Test
     fun systemBackReturnsFromToolPageToChat() {
@@ -155,7 +146,7 @@ class NestroAppSmokeTest {
 
     @Test
     fun settingsListsEveryManagementDestination() {
-        // 第十轮第 3 项：全部管理入口收进设置八组。
+        // 精简后的设置保留六组核心入口，已删分组与手动入口不再出现。
         openSettings()
         listOf(
             "MCP",
@@ -163,49 +154,32 @@ class NestroAppSmokeTest {
             "能力与授权",
             "Agent 与群聊",
             "技能",
-            "自动化",
-            "任务中心",
             "记忆与备份",
             "知识库",
-            "生成的文件",
-            "项目空间",
-            "最近对话",
-            "手机控制",
-            "电脑（虚拟屏）",
-            "电话与语音",
-            "媒体工作区",
-            "代码工作区",
-            "Git 工作区"
+            "生成的文件"
         ).forEach { destination ->
             composeRule.onNodeWithText(destination, substring = false)
                 .performScrollTo()
                 .assertIsDisplayed()
         }
-        composeRule.onAllNodesWithText("工具与扩展", substring = false).assertCountEquals(0)
+        listOf(
+            "自动化",
+            "任务中心",
+            "项目空间",
+            "最近对话",
+            "设备",
+            "手机控制",
+            "电脑（虚拟屏）",
+            "电话与语音",
+            "创作与开发",
+            "媒体工作区",
+            "代码工作区",
+            "Git 工作区",
+            "工具与扩展"
+        ).forEach { removed ->
+            composeRule.onAllNodesWithText(removed, substring = false).assertCountEquals(0)
+        }
     }
-
-    @Test
-    fun opensProjectSpacesFromSettings() {
-        // 第十轮第 3 项：项目空间在设置 › 数据。
-        openSettings()
-        composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().performClick()
-
-        composeRule.onNodeWithText("每个空间拥有独立会话与项目指令。", substring = true).assertIsDisplayed()
-    }
-
-    @Test
-    fun opensVoiceInputGuidanceFromSettings() {
-        // 第十轮第 3 项：电话与语音在设置 › 设备。
-        openSettings()
-        composeRule.onNodeWithText("电话与语音", substring = false).performScrollTo().performClick()
-
-        composeRule.onNodeWithText("语音输入与输出").assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "语音输入：在聊天输入框按住麦克风说话，松开后由 Android 系统识别服务转写并发送。",
-            substring = true
-        ).assertIsDisplayed()
-    }
-
 
     @Test
     fun opensKnowledgeBaseAndReturnsToNewConversation() {
@@ -233,21 +207,15 @@ class NestroAppSmokeTest {
     }
 
     @Test
-    fun opensWorkflowAndSettingsDestinations() {
-        // 第十轮第 3 项：自动化（工作流）在设置 › Agent 与能力。
-        openSettings()
-        composeRule.onNodeWithText("自动化", substring = false).performScrollTo().performClick()
-        composeRule.onNodeWithText("工作流").assertIsDisplayed()
-        composeRule.onNodeWithText("自动调度").performClick()
-        composeRule.onNodeWithText("本机保存 · 支持重复日程与后台提醒").assertIsDisplayed()
-        composeRule.onNodeWithText("返回工作流").performClick()
-        composeRule.onNodeWithText("工作流").assertIsDisplayed()
-
-        // 第四轮 P1-B：工作流是子页、无主界面顶栏，回主界面走系统返回，不再点「菜单」。
-        backToChat()
+    fun opensBackupAndArtifactsSettingsDestinations() {
         openSettings()
         composeRule.onNodeWithText("记忆与备份", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("本地数据备份").assertIsDisplayed()
+
+        backToChat()
+        openSettings()
+        composeRule.onNodeWithText("生成的文件", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("生成的文件", substring = false).assertIsDisplayed()
     }
 
     @Test
@@ -284,7 +252,7 @@ class NestroAppSmokeTest {
         composeRule.onNodeWithText("测试连接", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("保存 Key", substring = false).assertIsDisplayed()
         // Key 页里的「高级设置」行（按行右值定位，组标签同名）进高级设置层。
-        composeRule.onNodeWithText("角色 / 推理 / 备用模型", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("推理 / 备用模型", substring = false).performScrollTo().performClick()
         composeRule.onNodeWithText("高级设置", substring = false).assertIsDisplayed()
         composeRule.onNodeWithText("保存模型配置").performScrollTo().assertIsDisplayed()
     }
@@ -296,49 +264,24 @@ class NestroAppSmokeTest {
             .edit()
             .clear()
             .commit()
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            (composeRule.activity.application as app.nestro.NestroApplication).database.clearAllTables()
+        }
         composeRule.activityRule.scenario.recreate()
         composeRule.waitForIdle()
 
-        // 启动恢复是异步的：必须等它真正落定再建会话、再输入。只等空态标题消失并不可靠——
-        // 慢模拟器上恢复（读 Room 全量会话＋初始化模型）常超过 15 秒，等满就继续会撞上恢复后到的
-        // 快照覆盖：消息发进旧会话的长列表底部、气泡屏外不可见，三次重试也救不回来（#1719–#1724、
-        // #1730 均是这副症状：提示在、用户消息不在、滑到底仍为 0）。
-        // restore() 成功后会把 room_storage_initialized 置 true，直接等这个标志位才是恢复落定的信号；
-        // 恢复失败（Room 不可用）时标志位不出现，等满 90 秒就按旧逻辑继续，不因此硬失败。
         runCatching {
             composeRule.waitUntil(timeoutMillis = 90_000) {
                 composeRule.activity.getSharedPreferences("nestro_local", 0)
                     .getBoolean("room_storage_initialized", false)
             }
         }
-        // 标志位只证明 restore() 已返回，其后快照落到界面上还要一个主线程轮转；等空闲后再看标题。
         composeRule.waitForIdle()
-        runCatching {
-            composeRule.waitUntil(timeoutMillis = 15_000) {
-                composeRule.onAllNodesWithText("有什么可以帮忙？").fetchSemanticsNodes().isEmpty()
-            }
-        }
-
-        // 恢复会选中 Room 里残留的旧会话（套件先跑的测试留下的消息都在里面），提示追加在长列表底部、
-        // 节点未合成时 waitUntil 里的 performScrollTo 永远找不到它，盲重发也救不回来；
-        // 先开一个全新空会话再发送，提示就是列表里唯二的消息之一，不依赖滚动也能直接显示。
-        // 注意抽屉里的「新建对话」只回首页不建会话，要去「最近对话」页点「＋ 新建对话」按钮才建空会话。
-        // 第十轮第 3 项：最近对话在设置 › 数据。
-        openSettings()
-        composeRule.onNodeWithText("最近对话", substring = true).performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            runCatching {
-                composeRule.onNodeWithText("＋ 新建对话").assertIsDisplayed()
-            }.isSuccess
-        }
-        composeRule.onNodeWithText("＋ 新建对话").performClick()
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
                 composeRule.onNodeWithText("长按说话，轻触输入").assertIsDisplayed()
             }.isSuccess
         }
-        // 新会话建好后必须是空的才往下走：若此时空态标题不在屏上，说明视图里仍是恢复出的旧会话
-        // 长列表，消息发进去会沉底不可见——直接停在这里报出来，别等发送断言再含糊失败。
         composeRule.waitUntil(timeoutMillis = 30_000) {
             runCatching {
                 composeRule.onNodeWithText("有什么可以帮忙？").assertIsDisplayed()
@@ -592,7 +535,7 @@ class NestroAppSmokeTest {
         // 第八轮第 2 项：DeepSeek 在第三层，先点「语言模型」分类。
         composeRule.onNodeWithText("语言模型", substring = false).performClick()
         composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
-        composeRule.onNodeWithText("角色 / 推理 / 备用模型", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("推理 / 备用模型", substring = false).performScrollTo().performClick()
 
         composeRule.onNodeWithText("保存模型配置").performScrollTo().performClick()
 
@@ -606,7 +549,7 @@ class NestroAppSmokeTest {
         // 第八轮第 2 项：DeepSeek 在第三层，先点「语言模型」分类。
         composeRule.onNodeWithText("语言模型", substring = false).performClick()
         composeRule.onNodeWithText("DeepSeek", substring = false).performScrollTo().performClick()
-        composeRule.onNodeWithText("角色 / 推理 / 备用模型", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("推理 / 备用模型", substring = false).performScrollTo().performClick()
 
         composeRule.onNodeWithText("测试当前编辑配置")
             .performScrollTo()
@@ -619,54 +562,41 @@ class NestroAppSmokeTest {
             composeRule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             composeRule.waitForIdle()
 
-            // 第十轮第 3 项：项目空间在设置 › 数据。
+            // 知识库在设置 › 数据。
             openSettings()
-            // 设置页经 Crossfade 异步切换，横屏重组后内容可能晚于点击返回；
-            // 先等「项目空间」真正出现再滚到可见并点击，避免时序抖动。
-            // #1963 attempt 2 教训（此前 #1709/#1921/#1923 同款 30 秒超时）：
-            // 旧写法把 performScrollTo 包进 waitUntil 轮询——页未打开或滚动祖先
-            // 未就绪时每次都抛错，30 秒等不到。改成两段：先等行进树（不滚，滚动
-            // 状态不影响进树），再滚一次断言；内容已铺满无需滚动时 performScrollTo
-            // 会抛错，行本身已可见即可。首次点击若落在横屏重建未稳的顶栏上导致
-            // 页没打开，重进一次（点胶囊是幂等的，已在资料页时再点无动作）。
             val rowAppeared = runCatching {
                 composeRule.waitUntil(timeoutMillis = 20_000) {
                     runCatching {
-                        composeRule.onNodeWithText("项目空间", substring = true).assertExists()
+                        composeRule.onNodeWithText("知识库", substring = false).assertExists()
                     }.isSuccess
                 }
                 true
             }.getOrDefault(false)
             if (!rowAppeared) {
-                // 行未出现说明设置页没落位：回对话页重进一次设置。
                 backToChat()
                 openSettings()
                 composeRule.waitUntil(timeoutMillis = 30_000) {
                     runCatching {
-                        composeRule.onNodeWithText("项目空间", substring = true).assertExists()
+                        composeRule.onNodeWithText("知识库", substring = false).assertExists()
                     }.isSuccess
                 }
             }
             runCatching {
-                composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithText("知识库", substring = false).performScrollTo().assertIsDisplayed()
             }.onFailure {
-                composeRule.onNodeWithText("项目空间", substring = true).assertIsDisplayed()
+                composeRule.onNodeWithText("知识库", substring = false).assertIsDisplayed()
             }
             runCatching {
-                composeRule.onNodeWithText("项目空间", substring = true).performScrollTo().performClick()
+                composeRule.onNodeWithText("知识库", substring = false).performScrollTo().performClick()
             }.onFailure {
-                composeRule.onNodeWithText("项目空间", substring = true).performClick()
+                composeRule.onNodeWithText("知识库", substring = false).performClick()
             }
-            // 横屏重组后新页标题可能晚于点击返回；先等它真正显示再断言。
-            // 注意：项目空间页标题在非滚动 Column 顶端（NestroApp.kt:4619），performScrollTo 在无滚动祖先的
-            // 节点上抛错、waitUntil 永远等不到——06:14 那轮加的「先滚再断言」就是这么把 #1923 等成 30 秒超时的。
-            // 这里只等显示，不滚。
             composeRule.waitUntil(timeoutMillis = 30_000) {
                 runCatching {
-                    composeRule.onNodeWithText("项目空间", substring = false).assertIsDisplayed()
+                    composeRule.onNodeWithText("本地知识库", substring = false).assertIsDisplayed()
                 }.isSuccess
             }
-            composeRule.onNodeWithText("项目空间", substring = false).assertIsDisplayed()
+            composeRule.onNodeWithText("本地知识库", substring = false).assertIsDisplayed()
         } finally {
             composeRule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }

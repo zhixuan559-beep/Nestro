@@ -1,7 +1,11 @@
 package app.nestro.ui
 
+import android.content.Context
 import android.view.WindowInsets
 import app.nestro.MainActivity
+import app.nestro.speech.SpeechPresetKind
+import app.nestro.speech.SpeechProviderConfig
+import app.nestro.speech.SpeechProviderConfigStore
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.isDisplayed
@@ -13,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -162,5 +167,33 @@ class CallPageTest {
             "视频小窗 top=${windowTopPx}px 应不小于状态栏高＋16dp 间隙 ${statusBarPx + gapPx}px（允差 ${tolerancePx}px）",
             windowTopPx + tolerancePx >= statusBarPx + gapPx,
         )
+    }
+
+    @Test
+    fun partialGlobalDeepSeekConfigShowsMissingTtsInsteadOfOpenAiFallback() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SpeechProviderConfigStore(context)
+        try {
+            store.saveSlot(
+                SpeechPresetKind.ASR,
+                SpeechProviderConfig(
+                    providerId = "deepseek-native",
+                    baseUrl = "https://api.deepseek.com",
+                    apiKey = "sk-ds-test",
+                    model = "",
+                    inputModel = "deepseek-asr",
+                    outputModel = "deepseek-asr",
+                    presetId = "deepseek-asr"
+                )
+            )
+            openCallPage()
+            waitTextExists("去配置语音服务")
+            composeRule.onNodeWithText("全局语音合成未配置", substring = true).assertIsDisplayed()
+            clickCallButton("挂断")
+            waitDescriptionExists("电话")
+        } finally {
+            runCatching { store.deleteSlot(SpeechPresetKind.ASR) }
+            runCatching { store.deleteSlot(SpeechPresetKind.TTS) }
+        }
     }
 }

@@ -105,12 +105,11 @@ class NestroWindowSizeTest {
         }
 
         val destinations = listOf(
-            // 第十轮第 3 项：最近对话/项目空间/MCP 改走设置（第三个分量 true = 经设置）；
-            // 主助手行与设置入口走抽屉（抽屉底部只留设置）。
+            // 精简后的设置导航项：主助手行、设置 › 知识库/生成的文件/MCP、以及抽屉底部「设置」。
             // 输入框占位文案只在对话页出现，用它判定已进对话页，不受残留消息影响。
             Triple("小轩", "长按说话，轻触输入", false),
-            Triple("最近对话", "对话历史", true),
-            Triple("项目空间", "项目空间", true),
+            Triple("知识库", "本地知识库", true),
+            Triple("生成的文件", "生成的文件", true),
             Triple("MCP", "MCP 工具中心", true),
             Triple("设置", "设置", false)
         )
@@ -202,6 +201,10 @@ class NestroWindowSizeTest {
             composeRule.onNodeWithContentDescription("菜单").performClick()
             composeRule.onAllNodesWithText("手机自动化").assertCountEquals(0)
             composeRule.onAllNodesWithText("日历").assertCountEquals(0)
+            composeRule.onAllNodesWithText("任务中心").assertCountEquals(0)
+            composeRule.onAllNodesWithText("自动化").assertCountEquals(0)
+            composeRule.onAllNodesWithText("项目空间").assertCountEquals(0)
+            composeRule.onAllNodesWithText("最近对话").assertCountEquals(0)
             // 第十轮第 3 项：抽屉底部只留「设置」，没有「连接你的应用/通讯应用/工具与扩展」行；
             // 抽屉打开时窄屏主内容已卸载，「菜单」圆钮不在树里、点它收不起来（#1758 失败根因）。
             // 真用户收抽屉靠返回键或点一行进对话——这里点主助手行回对话页收起。

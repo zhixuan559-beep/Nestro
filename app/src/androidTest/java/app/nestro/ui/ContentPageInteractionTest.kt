@@ -1,16 +1,20 @@
 package app.nestro.ui
 
 import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import app.nestro.data.ArtifactStore
 import app.nestro.data.NestroDatabase
 import app.nestro.data.KnowledgeRepository
+import java.io.File
 import org.junit.Rule
 import org.junit.Test
 
@@ -41,15 +45,26 @@ class ContentPageInteractionTest {
     }
 
     @Test
-    fun artifactSaveRequiresBothTitleAndContent() {
-        composeRule.setContent { ArtifactLibraryPage("interaction-test-project") }
-        composeRule.onNodeWithText("保存产物").assertIsNotEnabled()
+    fun artifactLibraryShowsEmptyStateAndListsSavedGeneratedFile() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val projectId = "interaction-test-project"
+        File(context.filesDir, "artifacts").deleteRecursively()
+        try {
+            composeRule.setContent { ArtifactLibraryPage(projectId) }
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithText("还没有生成的文件").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("还没有生成的文件").assertIsDisplayed()
 
-        composeRule.onNodeWithText("产物名称").performTextInput("交互校验")
-        composeRule.onNodeWithText("保存产物").assertIsNotEnabled()
-
-        composeRule.onNodeWithText("产物内容（Markdown）").performTextInput("正文")
-        composeRule.onNodeWithText("保存产物").assertIsEnabled()
+            ArtifactStore.save(context, projectId, "交互校验", "正文")
+            composeRule.setContent { ArtifactLibraryPage(projectId) }
+            composeRule.waitUntil(timeoutMillis = 10_000) {
+                composeRule.onAllNodesWithText("交互校验.md").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithText("交互校验.md").assertIsDisplayed()
+        } finally {
+            File(context.filesDir, "artifacts").deleteRecursively()
+        }
     }
 
     @Test
