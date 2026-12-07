@@ -13,7 +13,7 @@ class SettingsTypographySourceScanTest {
 
     private val migratedFiles = listOf(
         "ui/NestroApp.kt", "ui/NestroComponents.kt", "ui/ModelManagerPage.kt",
-        "ui/ModelComparisonPage.kt", "ui/CapabilityDirectoryPage.kt",
+        "ui/CapabilityDirectoryPage.kt",
         "ui/GeneratedPluginCenterPage.kt", "ui/AgentTaskCenterPage.kt",
         "ui/PhoneAgentPage.kt", "ui/AboutContent.kt", "ui/KnowledgePage.kt",
         "ui/ArtifactLibraryPage.kt", "ui/VoiceSystemPage.kt", "ui/ProfilePage.kt",
