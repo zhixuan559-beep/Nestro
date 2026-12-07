@@ -44,6 +44,10 @@ class AdbPairingWatchdogService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        // 第十一轮修复（CI #2180 崩溃）：startForegroundService 的 5 秒义务从启动那刻起算，
+        // onCreate 里立刻挂前台，不等 onStartCommand 排到——主线程忙时 onStartCommand
+        // 迟到或紧接着 stopService，都会撞 RemoteServiceException 把进程崩掉。
+        enterForeground()
     }
 
     override fun onDestroy() {
@@ -53,17 +57,8 @@ class AdbPairingWatchdogService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // 启动后 5 秒内必须 startForeground，先挂「正在等配对页」常驻通知。
-        val searching = AdbPairingNotification.buildSearchingNotification(this)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                AdbPairingNotification.NOTIFICATION_ID_SEARCHING, searching,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            startForeground(AdbPairingNotification.NOTIFICATION_ID_SEARCHING, searching)
-        }
+        // onCreate 已挂前台，这里再确认一次「正在等配对页」常驻通知。
+        enterForeground()
         // 重复 start 只更新状态，不另开第二遍发现循环。
         if (watchJob?.isActive != true) {
             watchJob = serviceScope.launch { watchLoop() }
@@ -128,10 +123,10 @@ class AdbPairingWatchdogService : Service() {
             }
             if (discoveryFailed && !pairingDone() && System.currentTimeMillis() < deadline) {
                 // 错误不吞、不空转：通知透一句，退避后再启发现。
-                updateSearchingNotification(discoveryBusy = true)
+                enterForeground(discoveryBusy = true)
                 delay(nsdDiscoveryBackoffMs(backoffAttempt))
                 backoffAttempt++
-                updateSearchingNotification(discoveryBusy = false)
+                enterForeground(discoveryBusy = false)
             }
         }
         paired = pairingDone()
@@ -141,7 +136,7 @@ class AdbPairingWatchdogService : Service() {
         stopSelf()
     }
 
-    private fun updateSearchingNotification(discoveryBusy: Boolean) {
+    private fun enterForeground(discoveryBusy: Boolean = false) {
         val searching = AdbPairingNotification.buildSearchingNotification(this, discoveryBusy)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
@@ -182,6 +177,12 @@ class AdbPairingWatchdogService : Service() {
         fun start(context: Context) {
             val app = context.applicationContext
             val intent = Intent(app, AdbPairingWatchdogService::class.java)
+            // 已在运行=已在前台：普通 startService 续命即可，不再新建一份
+            // startForegroundService 义务——紧接着 stop 时那份义务无人满足会崩进程（#2180）。
+            if (isRunning) {
+                runCatching { app.startService(intent) }
+                return
+            }
             runCatching { ContextCompat.startForegroundService(app, intent) }
                 .onFailure { failure ->
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
