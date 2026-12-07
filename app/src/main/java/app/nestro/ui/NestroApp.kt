@@ -58,7 +58,14 @@ import app.nestro.data.ModelUsageStats
 import app.nestro.data.ModelUsageStatsCodec
 import app.nestro.data.ChatRequestPolicy
 import app.nestro.data.VoiceMessageMarker
+import app.nestro.data.VoiceMessageState
 import app.nestro.speech.AndroidTextToSpeechController
+import app.nestro.speech.SpeechPresetKind
+import app.nestro.speech.SpeechProviderConfigStore
+import app.nestro.speech.SpeechProviderFactory
+import app.nestro.speech.VoiceDirectSendCoordinator
+import app.nestro.speech.VoiceMessageAudioStore
+import app.nestro.speech.VoiceTranscriptionUnavailable
 import app.nestro.data.ResidentAssistantCore
 import app.nestro.data.ChatExecutionAuthorization
 import app.nestro.data.CapabilityRegistryStore
@@ -206,76 +213,8 @@ private fun expertTeamConversationId(teamId: String, projectId: String): String 
 private fun expertConversationId(expertName: String, projectId: String): String =
     UUID.nameUUIDFromBytes("nost-expert-chat:$expertName:$projectId".toByteArray(Charsets.UTF_8)).toString()
 
-// 第三轮第 5 项（效果图 14-settings）：设置总页照图卡片式——4 组 7 行，
-// 白色大圆角卡片＋组标签＋图标框；行高 49dp（≥48dp 触摸底线），组间距 13dp（≥8dp）。
-// 首层不再放 API Key 直填区——Key 只在「模型 › 服务商 Key 页」填。
-@Composable
-private fun SettingsGroupLabel(text: String) {
-    Text(
-        text,
-        color = Muted,
-        style = NestroTypeScale.groupLabel,
-        modifier = Modifier.padding(start = 4.dp)
-    )
-}
-
-/** 设置总页的白色大圆角卡片（设计图 04/14：第五轮第 7 项按效果图实测圆角约 12px，22dp 过圆）。 */
-@Composable
-private fun SettingsGroupCard(content: @Composable () -> Unit) {
-    Surface(
-        color = Card,
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun SettingsGroupDivider() {
-    HorizontalDivider(color = Line)
-}
-
-/** 设置总页的一行：图标框＋标题＋右值＋ chevron，整行可点；右值过长省略。 */
-@Composable
-private fun SettingsGroupRow(icon: ImageVector, title: String, value: String?, onClick: () -> Unit) {
-    Surface(onClick = onClick, color = Card, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(13.dp)
-        ) {
-            Surface(
-                color = Card2,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.size(33.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
-                }
-            }
-            Text(
-                title,
-                color = Ink,
-                style = NestroTypeScale.rowTitle,
-                modifier = Modifier.weight(1f)
-            )
-            if (value != null) {
-                Text(
-                    value,
-                    color = Muted,
-                    style = NestroTypeScale.value,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
-        }
-    }
-}
+// 第十一轮第 5 项：SettingsGroupLabel/Card/Divider/Row 已抽到 NestroComponents 共享，
+// 主设置页与全部子页共用同一套排版组件，不再各写各的。
 
 // 改版第 d 步（设计图 05）：群聊过程清单（学 Manus）——对话里干活时默认只显示
 // 状态行，计划清单收成可展开的一条；展开后是灰底圆角卡片里的实时打勾清单：
@@ -517,8 +456,6 @@ fun NestroApp(initialPage: String = "home") {
     // 改版新 a 步（设计图 01/01b/07）：输入胶囊与语音消息的状态。
     // 助手显示名默认「小轩」（设计图 01 顶栏名字胶囊）；改名入口在主助手资料页，名字写进 assistant_display_name_v1。
     var assistantDisplayName by remember(prefs) { mutableStateOf(prefs.getString("assistant_display_name_v1", "小轩") ?: "小轩") }
-    var pendingVoiceDurationMs by remember { mutableLongStateOf(0L) }
-    var voiceRecordStartedAtMs by remember { mutableLongStateOf(0L) }
     val inputFocusRequester = remember { FocusRequester() }
     var showInputPlusMenu by remember { mutableStateOf(false) }
     var showExpertPicker by remember { mutableStateOf(false) }
@@ -542,8 +479,14 @@ fun NestroApp(initialPage: String = "home") {
     }
     // 语音气泡点按回放：TTS 引擎按需创建（平时不初始化），播的是转写文本。
     var voicePlaybackTts by remember { mutableStateOf<AndroidTextToSpeechController?>(null) }
+    // 第十一轮第 3 项：语音气泡播真录音（MediaPlayer），旧消息无音频文件才回退 TTS 朗读。
+    var voiceMediaPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
+    var playingVoiceMessageId by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
-        onDispose { voicePlaybackTts?.close() }
+        onDispose {
+            voicePlaybackTts?.close()
+            voiceMediaPlayer?.release()
+        }
     }
     val assistantRoleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         status = if (app.nestro.phone.AndroidAssistantRoleSupport.isHeld(context)) {
@@ -1775,13 +1718,22 @@ fun NestroApp(initialPage: String = "home") {
         pendingCoworkbenchPrompt = ""
         draft = ""
         prefs.edit().remove("draft_$activeConversationId").apply()
-        val voiceDurationMs = pendingVoiceDurationMs
-        pendingVoiceDurationMs = 0L
-        // 语音录完自动发：发出的用户消息带语音标记，展示层画蓝色波形气泡，发给模型前剥掉标记只留转写文本。
-        val userContent = if (voiceDurationMs > 0) VoiceMessageMarker.encode(voiceDurationMs, prompt) else prompt
-        val user = if (reuseLastUserOnSend && messages.lastOrNull()?.role == "user") messages.last() else ChatMessage(UUID.randomUUID().toString(), "user", userContent)
+        // 第十一轮第 3 项：语音气泡松手时已进列表（pending），转写回填后复用同一条触发回复，
+        // 内容保留 done 标记（时长/音频/转写都在）；复用时同步更新 content（旧钩子不更新的缺口一并修）。
+        val lastUser = messages.lastOrNull()?.takeIf { it.role == "user" }
+        val reuseLastUser = reuseLastUserOnSend && lastUser != null
+        val userContent = if (reuseLastUser && VoiceMessageMarker.parse(lastUser!!.content) != null) {
+            lastUser.content
+        } else {
+            prompt
+        }
+        val user = if (reuseLastUser) {
+            lastUser!!.copy(content = userContent)
+        } else {
+            ChatMessage(UUID.randomUUID().toString(), "user", userContent)
+        }
         reuseLastUserOnSend = false
-        if (messages.lastOrNull()?.id != user.id) messages = messages + user
+        messages = if (reuseLastUser) messages.dropLast(1) + user else messages + user
         conversations = ConversationPreferencesStore.saveConversationMessages(prefs, activeConversationId, messages, activeProjectId, conversations)
         // 创建意图关键词双语兼容：用户说「创建专家」也要认（输入理解，不可见文案）；新词是 Agent。
         val creationKind = when {
@@ -2491,6 +2443,141 @@ fun NestroApp(initialPage: String = "home") {
         }
     }
 
+
+    // 第十一轮第 3 项：语音直发编排——松手即出蓝色气泡（pending），后台异步转写回填触发回复；
+    // 失败气泡保留+人话+重试（读回落盘 WAV）。没配远程 ASR 也先出气泡，置 failed 引导配置。
+    val voiceAudioStore = remember(context) { VoiceMessageAudioStore(context) }
+
+    fun updateVoiceMessage(messageId: String, content: String, conversationId: String) {
+        if (activeConversationId != conversationId) return
+        if (messages.none { it.id == messageId }) return
+        messages = messages.map { if (it.id == messageId) it.copy(content = content) else it }
+        conversations = ConversationPreferencesStore.saveConversationMessages(
+            prefs, activeConversationId, messages, activeProjectId, conversations
+        )
+    }
+
+    fun triggerVoiceReply(messageId: String, transcript: String, conversationId: String) {
+        scope.launch {
+            // 上一条还在生成就排队等，不丢、不抢。
+            while (busy) delay(300)
+            if (activeConversationId != conversationId) return@launch
+            if (messages.none { it.id == messageId }) return@launch
+            if (messages.lastOrNull()?.id != messageId) {
+                // 转写期间用户已发了别的消息：只回填转写，不自动触发，避免上下文错位。
+                status = "语音已转写好，在气泡下面能看到"
+                return@launch
+            }
+            reuseLastUserOnSend = true
+            sendPrompt(transcript)
+        }
+    }
+
+    fun startVoiceTranscription(
+        messageId: String,
+        durationMs: Long,
+        audioFileName: String?,
+        wav: ByteArray,
+        conversationId: String
+    ) {
+        VoiceDirectSendCoordinator(
+            scope = scope,
+            transcribe = { audio ->
+                val speechConfig = SpeechProviderConfigStore(context).readFor(SpeechPresetKind.ASR)
+                    ?: throw VoiceTranscriptionUnavailable("还没配置语音识别")
+                SpeechProviderFactory.inputProvider(speechConfig)
+                    .transcribe(audio, "audio/wav", speechConfig).text
+            },
+            onMessageUpdated = { id, content -> updateVoiceMessage(id, content, conversationId) },
+            onTranscriptReady = { id, transcript -> triggerVoiceReply(id, transcript, conversationId) }
+        ).transcribeInBackground(messageId, durationMs, audioFileName, wav)
+    }
+
+    fun onVoiceRecorded(wav: ByteArray, durationMs: Long) {
+        val messageId = UUID.randomUUID().toString()
+        val audioFileName = runCatching { voiceAudioStore.save(messageId, wav) }.getOrNull()
+        val conversationId = activeConversationId
+        // 气泡当帧出现，不等转写。
+        messages = messages + ChatMessage(
+            messageId, "user",
+            VoiceMessageMarker.encode(durationMs, VoiceMessageState.PENDING, audioFileName, "")
+        )
+        conversations = ConversationPreferencesStore.saveConversationMessages(
+            prefs, activeConversationId, messages, activeProjectId, conversations
+        )
+        startVoiceTranscription(messageId, durationMs, audioFileName, wav, conversationId)
+    }
+
+    fun retryVoiceTranscription(messageId: String) {
+        val message = messages.firstOrNull { it.id == messageId } ?: return
+        val info = VoiceMessageMarker.parse(message.content) ?: return
+        val wav = info.audioFileName?.let { voiceAudioStore.read(it) }
+        if (wav == null) {
+            status = "这条录音文件不在了，重新录一条吧"
+            return
+        }
+        val conversationId = activeConversationId
+        updateVoiceMessage(
+            messageId,
+            VoiceMessageMarker.encode(
+                info.durationMs, VoiceMessageState.PENDING, info.audioFileName, ""
+            ),
+            conversationId
+        )
+        startVoiceTranscription(messageId, info.durationMs, info.audioFileName, wav, conversationId)
+    }
+
+    fun playVoiceMessage(message: ChatMessage) {
+        val info = VoiceMessageMarker.parse(message.content) ?: return
+        if (playingVoiceMessageId == message.id) {
+            voiceMediaPlayer?.release()
+            voiceMediaPlayer = null
+            playingVoiceMessageId = null
+            return
+        }
+        val audioFile = info.audioFileName?.let { voiceAudioStore.file(it) }?.takeIf { it.isFile }
+        if (audioFile == null) {
+            // 旧语音消息没有真录音：回退 TTS 朗读转写文本。
+            if (info.transcript.isBlank()) {
+                status = "这条语音还没转写好"
+                return
+            }
+            val tts = voicePlaybackTts ?: AndroidTextToSpeechController(context, object : AndroidTextToSpeechController.Listener {
+                override fun onReady(availableLanguages: Set<java.util.Locale>) {}
+                override fun onStarted(utteranceId: String) {}
+                override fun onCompleted(utteranceId: String) {}
+                override fun onError(utteranceId: String, message: String) { status = message }
+            }).also { voicePlaybackTts = it }
+            tts.speak(info.transcript)
+            return
+        }
+        runCatching {
+            voiceMediaPlayer?.release()
+            val player = android.media.MediaPlayer()
+            player.setDataSource(audioFile.absolutePath)
+            player.setOnCompletionListener {
+                it.release()
+                if (voiceMediaPlayer === it) voiceMediaPlayer = null
+                if (playingVoiceMessageId == message.id) playingVoiceMessageId = null
+            }
+            player.setOnErrorListener { mp, _, _ ->
+                mp.release()
+                if (voiceMediaPlayer === mp) voiceMediaPlayer = null
+                if (playingVoiceMessageId == message.id) playingVoiceMessageId = null
+                status = "这条语音播不出来"
+                true
+            }
+            player.prepare()
+            player.start()
+            voiceMediaPlayer = player
+            playingVoiceMessageId = message.id
+        }.onFailure {
+            voiceMediaPlayer = null
+            playingVoiceMessageId = null
+            status = "这条语音播不出来"
+        }
+    }
+
     val customBgColor = when (customBgHex) {
         "#1A1A1A" -> androidx.compose.ui.graphics.Color(0xFF1A1A1A)
         "#000000" -> androidx.compose.ui.graphics.Color(0xFF000000)
@@ -2638,7 +2725,7 @@ fun NestroApp(initialPage: String = "home") {
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(capsuleName, color = Ink, style = NestroTypeScale.nameCapsule)
-                                    Text("›", color = Muted, style = MaterialTheme.typography.labelLarge)
+                                    Text("›", color = Muted, style = NestroTypeScale.value)
                                 }
                             }
                             }
@@ -2837,6 +2924,9 @@ fun NestroApp(initialPage: String = "home") {
                         }).also { voicePlaybackTts = it }
                         tts.speak(transcript)
                     },
+                    onPlayVoiceMessage = { msg -> playVoiceMessage(msg) },
+                    onRetryVoice = { messageId -> retryVoiceTranscription(messageId) },
+                    playingVoiceMessageId = playingVoiceMessageId,
                     // 第五轮第 6 项：中英转换——已译过再点切回原文；没配模型只提示、不发请求。
                     translatedContent = translatedMessages[msg.id],
                     isTranslating = translatingMessageIds.contains(msg.id),
@@ -3058,25 +3148,15 @@ fun NestroApp(initialPage: String = "home") {
                                                 VoiceInputButton(
                                                     enabled = !busy,
                                                     compact = true,
-                                                    onRecordingStarted = { voiceRecordStartedAtMs = SystemClock.elapsedRealtime() },
-                                                    // 第四轮：轻触麦克风聚焦输入框（占位文案「轻触输入」）。
+                                                    // 第十一轮第 3 项：轻触麦克风聚焦输入框（占位文案「轻触输入」）。
                                                     onTapToFocusInput = { inputFocusRequester.requestFocus() },
-                                                    onPartialResult = { spoken ->
-                                                        draft = spoken
-                                                        if (activeConversationId.isNotBlank()) prefs.edit().putString("draft_$activeConversationId", spoken).apply()
-                                                    },
-                                                    onResult = { spoken ->
+                                                    // 松手直发：气泡立刻出现，转写后台回填，用户侧零转文字步骤。
+                                                    onVoiceRecorded = { wav, durationMs ->
                                                         voiceStatus = ""
-                                                        val durationMs = (SystemClock.elapsedRealtime() - voiceRecordStartedAtMs).coerceIn(0L, 600_000L)
-                                                        pendingVoiceDurationMs = durationMs
                                                         draft = ""
-                                                        sendPrompt(spoken)
+                                                        onVoiceRecorded(wav, durationMs)
                                                     },
                                                     onStatus = { message ->
-                                                        // 第四轮：只有两个聆听态字符串留在占位文案里；
-                                                        // 其余 ASR 消息（无服务/网络异常/没听清/权限被拒等）
-                                                        // 一律走 Snackbar 可见通道——以前全被占位文案的 else 吞掉，
-                                                        // 用户眼里就是「点了麦克风没反应」。
                                                         when (voiceStatusDisplayFor(message)) {
                                                             VoiceStatusDisplay.PLACEHOLDER -> voiceStatus = message
                                                             VoiceStatusDisplay.CLEAR -> voiceStatus = ""
@@ -3439,12 +3519,12 @@ fun NestroApp(initialPage: String = "home") {
                         "workflows" -> {
                              Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                     Text("工作流", color = Ink, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                                     Text("工作流", color = Ink, style = NestroTypeScale.pageTitle, modifier = Modifier.weight(1f))
                                      TextButton(onClick = { page = "workflow-schedule" }) { Text("自动调度", color = Mint) }
                                  }
                                  Text("把复杂任务拆成连续步骤。每一步接收上一步结果，支持提示词、Agent 角色和技能指令。", color = Muted)
                                  OutlinedTextField(value = workflowInputDraft, onValueChange = { workflowInputDraft = it.take(12000) }, label = { Text("本次运行目标") }, placeholder = { Text("例如：研究一个市场，最后形成可执行分析。") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                                 if (workflowRunStatus.isNotBlank()) AnimatedStatusText(workflowRunStatus, color = Mint, style = MaterialTheme.typography.bodySmall)
+                                 if (workflowRunStatus.isNotBlank()) AnimatedStatusText(workflowRunStatus, color = Mint, style = NestroTypeScale.secondary)
                                  if (runningWorkflowId.isNotBlank()) {
                                      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                          OutlinedButton(
@@ -3487,15 +3567,15 @@ fun NestroApp(initialPage: String = "home") {
                                      }
                                  }
                                  workflows.filter { !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.WORKFLOW, it.id, activeProjectId, readableProjectIds) }.forEach { workflow ->
-                                     Surface(color = Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                     Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                          Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                             Text(workflow.name, color = Ink, style = MaterialTheme.typography.titleMedium)
-                                             Text(workflow.description, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                             Text(workflow.name, color = Ink, style = NestroTypeScale.rowTitle)
+                                             Text(workflow.description, color = Muted, style = NestroTypeScale.secondary)
                                              val workflowIsGlobal = projectResourceScopes[ProjectResourceScopeStore.resourceKey(ProjectResourceKind.WORKFLOW, workflow.id)]?.contains("*") ?: true
                                              TextButton(onClick = { updateProjectResourceScope(ProjectResourceKind.WORKFLOW, workflow.id, workflowIsGlobal.not()) }) {
                                                  Text(if (workflowIsGlobal) "限定到当前项目" else "设为全局共享", color = Mint)
                                              }
-                                             workflow.steps.forEachIndexed { index, step -> Text("${index + 1}. ${step.title} · ${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "Agent"; WorkflowStepKind.SKILL -> "技能" }}", color = Mint, style = MaterialTheme.typography.bodySmall) }
+                                             workflow.steps.forEachIndexed { index, step -> Text("${index + 1}. ${step.title} · ${when (step.kind) { WorkflowStepKind.PROMPT -> "提示词"; WorkflowStepKind.EXPERT -> "Agent"; WorkflowStepKind.SKILL -> "技能" }}", color = Mint, style = NestroTypeScale.secondary) }
                                              val savedWorkflowTaskIdForCard = prefs.getString("workflow_task_id_v1", "").orEmpty()
                                              val savedWorkflowInputForCard = prefs.getString("workflow_resume_input_v1", "").orEmpty()
                                              val hasPendingSavedWorkflow = savedWorkflowTaskState?.let { task ->
@@ -3522,7 +3602,7 @@ fun NestroApp(initialPage: String = "home") {
                                                      )
                                              } == true
                                              if (hasPendingSavedWorkflow && !canResumeSavedWorkflow) {
-                                                 Text("上次输入或工作流定义已变化，不能安全续跑原任务；可取消旧任务后重新运行。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                 Text("上次输入或工作流定义已变化，不能安全续跑原任务；可取消旧任务后重新运行。", color = Muted, style = NestroTypeScale.secondary)
                                              }
                                              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                  Button(enabled = runningWorkflowId.isBlank() && !busy && !workflowTaskBusy && !(hasPendingSavedWorkflow && !canResumeSavedWorkflow) && workflowInputDraft.isNotBlank() && config.apiKey.isNotBlank(), onClick = {
@@ -3846,14 +3926,14 @@ fun NestroApp(initialPage: String = "home") {
                                                          .putString("project_resource_scopes_v1", ProjectResourceScopeStore.encode(remainingWorkflowScopes))
                                                          .commit()) { "工作流及项目范围删除失败" }
                                                      projectResourceScopes = remainingWorkflowScopes
-                                                 }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                                 }) { Text("删除", color = ColorStop) }
                                              }
                                          }
                                      }
                                  }
                                  val activeWorkflowHistory = workflowHistory.filter { it.projectId == activeProjectId }
                                  if (activeWorkflowHistory.isNotEmpty()) {
-                                     Text("最近运行记录", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                     Text("最近运行记录", color = Ink, style = NestroTypeScale.rowTitle)
                                      activeWorkflowHistory.take(5).forEach { record ->
                                          Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                              Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -3861,14 +3941,14 @@ fun NestroApp(initialPage: String = "home") {
                                                  Text(
                                                      "${when (record.status) { "success" -> "成功"; "stopped" -> "已停止"; else -> "失败" }} · ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(record.startedAt))}",
                                                      color = Muted,
-                                                     style = MaterialTheme.typography.bodySmall
+                                                     style = NestroTypeScale.secondary
                                                  )
-                                                 Text(record.input.take(100), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                 Text(record.input.take(100), color = Muted, style = NestroTypeScale.secondary)
                                                  record.stepRuns.take(5).forEach { stepRun ->
                                                      Text(
                                                          "${when (stepRun.status) { "success" -> "✓"; "skipped" -> "↷"; else -> "!" }} ${stepRun.title} · ${stepRun.attempts} 次尝试 · ${stepRun.iterations} 轮",
                                                          color = Muted,
-                                                         style = MaterialTheme.typography.bodySmall
+                                                         style = NestroTypeScale.secondary
                                                      )
                                                  }
                                              }
@@ -3889,7 +3969,7 @@ fun NestroApp(initialPage: String = "home") {
                          }
                          "experts" -> {
                             Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Agent 与群聊", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                Text("Agent 与群聊", color = Ink, style = NestroTypeScale.pageTitle)
                                 Text("单个 Agent 可以独立聊天；群聊由多个 Agent 组成，可以在群聊上下文中协作。", color = Muted)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = { importExpertLauncher.launch(arrayOf("application/json", "text/plain")) }) { Text("导入 Agent") }
@@ -3901,7 +3981,7 @@ fun NestroApp(initialPage: String = "home") {
                                         showExpertTemplatesDialog = true
                                     }) { Text("模板库") }
                                 }
-                                Text("已选 Agent：${manualExpertSelection.size}/4。可直接临时组队，不必先创建固定群聊。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("已选 Agent：${manualExpertSelection.size}/4。可直接临时组队，不必先创建固定群聊。", color = Muted, style = NestroTypeScale.secondary)
                                 Button(
                                     enabled = manualExpertSelection.size in 2..4,
                                     onClick = {
@@ -3912,8 +3992,8 @@ fun NestroApp(initialPage: String = "home") {
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("用所选 Agent 开始协作（${manualExpertSelection.size}）") }
-                                if (expertImportStatus.isNotBlank()) Text(expertImportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                if (expertExportStatus.isNotBlank()) Text(expertExportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                if (expertImportStatus.isNotBlank()) Text(expertImportStatus, color = Muted, style = NestroTypeScale.secondary)
+                                if (expertExportStatus.isNotBlank()) Text(expertExportStatus, color = Muted, style = NestroTypeScale.secondary)
 
                                 experts.filter { !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.EXPERT, it, activeProjectId, readableProjectIds) }.sortedWith(compareBy<String> { expertProfiles[it]?.group ?: "默认" }.thenBy { experts.indexOf(it) }).forEach { name ->
                                     Surface(color = if (selectedExpert == name) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
@@ -3932,14 +4012,14 @@ fun NestroApp(initialPage: String = "home") {
                                             Column(Modifier.weight(1f).clickable(enabled = expertProfiles[name]?.enabled != false) {
                                                 openExpertChat(name)
                                             }) {
-                                                Text("${expertProfiles[name]?.avatar ?: "✦"}  $name", color = if (selectedExpert == name) Mint else Ink, style = MaterialTheme.typography.titleMedium)
-                                                Text("分组：${expertProfiles[name]?.group ?: "默认"} · ${if (expertProfiles[name]?.enabled == false) "已停用" else "已启用"}", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                                expertProfiles[name]?.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Muted, style = MaterialTheme.typography.bodySmall) }
+                                                Text("${expertProfiles[name]?.avatar ?: "✦"}  $name", color = if (selectedExpert == name) Mint else Ink, style = NestroTypeScale.rowTitle)
+                                                Text("分组：${expertProfiles[name]?.group ?: "默认"} · ${if (expertProfiles[name]?.enabled == false) "已停用" else "已启用"}", color = Muted, style = NestroTypeScale.groupLabel)
+                                                expertProfiles[name]?.description?.takeIf { it.isNotBlank() }?.let { Text(it, color = Muted, style = NestroTypeScale.secondary) }
                                                 val expertIsGlobal = projectResourceScopes[ProjectResourceScopeStore.resourceKey(ProjectResourceKind.EXPERT, name)]?.contains("*") ?: true
                                                 TextButton(onClick = { updateProjectResourceScope(ProjectResourceKind.EXPERT, name, expertIsGlobal.not()) }) {
                                                     Text(if (expertIsGlobal) "限定到当前项目" else "设为全局共享", color = Mint)
                                                 }
-                                                Text(expertPrompts[name]?.take(100)?.takeIf { it.isNotBlank() } ?: ExpertTeamDefaults.rolePrompt(name).ifBlank { "尚未设置角色指令" }.take(100), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                Text(expertPrompts[name]?.take(100)?.takeIf { it.isNotBlank() } ?: ExpertTeamDefaults.rolePrompt(name).ifBlank { "尚未设置角色指令" }.take(100), color = Muted, style = NestroTypeScale.secondary)
                                             }
                                             // 第十轮第 3 项：每个 Agent 都有自己的资料页（与主助手同构）。
                                             TextButton(onClick = { openProfile(name) }) { Text("资料", color = Mint) }
@@ -4033,29 +4113,29 @@ fun NestroApp(initialPage: String = "home") {
                                                 }
                                                 expertRevisions = expertRevisions - name
                                                 prefs.edit().putString("expert_versions_v1", ExpertRevisionCodec.encode(expertRevisions)).apply()
-                                            }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                            }) { Text("删除", color = ColorStop) }
                                         }
                                     }
                                 }
                                 Button(onClick = { openCreateExpertDialog() }, colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)) {
                                     Text("＋ 创建 Agent")
                                 }
-                                Text("群聊", color = Ink, style = MaterialTheme.typography.titleLarge)
+                                Text("群聊", color = Ink, style = NestroTypeScale.pageTitle)
                                 if (teamRunStatus.isNotBlank()) {
-                                    AnimatedStatusText(teamRunStatus, color = Mint, style = MaterialTheme.typography.bodySmall)
+                                    AnimatedStatusText(teamRunStatus, color = Mint, style = NestroTypeScale.secondary)
                                 }
                                 val activeTeamRunHistory = expertTeamRunHistory.filter { it.projectId == activeProjectId }
                                 if (activeTeamRunHistory.isNotEmpty()) {
                                     val latestTeamRun=activeTeamRunHistory.first()
                                     Surface(color=Card,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                                            Text("最近一次协作 · ${latestTeamRun.teamName}",color=Ink,style=MaterialTheme.typography.titleSmall)
-                                            Text("成功 ${latestTeamRun.successfulMembers} / ${latestTeamRun.members.size} · 失败 ${latestTeamRun.failedMembers}",color=Muted,style=MaterialTheme.typography.bodySmall)
+                                            Text("最近一次协作 · ${latestTeamRun.teamName}",color=Ink,style=NestroTypeScale.rowTitle)
+                                            Text("成功 ${latestTeamRun.successfulMembers} / ${latestTeamRun.members.size} · 失败 ${latestTeamRun.failedMembers}",color=Muted,style=NestroTypeScale.secondary)
                                             latestTeamRun.members.forEach { run ->
                                                 Text(
                                                     "${if(run.status=="success") "✓" else "!"} ${run.name} · ${run.attempts} 次尝试 · ${run.elapsedMillis/1000}s${if(run.error.isNotBlank()) " · "+run.error else ""}",
                                                     color=if(run.status=="success") Mint else ColorStop,
-                                                    style=MaterialTheme.typography.bodySmall
+                                                    style=NestroTypeScale.secondary
                                                 )
                                             }
                                         }
@@ -4064,16 +4144,16 @@ fun NestroApp(initialPage: String = "home") {
                                 if (expertTeamEvents.isNotEmpty()) {
                                     Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text("最近协作过程", color = Ink, style = MaterialTheme.typography.titleSmall)
+                                            Text("最近协作过程", color = Ink, style = NestroTypeScale.rowTitle)
                                             val visibleEvents = visibleExpertTeamEvents(expertTeamEvents, teamEventVisibleCount)
                                             visibleEvents.forEach { event ->
                                                 val who = listOf(event.memberName, event.relatedMemberName).filter { it.isNotBlank() }.joinToString(" → ")
                                                 Text(
                                                     "${SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(event.createdAt))} · ${event.type} · $who · ${event.status}",
-                                                    color = Mint, style = MaterialTheme.typography.labelSmall
+                                                    color = Mint, style = NestroTypeScale.groupLabel
                                                 )
                                                 if (event.message.isNotBlank()) {
-                                                    Text(event.message.take(240), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                    Text(event.message.take(240), color = Muted, style = NestroTypeScale.secondary)
                                                 }
                                             }
                                             if (visibleEvents.size < expertTeamEvents.size) {
@@ -4093,14 +4173,14 @@ fun NestroApp(initialPage: String = "home") {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(onClick = { importTeamLauncher.launch(arrayOf("application/json")) }) { Text("导入群聊") }
                                 }
-                                if (teamImportStatus.isNotBlank()) Text(teamImportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                if (teamExportStatus.isNotBlank()) Text(teamExportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                if (teamImportStatus.isNotBlank()) Text(teamImportStatus, color = Muted, style = NestroTypeScale.secondary)
+                                if (teamExportStatus.isNotBlank()) Text(teamExportStatus, color = Muted, style = NestroTypeScale.secondary)
                                 expertTeams.filter { !projectResourceScopesReadOnly && ProjectResourceScopeStore.isTeamVisibleFromProjects(projectResourceScopes, it.id, it.members, activeProjectId, readableProjectIds) }.forEach { team ->
                                     Surface(color = if (team.id == selectedTeamId) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(team.name, color = if (team.id == selectedTeamId) Mint else Ink, style = MaterialTheme.typography.titleMedium)
-                                            Text(team.description, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                            Text("成员：${team.members.joinToString("、")}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                            Text(team.name, color = if (team.id == selectedTeamId) Mint else Ink, style = NestroTypeScale.rowTitle)
+                                            Text(team.description, color = Muted, style = NestroTypeScale.secondary)
+                                            Text("成员：${team.members.joinToString("、")}", color = Muted, style = NestroTypeScale.secondary)
                                             val teamIsGlobal = projectResourceScopes[ProjectResourceScopeStore.resourceKey(ProjectResourceKind.TEAM, team.id)]?.contains("*") ?: true
                                             TextButton(onClick = { updateProjectResourceScope(ProjectResourceKind.TEAM, team.id, teamIsGlobal.not()) }) {
                                                 Text(if (teamIsGlobal) "限定到当前项目" else "设为全局共享", color = Mint)
@@ -4128,7 +4208,7 @@ fun NestroApp(initialPage: String = "home") {
                                                 }) { Text("编辑", color = Mint) }
                                                 TextButton(onClick = { removeExpertTeam(team.id, deleteChats = false) }) { Text("解散", color = Muted) }
                                                 TextButton(onClick = { removeExpertTeam(team.id, deleteChats = true) }) {
-                                                    Text("删除群", color = MaterialTheme.colorScheme.error)
+                                                    Text("删除群", color = ColorStop)
                                                 }
                                             }
                                         }
@@ -4318,8 +4398,8 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                     }
                                     "phone" -> {
-                                        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SettingsGroupCard {
+                                            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Text("系统默认助手", color = Ink, style = NestroTypeScale.rowTitle)
                                                 val assistantAvailable = app.nestro.phone.AndroidAssistantRoleSupport.isAvailable(context)
                                                 val assistantHeld = app.nestro.phone.AndroidAssistantRoleSupport.isHeld(context)
@@ -4349,8 +4429,8 @@ fun NestroApp(initialPage: String = "home") {
                                     }
                                     "backup" -> {
                                         Text("本地备份可迁移会话与 Agent 配置。API Key 由当前设备的 Android Keystore 保护，不会写入备份。", color = Muted, style = NestroTypeScale.secondary)
-                                        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        SettingsGroupCard {
+                                            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                                 Text("本地数据备份", color = Ink, style = NestroTypeScale.rowTitle)
                                                 Text("包含本机完整会话与消息、项目空间、知识库文档索引与文本片段、全局及项目记忆、模型配置元数据、Agent/群聊、技能、工作流和 Phone Agent 记录。API Key 不进入备份，迁移设备后需重新配置。备份带完整性校验，请保存到安全位置。", color = Muted, style = NestroTypeScale.body)
                                                 Button(onClick = {
@@ -4362,13 +4442,13 @@ fun NestroApp(initialPage: String = "home") {
                                                 OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.fillMaxWidth()) {
                                                     Text("从备份恢复")
                                                 }
-                                                Text(backupStatus, color = if (backupStatus.startsWith("恢复失败") || backupStatus.startsWith("导出失败")) MaterialTheme.colorScheme.error else Muted, style = NestroTypeScale.secondary)
+                                                Text(backupStatus, color = if (backupStatus.startsWith("恢复失败") || backupStatus.startsWith("导出失败")) ColorStop else Muted, style = NestroTypeScale.secondary)
                                             }
                                         }
                                         // 真机回归第 2 轮：自动备份是软件级的，开关从资料页搬到这里（全自动，默认开）。
-                                        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                        SettingsGroupCard {
                                             Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                                Modifier.fillMaxWidth().padding(vertical = 8.5.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(13.dp)
                                             ) {
@@ -4390,7 +4470,8 @@ fun NestroApp(initialPage: String = "home") {
                                         TextButton(onClick = { settingsDetail = null; page = "memory" }) { Text("查看它记住了什么", color = Mint) }
                                     }
                                     "appearance" -> {
-                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        SettingsGroupCard {
+                                        Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Text("外观", color = Ink, style = NestroTypeScale.rowTitle)
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 FilterChip(
@@ -4427,6 +4508,8 @@ fun NestroApp(initialPage: String = "home") {
                                             }
                                         }
                                     }
+                                        }
+
                                     "about" -> {
                                         // 改版第 g 步：关于页文案照 2026-11-28 定版原样进（免责声明、开发者文档、
                                         // 二次开发与授权、意见反馈）；开发者文档直达仓库 docs 入口，反馈走系统邮件。
@@ -4454,7 +4537,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         "conversations" -> {
                             Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("对话历史", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                Text("对话历史", color = Ink, style = NestroTypeScale.pageTitle)
                                 OutlinedTextField(
                                     value = conversationSearch, onValueChange = { conversationSearch = it },
                                     modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -4498,8 +4581,8 @@ fun NestroApp(initialPage: String = "home") {
                                                     }
                                                 }) {
                                                     Text(record.title, color = if (record.id == activeConversationId) Mint else Ink)
-                                                    Text(record.lastMessagePreview.take(72).ifBlank { "空白对话" }, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                                    Text("${record.messageCount} 条消息", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                    Text(record.lastMessagePreview.take(72).ifBlank { "空白对话" }, color = Muted, style = NestroTypeScale.secondary)
+                                                    Text("${record.messageCount} 条消息", color = Muted, style = NestroTypeScale.groupLabel)
                                                 }
                                                 TextButton(onClick = {
                                                     renameConversationId = record.id
@@ -4541,7 +4624,7 @@ fun NestroApp(initialPage: String = "home") {
                                                         conversationPageItems = conversationPageItems.filterNot { it.id == record.id }
                                                         conversationPageRefreshKey++
                                                     }
-                                                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                                }) { Text("删除", color = ColorStop) }
                                             }
                                         }
                                     }
@@ -4583,14 +4666,14 @@ fun NestroApp(initialPage: String = "home") {
                             // 第五轮补充六：记忆卡片抽成局部组合函数，两层（手动指令/自动总结）共用同一张卡，可改可删。
                             @Composable
                             fun MemoryItemCard(memory: UserMemoryEntity) {
-                                Surface(color = Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         val sourceConversation = conversations.firstOrNull { it.id == memory.sourceConversationId }
                                         val canOpenSource = sourceConversation != null &&
                                             (sourceConversation.projectId == activeProjectId || sourceConversation.projectId in readableProjectIds)
                                         var categoryMenuExpanded by remember(memory.id) { mutableStateOf(false) }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text((if (memory.sourceConversationId.isBlank()) "手动添加" else "自动提取") + " · 分类：${memory.category} · 置信度 ${"%.0f".format(memory.confidence * 100)}%", color = Mint, style = MaterialTheme.typography.labelSmall)
+                                            Text((if (memory.sourceConversationId.isBlank()) "手动添加" else "自动提取") + " · 分类：${memory.category} · 置信度 ${"%.0f".format(memory.confidence * 100)}%", color = Mint, style = NestroTypeScale.groupLabel)
                                             Spacer(Modifier.weight(1f))
                                             TextButton(onClick = { categoryMenuExpanded = true }) { Text("修改分类") }
                                             DropdownMenu(expanded = categoryMenuExpanded, onDismissRequest = { categoryMenuExpanded = false }) {
@@ -4632,11 +4715,11 @@ fun NestroApp(initialPage: String = "home") {
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(Modifier.weight(1f)) {
-                                                Text("跨项目共享", color = Ink, style = MaterialTheme.typography.labelMedium)
+                                                Text("跨项目共享", color = Ink, style = NestroTypeScale.groupLabel)
                                                 Text(
                                                     "开启后，已获得本项目读取授权的其他项目可以召回这条记忆；关闭会撤销共享。",
                                                     color = Muted,
-                                                    style = MaterialTheme.typography.bodySmall
+                                                    style = NestroTypeScale.secondary
                                                 )
                                             }
                                             Switch(
@@ -4662,8 +4745,8 @@ fun NestroApp(initialPage: String = "home") {
                                                 }
                                             )
                                         }
-                                        Text("来源会话：${memory.sourceConversationId.take(8)} · 消息：${memory.sourceMessageId.take(8)}", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                        Text("创建：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.createdAt))} · 更新：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.updatedAt))}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                        Text("来源会话：${memory.sourceConversationId.take(8)} · 消息：${memory.sourceMessageId.take(8)}", color = Muted, style = NestroTypeScale.groupLabel)
+                                        Text("创建：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.createdAt))} · 更新：${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(memory.updatedAt))}", color = Muted, style = NestroTypeScale.groupLabel)
                                         TextButton(
                                             onClick = {
                                                 val source = conversations.firstOrNull { it.id == memory.sourceConversationId }
@@ -4729,7 +4812,7 @@ fun NestroApp(initialPage: String = "home") {
                                                         memoryStatus = "删除失败：${result.exceptionOrNull()?.message ?: "记忆可能已被删除"}"
                                                     }
                                                 }
-                                            }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                            }) { Text("删除", color = ColorStop) }
                                         }
                                     }
                                 }
@@ -4737,8 +4820,8 @@ fun NestroApp(initialPage: String = "home") {
                             // 第五轮补充六：记忆分两层——手动指令（无来源会话）与自动总结（有来源会话）；存储本就以 sourceConversationId 区分。
                             val manualMemories = automaticMemories.filter { it.sourceConversationId.isBlank() }
                             val autoMemories = automaticMemories.filter { it.sourceConversationId.isNotBlank() }
-                            Column(Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("指令设定", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                            Column(Modifier.fillMaxSize().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("指令设定", color = Ink, style = NestroTypeScale.pageTitle)
                                 Text("你亲手定的规矩、人设类指令：所有会话都会参考；随时改、随时清。自动总结的记忆在下面一层。", color = Muted)
                                 OutlinedTextField(
                                     value = memoryDraft, onValueChange = { memoryDraft = it },
@@ -4762,7 +4845,7 @@ fun NestroApp(initialPage: String = "home") {
                                     },
                                     enabled = globalMemory.isNotBlank() || memoryDraft.isNotBlank()
                                 ) { Text("清空指令设定", color = ColorStop) }
-                                Text("本项目指令 · 手动添加", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                Text("本项目指令 · 手动添加", color = Ink, style = NestroTypeScale.rowTitle)
                                 OutlinedTextField(
                                     value = manualMemoryDraft,
                                     onValueChange = { manualMemoryDraft = it },
@@ -4828,10 +4911,10 @@ fun NestroApp(initialPage: String = "home") {
                                 ) { Text("添加到当前项目") }
                                 // 第五轮补充六：手动指令列在指令设定这一层，与自动总结分开。
                                 if (manualMemories.isNotEmpty()) {
-                                    Text("已添加的手动指令", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                    Text("已添加的手动指令", color = Ink, style = NestroTypeScale.rowTitle)
                                     manualMemories.forEach { memory -> MemoryItemCard(memory) }
                                 }
-                                Text("聊天总结记忆", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                Text("聊天总结记忆", color = Ink, style = NestroTypeScale.pageTitle)
                                 Text("从日常聊天里自动总结沉淀的记忆；每条都能查看、修改、删除。", color = Muted)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(
@@ -4846,7 +4929,7 @@ fun NestroApp(initialPage: String = "home") {
                                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                     Column(Modifier.weight(1f)) {
                                         Text("允许自动提取记忆", color = Ink)
-                                        Text("关闭时不会额外发送记忆提取请求；开启后，符合条件的消息会再次发送给你配置的模型，候选结果经过本地过滤后保存。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                        Text("关闭时不会额外发送记忆提取请求；开启后，符合条件的消息会再次发送给你配置的模型，候选结果经过本地过滤后保存。", color = Muted, style = NestroTypeScale.secondary)
                                     }
                                     Switch(
                                         checked = automaticMemoryEnabled,
@@ -4862,12 +4945,12 @@ fun NestroApp(initialPage: String = "home") {
                                         }
                                     )
                                 }
-                                Text("自动记忆仅保存在本机。敏感内容会在本地进行基础规则预检，但规则无法保证识别所有敏感信息。", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                Text("本地语义检索", color = Ink, style = MaterialTheme.typography.titleMedium)
+                                Text("自动记忆仅保存在本机。敏感内容会在本地进行基础规则预检，但规则无法保证识别所有敏感信息。", color = Muted, style = NestroTypeScale.secondary)
+                                Text("本地语义检索", color = Ink, style = NestroTypeScale.rowTitle)
                                 Text(
                                     "可选下载 BGE-small-zh-v1.5 量化模型（下载文件限制 35 MB）到本机。安装后，向量在本机生成和缓存，不会单独上传；被召回的记忆文本会随聊天请求发送给当前配置的模型。不安装时仍可使用关键词检索。",
                                     color = Muted,
-                                    style = MaterialTheme.typography.bodySmall
+                                    style = NestroTypeScale.secondary
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -4906,14 +4989,14 @@ fun NestroApp(initialPage: String = "home") {
                                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                     }
                                 }
-                                Text(embeddingModelStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text(embeddingModelStatus, color = Muted, style = NestroTypeScale.secondary)
                                 // 第五轮补充六：本层只列自动总结的记忆；手动指令列在上一层。
                                 if (autoMemories.isEmpty()) {
-                                    Text("当前项目还没有自动总结的记忆。明确表达长期偏好或项目约束后，系统会尝试从聊天里总结。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                    Text("当前项目还没有自动总结的记忆。明确表达长期偏好或项目约束后，系统会尝试从聊天里总结。", color = Muted, style = NestroTypeScale.secondary)
                                 } else {
                                     autoMemories.forEach { memory -> MemoryItemCard(memory) }
                                 }
-                                if (memoryStatus.isNotBlank()) Text(memoryStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                if (memoryStatus.isNotBlank()) Text(memoryStatus, color = Muted, style = NestroTypeScale.secondary)
                                 if (showClearAutomaticMemoryConfirm) {
                                     AlertDialog(
                                         onDismissRequest = { showClearAutomaticMemoryConfirm = false },
@@ -4945,7 +5028,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         "spaces" -> {
                             Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("项目空间", color = Ink, style = MaterialTheme.typography.headlineSmall)
+                                Text("项目空间", color = Ink, style = NestroTypeScale.pageTitle)
                                 Text("每个空间拥有独立会话与项目指令。切换空间不会把其他项目的聊天记录注入当前请求。", color = Muted)
                                 if (projectStorageReadOnly) {
                                     Text("项目空间数据校验失败：原始数据已保留，当前仅允许查看和切换默认空间。请先导出备份并修复数据。", color = ColorStop)
@@ -4966,7 +5049,7 @@ fun NestroApp(initialPage: String = "home") {
                                         importProjectPackageLauncher.launch(arrayOf("application/json", "application/octet-stream"))
                                     }, modifier = Modifier.weight(1f)) { Text("导入项目包") }
                                 }
-                                if (projectPackageStatus.isNotBlank()) Text(projectPackageStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                if (projectPackageStatus.isNotBlank()) Text(projectPackageStatus, color = Muted, style = NestroTypeScale.secondary)
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(projects.filter { it.archivedAt == 0L }.sortedByDescending { prefs.getLong("project_last_opened_${it.id}", it.createdAt) }, key = { it.id }) { project ->
                                         val count = conversations.count { it.projectId == project.id }
@@ -5024,8 +5107,8 @@ fun NestroApp(initialPage: String = "home") {
                                                             page = "home"
                                                         }
                                                     }) {
-                                                        Text(project.name, color = if (project.id == activeProjectId) Mint else Ink, style = MaterialTheme.typography.titleMedium)
-                                                        Text("$count 个对话 · 点击切换", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                        Text(project.name, color = if (project.id == activeProjectId) Mint else Ink, style = NestroTypeScale.rowTitle)
+                                                        Text("$count 个对话 · 点击切换", color = Muted, style = NestroTypeScale.secondary)
                                                     }
                                                     TextButton(enabled = deletingProjectId.isBlank() && !projectStorageReadOnly, onClick = {
                                                         editingProjectId = project.id
@@ -5230,7 +5313,7 @@ fun NestroApp(initialPage: String = "home") {
                                                         Text(
                                                             if (currentGrant == null) "当前项目尚未获得此空间的访问权限"
                                                             else "当前项目权限：" + currentGrant.access.joinToString("、") { if (it == ProjectAccessControlStore.Access.READ) "读取" else "写入" },
-                                                            color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f)
+                                                            color = Muted, style = NestroTypeScale.secondary, modifier = Modifier.weight(1f)
                                                         )
                                                         TextButton(enabled = !projectResourceScopesReadOnly, onClick = {
                                                             pendingAccessSourceProjectId = project.id
@@ -5238,18 +5321,18 @@ fun NestroApp(initialPage: String = "home") {
                                                         }) { Text("管理授权", color = Mint) }
                                                     }
                                                 }
-                                                Text(project.instructions.ifBlank { "尚未设置项目指令" }.take(180), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                Text(project.instructions.ifBlank { "尚未设置项目指令" }.take(180), color = Muted, style = NestroTypeScale.secondary)
                                             }
                                         }
                                     }
                                     if (projects.any { it.archivedAt > 0L }) {
-                                        item { Text("已归档项目", color = Ink, style = MaterialTheme.typography.titleMedium) }
+                                        item { Text("已归档项目", color = Ink, style = NestroTypeScale.rowTitle) }
                                         items(projects.filter { it.archivedAt > 0L }, key = { it.id }) { project ->
-                                            Surface(color = Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                                            Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                        Text(project.name, color = Ink, style = MaterialTheme.typography.titleMedium)
-                                                        Text("已归档 · ${conversations.count { it.projectId == project.id }} 个对话 · 数据保留在本机", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                        Text(project.name, color = Ink, style = NestroTypeScale.rowTitle)
+                                                        Text("已归档 · ${conversations.count { it.projectId == project.id }} 个对话 · 数据保留在本机", color = Muted, style = NestroTypeScale.secondary)
                                                     }
                                                     TextButton(
                                                         enabled = deletingProjectId.isBlank() && !projectStorageReadOnly && ProjectSpaceRules.canRestore(project.id),
@@ -5300,26 +5383,26 @@ fun NestroApp(initialPage: String = "home") {
                         "knowledge" -> KnowledgePage(appRuntime.knowledgeRepository, activeProjectId, readableProjectIds, writableProjectIds)
                         "skills" -> {
                             Column(Modifier.weight(1f).fillMaxWidth().padding(18.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("本地技能库", color = Ink, style = MaterialTheme.typography.headlineSmall)
-                                Text("技能是可复用的工作指令。导入包只读取文本和元数据，不执行其中代码，也不会自动授予权限。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("本地技能库", color = Ink, style = NestroTypeScale.pageTitle)
+                                Text("技能是可复用的工作指令。导入包只读取文本和元数据，不执行其中代码，也不会自动授予权限。", color = Muted, style = NestroTypeScale.secondary)
                                 skills.filter { (name, _) -> !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(projectResourceScopes, ProjectResourceKind.SKILL, name, activeProjectId, readableProjectIds) }.forEach { (name, prompt) ->
                                     val isDisabled = name in disabledSkills
                                     Surface(color = if (selectedSkill == name && !isDisabled) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Column(Modifier.weight(1f)) {
-                                                    Text(name, color = if (isDisabled) Muted else if (selectedSkill == name) Mint else Ink, style = MaterialTheme.typography.titleMedium)
-                                                    Text(prompt.take(100), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                                    Text(name, color = if (isDisabled) Muted else if (selectedSkill == name) Mint else Ink, style = NestroTypeScale.rowTitle)
+                                                    Text(prompt.take(100), color = Muted, style = NestroTypeScale.secondary)
                                                     val skillIsGlobal = projectResourceScopes[ProjectResourceScopeStore.resourceKey(ProjectResourceKind.SKILL, name)]?.contains("*") ?: true
                                                     TextButton(onClick = { updateProjectResourceScope(ProjectResourceKind.SKILL, name, skillIsGlobal.not()) }) {
                                                         Text(if (skillIsGlobal) "限定到当前项目" else "设为全局共享", color = Mint)
                                                     }
                                                     skillMetadata[name]?.let { raw ->
                                                         val metadata = runCatching { JSONObject(raw) }.getOrNull()
-                                                        if (metadata != null) Text("v${metadata.optString("version")} · ${metadata.optString("source")}", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                                        if (metadata != null) Text("v${metadata.optString("version")} · ${metadata.optString("source")}", color = Muted, style = NestroTypeScale.groupLabel)
                                                     }
                                                 }
-                                                Text(if(isDisabled) "已停用" else "已启用", color = if(isDisabled) Muted else Mint, style = MaterialTheme.typography.labelSmall)
+                                                Text(if(isDisabled) "已停用" else "已启用", color = if(isDisabled) Muted else Mint, style = NestroTypeScale.groupLabel)
                                             }
                                             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 TextButton(enabled = !isDisabled, onClick = {
@@ -5370,7 +5453,7 @@ fun NestroApp(initialPage: String = "home") {
                                                         .putString("workflows_v1", WorkflowDefinitionCodec.encode(workflows)).commit()
                                                     projectResourceScopes = remainingSkillScopes
                                                     if(selectedSkill==name) selectedSkill=""
-                                                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                                }) { Text("删除", color = ColorStop) }
                                             }
                                         }
                                     }
@@ -5390,8 +5473,8 @@ fun NestroApp(initialPage: String = "home") {
                                     }
                                 }
                                 OutlinedButton(onClick = { selectedSkill = ""; page = "home" }, modifier = Modifier.fillMaxWidth()) { Text("本轮不使用技能") }
-                                if (skillImportStatus.isNotBlank()) Text(skillImportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
-                                 if (skillExportStatus.isNotBlank()) Text(skillExportStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                                if (skillImportStatus.isNotBlank()) Text(skillImportStatus, color = Muted, style = NestroTypeScale.secondary)
+                                 if (skillExportStatus.isNotBlank()) Text(skillExportStatus, color = Muted, style = NestroTypeScale.secondary)
                             }
                         }
                         else -> SimplePage("Nestro", "本地优先的 AI 助手")
@@ -5456,7 +5539,7 @@ fun NestroApp(initialPage: String = "home") {
                     showBackupRestoreConfirm = false
                     pendingBackupUri = null
                     if (uri != null) performBackupRestore(uri)
-                }) { Text("覆盖并恢复", color = MaterialTheme.colorScheme.error) }
+                }) { Text("覆盖并恢复", color = ColorStop) }
             },
             dismissButton = { TextButton(onClick = { showBackupRestoreConfirm = false; pendingBackupUri = null }) { Text("取消") } }
         )
@@ -5551,7 +5634,7 @@ fun NestroApp(initialPage: String = "home") {
                 Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(teamDraftName, { teamDraftName = it }, label = { Text("群聊名称") }, singleLine = true)
                     OutlinedTextField(teamDraftDescription, { teamDraftDescription = it }, label = { Text("群聊分工") }, minLines = 2)
-                    Text("选择成员，至少 2 位", color = Ink, style = MaterialTheme.typography.labelLarge)
+                    Text("选择成员，至少 2 位", color = Ink, style = NestroTypeScale.value)
                     experts.filter { expert ->
                         !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(
                             projectResourceScopes, ProjectResourceKind.EXPERT, expert, activeProjectId, readableProjectIds
@@ -5633,7 +5716,7 @@ fun NestroApp(initialPage: String = "home") {
             text = {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (expertTeams.isNotEmpty()) {
-                        Text("群聊", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        Text("群聊", color = Muted, style = NestroTypeScale.groupLabel)
                         expertTeams.forEach { team ->
                             PickerOptionRow(
                                 title = team.name,
@@ -5649,7 +5732,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                         Spacer(Modifier.height(8.dp))
                     }
-                    Text("Agent", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Text("Agent", color = Muted, style = NestroTypeScale.groupLabel)
                     PickerOptionRow(
                         title = "通用助手",
                         subtitle = "不指定 Agent，由主助手直接处理",
@@ -5675,7 +5758,7 @@ fun NestroApp(initialPage: String = "home") {
                         )
                     }
                     if (experts.isEmpty()) {
-                        Text("还没有 Agent，去 Agent 页创建一个。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("还没有 Agent，去 Agent 页创建一个。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             },
@@ -5697,7 +5780,7 @@ fun NestroApp(initialPage: String = "home") {
                         PickerOptionRow(title = name, subtitle = skills[name].orEmpty(), selected = selectedSkill == name, onClick = { selectedSkill = name; showSkillPicker = false })
                     }
                     if (usableSkills.isEmpty()) {
-                        Text("还没有可用技能，去技能库创建一个。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("还没有可用技能，去技能库创建一个。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             },
@@ -5728,28 +5811,28 @@ fun NestroApp(initialPage: String = "home") {
             title = { Text("审核技能导入") },
             text = {
                 Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(bundle.name, color = Ink, style = MaterialTheme.typography.titleMedium)
-                    Text("版本：${bundle.version} · 来源：${bundle.source}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(bundle.name, color = Ink, style = NestroTypeScale.rowTitle)
+                    Text("版本：${bundle.version} · 来源：${bundle.source}", color = Muted, style = NestroTypeScale.secondary)
                     if (bundle.description.isNotBlank()) Text(bundle.description, color = Muted)
-                    Text("声明权限：${bundle.permissions.joinToString().ifBlank { "无" }}", color = if (bundle.permissions.isEmpty()) Muted else MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("依赖：${bundle.dependencies.joinToString { it.name + "@" + it.version }.ifBlank { "无" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("声明权限：${bundle.permissions.joinToString().ifBlank { "无" }}", color = if (bundle.permissions.isEmpty()) Muted else Muted)
+                    Text("依赖：${bundle.dependencies.joinToString { it.name + "@" + it.version }.ifBlank { "无" }}", color = Muted, style = NestroTypeScale.secondary)
                     if (dependencyIssues.isNotEmpty()) Text(
                         "依赖未满足，暂不能安装：\n" + dependencyIssues.joinToString("；"),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                        color = ColorStop,
+                        style = NestroTypeScale.secondary
                     )
                     if (incompatibleDependents == null) Text(
                         "无法核验现有技能的依赖元数据，已阻止覆盖。",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                        color = ColorStop,
+                        style = NestroTypeScale.secondary
                     ) else if (incompatibleDependents.isNotEmpty()) Text(
                         "更新会破坏以下技能的版本约束，暂不能安装：\n" + incompatibleDependents.joinToString("、"),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
+                        color = ColorStop,
+                        style = NestroTypeScale.secondary
                     )
-                    Text("指令预览", color = Ink, style = MaterialTheme.typography.labelLarge)
-                    Text(bundle.prompt.take(900), color = Muted, style = MaterialTheme.typography.bodySmall)
-                    Text("安装只保存提示词和元数据。权限声明不会自动开启无障碍、文件访问或 MCP，也不会执行第三方代码。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("指令预览", color = Ink, style = NestroTypeScale.value)
+                    Text(bundle.prompt.take(900), color = Muted, style = NestroTypeScale.secondary)
+                    Text("安装只保存提示词和元数据。权限声明不会自动开启无障碍、文件访问或 MCP，也不会执行第三方代码。", color = Muted, style = NestroTypeScale.secondary)
                 }
             },
             confirmButton = {
@@ -5886,9 +5969,9 @@ fun NestroApp(initialPage: String = "home") {
                             }
                             showRecallDialog = false
                         }.padding(vertical = 8.dp)) {
-                            Text(source.title, color = Mint, style = MaterialTheme.typography.titleSmall)
-                            Text("${if (source.role == "user") "用户" else "Nestro"} · 消息 ${source.messageId.take(8)}", color = Muted, style = MaterialTheme.typography.labelSmall)
-                            Text(source.excerpt, color = Ink, style = MaterialTheme.typography.bodySmall, maxLines = 4)
+                            Text(source.title, color = Mint, style = NestroTypeScale.rowTitle)
+                            Text("${if (source.role == "user") "用户" else "Nestro"} · 消息 ${source.messageId.take(8)}", color = Muted, style = NestroTypeScale.groupLabel)
+                            Text(source.excerpt, color = Ink, style = NestroTypeScale.secondary, maxLines = 4)
                         }
                         HorizontalDivider(color = Line)
                     }
@@ -5939,7 +6022,7 @@ fun NestroApp(initialPage: String = "home") {
                     OutlinedTextField(value = skillDraftName, onValueChange = { skillDraftName = it.take(40) }, label = { Text("技能名称") }, singleLine = true, enabled = editingSkillName !in DEFAULT_SKILLS.keys)
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(value = skillDraftPrompt, onValueChange = { skillDraftPrompt = it.take(8000) }, label = { Text("工作指令") }, placeholder = { Text("描述技能要如何处理任务、输出格式和注意事项。") }, minLines = 4)
-                    if(skillDialogError.isNotBlank()) Text(skillDialogError,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
+                    if(skillDialogError.isNotBlank()) Text(skillDialogError,color=ColorStop,style=NestroTypeScale.secondary)
                 }
             },
             confirmButton = {
@@ -6014,15 +6097,15 @@ fun NestroApp(initialPage: String = "home") {
             title = { Text("安装可执行技能") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${draft.name} · ${draft.id} · v${draft.version}", style = MaterialTheme.typography.titleMedium)
-                    Text(draft.description, style = MaterialTheme.typography.bodySmall)
-                    Text("输入参数：${draft.inputs.joinToString { it.name + if (it.required) "（必填）" else "（可选）" }}", style = MaterialTheme.typography.bodySmall)
+                    Text("${draft.name} · ${draft.id} · v${draft.version}", style = NestroTypeScale.rowTitle)
+                    Text(draft.description, style = NestroTypeScale.secondary)
+                    Text("输入参数：${draft.inputs.joinToString { it.name + if (it.required) "（必填）" else "（可选）" }}", style = NestroTypeScale.secondary)
                     draft.steps.forEachIndexed { index, step ->
-                        Text("${index + 1}. ${step.id} → ${step.toolId}", style = MaterialTheme.typography.bodySmall)
+                        Text("${index + 1}. ${step.id} → ${step.toolId}", style = NestroTypeScale.secondary)
                     }
-                    Text("安全边界：不执行任意代码；只组合现有已注册工具；高风险步骤仍需你确认。", style = MaterialTheme.typography.bodySmall)
-                    Text("安装后即启用，注册为工具 plugin.${draft.id}，下次派活可以直接调用；在插件中心可停用或卸载。", style = MaterialTheme.typography.bodySmall)
-                    if (pluginDraftError.isNotBlank()) Text(pluginDraftError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text("安全边界：不执行任意代码；只组合现有已注册工具；高风险步骤仍需你确认。", style = NestroTypeScale.secondary)
+                    Text("安装后即启用，注册为工具 plugin.${draft.id}，下次派活可以直接调用；在插件中心可停用或卸载。", style = NestroTypeScale.secondary)
+                    if (pluginDraftError.isNotBlank()) Text(pluginDraftError, color = ColorStop, style = NestroTypeScale.secondary)
                 }
             },
             confirmButton = {
@@ -6059,7 +6142,7 @@ fun NestroApp(initialPage: String = "home") {
             onDismissRequest = { pendingTeamBundle = null },
             title = { Text("导入群聊预览") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(bundle.name, color = Ink, style = MaterialTheme.typography.titleMedium)
+                Text(bundle.name, color = Ink, style = NestroTypeScale.rowTitle)
                 Text(bundle.description, color = Muted)
                 Text("成员：${bundle.members.joinToString("、") { it.name }}", color = Mint)
                 Text("导入后会一并安装成员 Agent 配置；同名 Agent 的角色指令将被更新。", color = Muted)
@@ -6106,14 +6189,14 @@ fun NestroApp(initialPage: String = "home") {
             onDismissRequest = { pendingExpertBundle = null },
             title = { Text("导入 Agent 预览") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(bundle.name, color = Ink, style = MaterialTheme.typography.titleMedium)
+                Text(bundle.name, color = Ink, style = NestroTypeScale.rowTitle)
                 Text("版本：${bundle.version} · ${bundle.group} 组 · ${bundle.avatar}", color = Muted)
                 Text(bundle.description.ifBlank { "无描述" }, color = Muted)
                 Text("挂载技能：${bundle.skillNames.joinToString().ifBlank { "无" }}", color = Muted)
                 Text("状态：${if (bundle.enabled) "启用" else "停用"} · Temperature：${bundle.temperature ?: "模型默认"} · Max tokens：${bundle.maxTokens ?: "模型默认"}", color = Muted)
                 Text("角色指令", color = Mint)
                 Text(bundle.prompt, color = Ink)
-                if (bundle.name in experts) Text("同名 Agent 已存在，导入将更新角色指令。", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (bundle.name in experts) Text("同名 Agent 已存在，导入将更新角色指令。", color = Muted)
             } },
             confirmButton = { TextButton(onClick = {
                 if (projectResourceScopesReadOnly) {
@@ -6245,7 +6328,7 @@ fun NestroApp(initialPage: String = "home") {
                                     onClick = {
                                         workflowDraftSteps = workflowDraftSteps.filterIndexed { stepIndex, _ -> stepIndex != index }
                                     }
-                                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                ) { Text("删除", color = ColorStop) }
                             }
                             OutlinedTextField(
                                 value = step.title,
@@ -6526,7 +6609,7 @@ fun NestroApp(initialPage: String = "home") {
                     OutlinedTextField(value = expertGroupDraft, onValueChange = { expertGroupDraft = it.take(30) }, label = { Text("分组") }, singleLine = true)
                     OutlinedTextField(value = expertAvatarDraft, onValueChange = { expertAvatarDraft = it.take(8) }, label = { Text("头像 Emoji") }, singleLine = true)
                     // 改版第 b 步：创建 Agent 时可自定义吉祥物形象（目前内置只有卡皮巴拉；第 f 步接完整形象系统）。
-                    Text("吉祥物形象", color = Mint, style = MaterialTheme.typography.titleSmall)
+                    Text("吉祥物形象", color = Mint, style = NestroTypeScale.rowTitle)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
                             onClick = { expertMascotDraft = "capybara" },
@@ -6543,7 +6626,7 @@ fun NestroApp(initialPage: String = "home") {
                     }
                     OutlinedTextField(value = expertDescriptionDraft, onValueChange = { expertDescriptionDraft = it.take(300) }, label = { Text("Agent 简介") }, singleLine = false, minLines = 2)
                     Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = expertEnabledDraft, onCheckedChange = { expertEnabledDraft = it }); Text("启用此 Agent", color = Ink) }
-                    Text("挂载技能（仅启用技能可新挂载）", color = Mint, style = MaterialTheme.typography.titleSmall)
+                    Text("挂载技能（仅启用技能可新挂载）", color = Mint, style = NestroTypeScale.rowTitle)
                     skills.filterKeys { skillName ->
                         !projectResourceScopesReadOnly && ProjectResourceScopeStore.isVisibleFromProjects(
                             projectResourceScopes, ProjectResourceKind.SKILL, skillName, activeProjectId, readableProjectIds
@@ -6558,7 +6641,7 @@ fun NestroApp(initialPage: String = "home") {
                     }
                     OutlinedTextField(value = expertTemperatureDraft, onValueChange = { expertTemperatureDraft = it.take(8) }, label = { Text("Temperature（留空使用模型默认）") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                     OutlinedTextField(value = expertMaxTokensDraft, onValueChange = { expertMaxTokensDraft = it.filter(Char::isDigit).take(5) }, label = { Text("最大输出 Token（留空使用模型默认）") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    if (expertDialogError.isNotBlank()) Text(expertDialogError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    if (expertDialogError.isNotBlank()) Text(expertDialogError, color = ColorStop, style = NestroTypeScale.secondary)
                 }
             },
             confirmButton = {
@@ -6675,7 +6758,7 @@ fun NestroApp(initialPage: String = "home") {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("v${revision.version}", color = Ink)
-                                Text(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(revision.savedAt)), color = Muted, style = MaterialTheme.typography.labelSmall)
+                                Text(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(revision.savedAt)), color = Muted, style = NestroTypeScale.groupLabel)
                             }
                             TextButton(onClick = { historyCompareVersion = revision.version }) { Text("对比", color = Mint) }
                             TextButton(onClick = {
@@ -6693,7 +6776,7 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
                     if (compared != null) {
-                        Text("与当前版本的差异 · v${compared.version}", color = Mint, style = MaterialTheme.typography.titleSmall)
+                        Text("与当前版本的差异 · v${compared.version}", color = Mint, style = NestroTypeScale.rowTitle)
                         val currentProfile = expertProfiles[name] ?: ExpertProfile()
                         val metadataDiff = buildList {
                             if (compared.profile.group != currentProfile.group) add("分组：${compared.profile.group} → ${currentProfile.group}")
@@ -6703,7 +6786,7 @@ fun NestroApp(initialPage: String = "home") {
                             if (compared.profile.maxTokens != currentProfile.maxTokens) add("Max tokens：${compared.profile.maxTokens} → ${currentProfile.maxTokens}")
                             if (compared.profile.enabled != currentProfile.enabled) add("启用状态：${compared.profile.enabled} → ${currentProfile.enabled}")
                         }
-                        Text((ExpertRevisionCodec.diff(compared.prompt, expertPrompts[name].orEmpty()) + metadataDiff).joinToString("\n").ifBlank { "内容没有变化" }.take(7000), color = Ink, style = MaterialTheme.typography.bodySmall)
+                        Text((ExpertRevisionCodec.diff(compared.prompt, expertPrompts[name].orEmpty()) + metadataDiff).joinToString("\n").ifBlank { "内容没有变化" }.take(7000), color = Ink, style = NestroTypeScale.secondary)
                     }
                 }
             },
@@ -6803,17 +6886,17 @@ fun NestroApp(initialPage: String = "home") {
                             FilterChip(selected = templateCategoryFilter == category, onClick = { templateCategoryFilter = category }, label = { Text(category) })
                         }
                     }
-                    Text("内置模板 ${builtInTemplates.size} 个 · 自定义模板 ${expertTemplates.size} 个", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Text("内置模板 ${builtInTemplates.size} 个 · 自定义模板 ${expertTemplates.size} 个", color = Muted, style = NestroTypeScale.groupLabel)
                     if (visibleTemplates.isEmpty()) Text("没有匹配的模板。", color = Muted)
                     visibleTemplates.forEach { template ->
                         Surface(color = Card, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${template.profile.avatar}  ${template.name}", color = Ink, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                    Text(if (template.builtIn) "内置" else "自定义", color = Mint, style = MaterialTheme.typography.labelSmall)
+                                    Text("${template.profile.avatar}  ${template.name}", color = Ink, style = NestroTypeScale.rowTitle, modifier = Modifier.weight(1f))
+                                    Text(if (template.builtIn) "内置" else "自定义", color = Mint, style = NestroTypeScale.groupLabel)
                                 }
-                                Text("${template.category} · ${template.description.ifBlank { "无描述" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                Text(template.prompt.take(180), color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("${template.category} · ${template.description.ifBlank { "无描述" }}", color = Muted, style = NestroTypeScale.secondary)
+                                Text(template.prompt.take(180), color = Muted, style = NestroTypeScale.secondary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     TextButton(onClick = {
                                         editingExpertName = template.name.takeIf { it in experts }.orEmpty()
@@ -6847,7 +6930,7 @@ fun NestroApp(initialPage: String = "home") {
                             }
                         }
                     }
-                    if (templateStatus.isNotBlank()) Text(templateStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    if (templateStatus.isNotBlank()) Text(templateStatus, color = Muted, style = NestroTypeScale.secondary)
                 }
             },
             confirmButton = { TextButton(onClick = { showExpertTemplatesDialog = false }) { Text("关闭") } }
@@ -6894,7 +6977,7 @@ fun NestroApp(initialPage: String = "home") {
                     OutlinedTextField(value = templateEditCategory, onValueChange = { templateEditCategory = it.take(30) }, label = { Text("分类") }, singleLine = true)
                     OutlinedTextField(value = templateEditDescription, onValueChange = { templateEditDescription = it.take(300) }, label = { Text("模板说明") }, minLines = 2)
                     OutlinedTextField(value = templateEditPrompt, onValueChange = { templateEditPrompt = it.take(8000) }, label = { Text("角色指令") }, minLines = 6)
-                    if (templateEditorStatus.isNotBlank()) Text(templateEditorStatus, color = ColorStop, style = MaterialTheme.typography.bodySmall)
+                    if (templateEditorStatus.isNotBlank()) Text(templateEditorStatus, color = ColorStop, style = NestroTypeScale.secondary)
                 }
             },
             confirmButton = {

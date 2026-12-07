@@ -1,4 +1,7 @@
 package app.nestro.ui
+import androidx.compose.foundation.background
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import app.nestro.NestroApplication
 import app.nestro.data.AgentTaskStateEntity
@@ -106,7 +109,7 @@ internal fun AgentTaskCenterPage(
     }
 
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp),
+        Modifier.fillMaxSize().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -114,23 +117,23 @@ internal fun AgentTaskCenterPage(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("统一任务", style = MaterialTheme.typography.headlineSmall)
+                Text("统一任务", style = NestroTypeScale.pageTitle)
                 Text(
                     "当前项目内已接入统一任务机的跨模块任务状态与执行记录。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = NestroTypeScale.secondary,
+                    color = Muted
                 )
             }
             OutlinedButton(onClick = { scope.launch { reloadTasks() } }) { Text("刷新") }
         }
         if (status.isNotBlank()) {
-            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(status, style = NestroTypeScale.secondary, color = Muted)
         }
         if (tasks.isEmpty()) {
             Text(
                 "当前项目暂无统一任务记录。",
                 modifier = Modifier.padding(vertical = 18.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = Muted
             )
         } else {
             LazyColumn(
@@ -158,27 +161,27 @@ internal fun AgentTaskCenterPage(
                         ) {
                             Text(
                                 task.title.ifBlank { task.kind.ifBlank { task.owner } },
-                                style = MaterialTheme.typography.titleMedium
+                                style = NestroTypeScale.rowTitle
                             )
                             Text(
                                 "${taskStatusLabel(task.status)} · ${task.kind.ifBlank { task.owner }} · ${task.updatedAt.toTaskTime()}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = NestroTypeScale.secondary,
+                                color = Muted
                             )
                             if (task.resultSummary.isNotBlank()) {
-                                Text(task.resultSummary.take(500), style = MaterialTheme.typography.bodySmall)
+                                Text(task.resultSummary.take(500), style = NestroTypeScale.secondary)
                             }
                             if (task.lastError.isNotBlank()) {
                                 Text(
                                     task.lastError.take(500),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
+                                    style = NestroTypeScale.secondary,
+                                    color = ColorStop
                                 )
                             }
                             Text(
                                 "尝试次数：${task.attempts}/${task.maxRetries} · 任务 ID：${task.taskId}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = NestroTypeScale.groupLabel,
+                                color = Muted
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (task.status in setOf("RUNNING", "QUEUED", "RETRY_WAIT")) {
@@ -201,28 +204,28 @@ internal fun AgentTaskCenterPage(
                                 }
                             }
                             if (expanded) {
-                                Text("任务处理器：${task.owner}", style = MaterialTheme.typography.labelSmall)
+                                Text("任务处理器：${task.owner}", style = NestroTypeScale.groupLabel)
                                 if (task.capabilityId.isNotBlank()) {
-                                    Text("能力：${task.capabilityId}", style = MaterialTheme.typography.labelSmall)
+                                    Text("能力：${task.capabilityId}", style = NestroTypeScale.groupLabel)
                                 }
-                                Text("执行记录", style = MaterialTheme.typography.titleSmall)
+                                Text("执行记录", style = NestroTypeScale.rowTitle)
                                 if (traces.isEmpty()) {
-                                    Text("暂无执行记录", style = MaterialTheme.typography.bodySmall)
+                                    Text("暂无执行记录", style = NestroTypeScale.secondary)
                                 } else {
                                     traces.forEach { trace ->
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
                                                 "${trace.event} · ${trace.createdAt.toTaskTime()}",
-                                                style = MaterialTheme.typography.labelSmall
+                                                style = NestroTypeScale.groupLabel
                                             )
                                             if (trace.detail.isNotBlank()) {
-                                                Text(trace.detail, style = MaterialTheme.typography.bodySmall)
+                                                Text(trace.detail, style = NestroTypeScale.secondary)
                                             }
                                         }
                                     }
                                 }
                             } else {
-                                Text("点击查看执行记录", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("点击查看执行记录", style = NestroTypeScale.groupLabel, color = Muted)
                             }
                         }
                     }

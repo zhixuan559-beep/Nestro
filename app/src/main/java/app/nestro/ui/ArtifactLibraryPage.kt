@@ -1,4 +1,7 @@
 package app.nestro.ui
+import androidx.compose.foundation.background
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -89,9 +92,9 @@ fun ArtifactLibraryPage(projectId: String) {
             .onFailure { status = "加载产物失败：${it.message ?: "本机数据读取异常"}" }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("产物库", style = MaterialTheme.typography.headlineSmall)
-        Text("助手回复可直接存入这里；也可以手动创建 Markdown 文稿。产物按项目隔离，保存在本机应用私有目录。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("产物库", style = NestroTypeScale.pageTitle)
+        Text("助手回复可直接存入这里；也可以手动创建 Markdown 文稿。产物按项目隔离，保存在本机应用私有目录。", style = NestroTypeScale.secondary, color = Muted)
         OutlinedTextField(value = title, onValueChange = { title = it.take(100) }, label = { Text("产物名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(value = content, onValueChange = { content = it.take(1_500_000) }, label = { Text("产物内容（Markdown）") }, modifier = Modifier.fillMaxWidth(), minLines = 4)
         Button(
@@ -124,10 +127,10 @@ fun ArtifactLibraryPage(projectId: String) {
             },
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (saving) "正在保存…" else "保存产物") }
-        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        if (status.isNotBlank()) Text(status, style = NestroTypeScale.secondary, color = Mint)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("已保存的产物", style = MaterialTheme.typography.titleMedium)
-            Text("${records.size} 个版本", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("已保存的产物", style = NestroTypeScale.rowTitle)
+            Text("${records.size} 个版本", style = NestroTypeScale.groupLabel, color = Muted)
         }
         OutlinedTextField(
             value = searchQuery,
@@ -140,15 +143,15 @@ fun ArtifactLibraryPage(projectId: String) {
         if (visibleRecords.isEmpty()) {
             Text(
                 if (records.isEmpty()) "这里还没有产物。" else "没有找到匹配的作品。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = Muted
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 visibleRecords.forEach { record ->
-                    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth()) {
+                    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Card2), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(record.title, style = MaterialTheme.typography.titleSmall)
-                            Text("v${record.version} · ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(record.createdAt))} · ${record.sizeBytes} bytes", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(record.title, style = NestroTypeScale.rowTitle)
+                            Text("v${record.version} · ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(record.createdAt))} · ${record.sizeBytes} bytes", style = NestroTypeScale.groupLabel, color = Muted)
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 TextButton(onClick = {
                                     scope.launch {
@@ -185,7 +188,7 @@ fun ArtifactLibraryPage(projectId: String) {
                                     scope.launch {
                                         selectedForDelete = record
                                     }
-                                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                }) { Text("删除", color = ColorStop) }
                             }
                         }
                     }
@@ -212,7 +215,7 @@ fun ArtifactLibraryPage(projectId: String) {
                             status = "删除失败：${it.message ?: "本机存储异常"}"
                         }
                     }
-                }) { Text("确认删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text("确认删除", color = ColorStop) }
             },
             dismissButton = {
                 TextButton(onClick = { selectedForDelete = null }) { Text("取消") }

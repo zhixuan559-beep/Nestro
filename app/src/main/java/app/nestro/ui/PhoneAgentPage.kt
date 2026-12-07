@@ -1,4 +1,7 @@
 package app.nestro.ui
+import androidx.compose.foundation.background
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import app.nestro.NestroApplication
 import app.nestro.phone.AdbPairingNotification
@@ -43,11 +46,11 @@ private fun PairingStepRow(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (done) "●" else "○", color = if (done) Mint else Muted)
-            Text(title, color = if (current && !done) Ink else Muted, style = MaterialTheme.typography.titleSmall)
-            if (done) Text("已完成", color = Mint, style = MaterialTheme.typography.labelSmall)
+            Text(title, color = if (current && !done) Ink else Muted, style = NestroTypeScale.rowTitle)
+            if (done) Text("已完成", color = Mint, style = NestroTypeScale.groupLabel)
         }
         if (current && !done) {
-            Text(description, color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(description, color = Muted, style = NestroTypeScale.secondary)
             action()
         }
     }
@@ -250,27 +253,27 @@ internal fun PhoneAgentPage(
 
     Box(Modifier.fillMaxSize()) {
     Column(
-        Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().background(Card2).padding(horizontal = 16.dp, vertical = 8.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("手机控制", color = Ink, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            Text("手机控制", color = Ink, style = NestroTypeScale.pageTitle, modifier = Modifier.weight(1f))
             TextButton(onClick = onBack) { Text("返回对话", color = Mint) }
         }
-        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+        Surface(color = Card, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("当前状态", color = Ink, style = MaterialTheme.typography.titleMedium)
-                Text(statusText, color = if (ready) Mint else Muted, style = MaterialTheme.typography.bodySmall)
-                if (message.isNotBlank()) Text(message, color = Mint, style = MaterialTheme.typography.bodySmall)
+                Text("当前状态", color = Ink, style = NestroTypeScale.rowTitle)
+                Text(statusText, color = if (ready) Mint else Muted, style = NestroTypeScale.secondary)
+                if (message.isNotBlank()) Text(message, color = Mint, style = NestroTypeScale.secondary)
             }
         }
         if (showFlow) {
-            Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Surface(color = Card, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("授权并配对", color = Ink, style = MaterialTheme.typography.titleMedium)
-                    Text("跟着点就行，最后输一次配对码；端口、重连、虚拟屏都由系统自动处理。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("授权并配对", color = Ink, style = NestroTypeScale.rowTitle)
+                    Text("跟着点就行，最后输一次配对码；端口、重连、虚拟屏都由系统自动处理。", color = Muted, style = NestroTypeScale.secondary)
                     if (pairingProgress == null) {
-                        Text("正在确认手机状态…", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("正在确认手机状态…", color = Muted, style = NestroTypeScale.secondary)
                     } else {
                         PairingStepRow(
                             done = pairingProgress.devOptionsDone,
@@ -303,14 +306,14 @@ internal fun PhoneAgentPage(
                             description = "配对页保持开着别关，下拉通知栏，在「Nestro 配对」通知里输入六位码，不用切回这里；配对在后台自己完成。",
                         ) {
                             if (pairingPorts.isEmpty()) {
-                                Text("还没找到配对页：去无线调试里点「使用配对码配对设备」，保持那个页面开着。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("还没找到配对页：去无线调试里点「使用配对码配对设备」，保持那个页面开着。", color = Muted, style = NestroTypeScale.secondary)
                                 Button(
                                     onClick = { openPairing() },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("打开配对页") }
                             } else if (!notificationsAllowed) {
-                                Text("通知没开，收不到配对通知：点一下去开，回来这里会自动发一条配对通知。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("通知没开，收不到配对通知：点一下去开，回来这里会自动发一条配对通知。", color = Muted, style = NestroTypeScale.secondary)
                                 Button(
                                     onClick = {
                                         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -327,7 +330,7 @@ internal fun PhoneAgentPage(
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("不想开通知？用分屏手动输入", color = Muted) }
                             } else {
-                                Text("配对页保持开着，下拉通知栏，在配对通知里输六位码就行。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("配对页保持开着，下拉通知栏，在配对通知里输六位码就行。", color = Muted, style = NestroTypeScale.secondary)
                                 TextButton(
                                     onClick = { AdbPairingWatchdogService.stop(context) },
                                     modifier = Modifier.fillMaxWidth()
@@ -338,7 +341,7 @@ internal fun PhoneAgentPage(
                                 ) { Text("通知没收到？用分屏手动输入", color = Muted) }
                             }
                             if (manualEntryExpanded) {
-                                Text("把设置和 Nestro 分屏并排，配对页保持开着，在这里输码。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Text("把设置和 Nestro 分屏并排，配对页保持开着，在这里输码。", color = Muted, style = NestroTypeScale.secondary)
                                 OutlinedTextField(
                                     value = pairingCode,
                                     onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },

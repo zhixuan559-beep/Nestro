@@ -364,7 +364,7 @@ internal fun ProfilePage(
                     Text(agentName, color = Ink, style = NestroTypeScale.pageTitle)
                     Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
                 }
-                Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
+                Text("›", color = Muted, style = NestroTypeScale.pageTitle)
             }
         }
         ProfileGroupLabel("形象")
@@ -579,7 +579,7 @@ private fun ProfileRow(icon: ImageVector, title: String, value: String?, onClick
             if (value != null) {
                 Text(value, color = Muted, style = NestroTypeScale.value, maxLines = 1)
             }
-            Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
+            Text("›", color = Muted, style = NestroTypeScale.pageTitle)
         }
     }
 }

@@ -1,4 +1,7 @@
 package app.nestro.ui
+import androidx.compose.foundation.background
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import android.content.Context
 import app.nestro.speech.AndroidTextToSpeechController
@@ -299,7 +302,7 @@ fun VoiceSystemPage() {
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        modifier = Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text("语音输入与输出")
@@ -351,7 +354,7 @@ fun VoiceSystemPage() {
         Text("第三方语音服务（可选）")
         Text(
             "只有你主动启动远程录音、远程朗读或实时语音时，音频/文本才会发送到下方配置的 HTTPS 服务商。API Key 使用 Android Keystore 加密保存。",
-            style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+            style = androidx.compose.material3.NestroTypeScale.secondary
         )
         OutlinedTextField(
             value = providerBaseUrl,
@@ -513,7 +516,7 @@ fun VoiceSystemPage() {
         Text("实时双向语音")
         Text(
             "通过加密保存的服务配置建立实时连接；音频将直接发送到你选择的服务商。麦克风权限仅在启动时请求。",
-            style = androidx.compose.material3.MaterialTheme.typography.bodySmall
+            style = androidx.compose.material3.NestroTypeScale.secondary
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
@@ -551,8 +554,8 @@ fun VoiceSystemPage() {
             }
         ) { Text("向实时语音发送文本") }
         if (realtimeTranscript.isNotBlank()) {
-            Text("实时转写记录", style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
-            Text(realtimeTranscript, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+            Text("实时转写记录", style = androidx.compose.material3.NestroTypeScale.rowTitle)
+            Text(realtimeTranscript, style = androidx.compose.material3.NestroTypeScale.secondary)
         }
         Text(status)
     }

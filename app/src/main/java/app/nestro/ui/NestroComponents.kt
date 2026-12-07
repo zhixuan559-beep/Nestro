@@ -4,6 +4,7 @@ import app.nestro.R
 import app.nestro.data.ChatMessage
 import app.nestro.data.ExpertProfile
 import app.nestro.data.VoiceMessageMarker
+import app.nestro.data.VoiceMessageState
 import app.nestro.ui.theme.NestroTypeScale
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -32,9 +34,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -67,7 +71,7 @@ internal fun Suggestion(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, onRetry: (() -> Unit)? = null, onOpenVideo: ((String) -> Unit)? = null, onOpenMediaSetup: (() -> Unit)? = null, onPlayVoice: ((String) -> Unit)? = null, translatedContent: String? = null, onTranslate: ((String) -> Unit)? = null, isTranslating: Boolean = false, modifier: Modifier = Modifier) {
+internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, onRetry: (() -> Unit)? = null, onOpenVideo: ((String) -> Unit)? = null, onOpenMediaSetup: (() -> Unit)? = null, onPlayVoice: ((String) -> Unit)? = null, onPlayVoiceMessage: ((ChatMessage) -> Unit)? = null, onRetryVoice: ((String) -> Unit)? = null, playingVoiceMessageId: String? = null, translatedContent: String? = null, onTranslate: ((String) -> Unit)? = null, isTranslating: Boolean = false, modifier: Modifier = Modifier) {
     val user = message.role == "user"
     val videoMarker = Regex("""\[NESTRO_VIDEO_ASSET:([A-Fa-f0-9-]{36})\]""")
     val setupMarker = "[NESTRO_MEDIA_PROVIDER_SETUP]"
@@ -81,30 +85,41 @@ internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, o
     Row(modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
         Column(horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
             if (voice != null && user) {
-                val (durationMs, transcript) = voice
+                // 第十一轮第 3 项定式：蓝色气泡，左侧圆形播放键 + 波形 + 右侧时长；
+                // 气泡下转写文本（done）/「正在听…」（pending）/人话失败+重试（failed），再下「已读」。
                 Surface(
-                    onClick = { onPlayVoice?.invoke(transcript) },
+                    onClick = {
+                        if (onPlayVoiceMessage != null) onPlayVoiceMessage(message)
+                        else onPlayVoice?.invoke(voice.transcript)
+                    },
                     color = VoiceBubbleBlue,
                     shape = RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomEnd = 6.dp, bottomStart = 19.dp),
                     modifier = Modifier.width(250.dp)
+                        .semantics { contentDescription = "语音消息 ${formatVoiceDuration(voice.durationMs)}" }
                 ) {
                     Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = "播放语音",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            Modifier.size(34.dp).background(Color.White, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (playingVoiceMessageId == message.id) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (playingVoiceMessageId == message.id) "暂停语音" else "播放语音",
+                                tint = VoiceBubbleBlue,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Row(
                             Modifier.weight(1f).height(23.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            voiceWaveHeights(transcript).forEach { barHeight ->
+                            // 波形种子用 message.id：pending 时转写为空，种子不能用转写文本。
+                            voiceWaveHeights(message.id).forEach { barHeight ->
                                 Box(
                                     Modifier.width(3.dp).height(barHeight.dp)
                                         .background(Color.White, RoundedCornerShape(2.dp))
@@ -112,12 +127,56 @@ internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, o
                             }
                         }
                         Text(
-                            formatVoiceDuration(durationMs),
+                            formatVoiceDuration(voice.durationMs),
                             color = Color.White,
                             style = NestroTypeScale.value
                         )
                     }
                 }
+                when (voice.state) {
+                    VoiceMessageState.PENDING -> Text(
+                        "正在听…",
+                        color = Muted,
+                        style = NestroTypeScale.value,
+                        modifier = Modifier.padding(top = 4.dp, end = 4.dp)
+                    )
+                    VoiceMessageState.DONE -> if (voice.transcript.isNotBlank()) {
+                        Text(
+                            voice.transcript,
+                            color = Muted,
+                            style = NestroTypeScale.value,
+                            modifier = Modifier.widthIn(max = 250.dp).padding(top = 4.dp, end = 4.dp)
+                        )
+                    }
+                    VoiceMessageState.FAILED -> Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            if (voice.failureReason == "no-asr") {
+                                "还没配置语音识别，去设置 › 语音模型配一下，配好点重试"
+                            } else {
+                                "没听清，识别失败，录音还在，点重试再试一次"
+                            },
+                            color = ColorStop,
+                            style = NestroTypeScale.value,
+                            modifier = Modifier.widthIn(max = 250.dp).padding(top = 4.dp, end = 4.dp)
+                        )
+                        if (onRetryVoice != null) {
+                            TextButton(
+                                onClick = { onRetryVoice(message.id) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, tint = Mint, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("重试识别", color = Mint, style = NestroTypeScale.value)
+                            }
+                        }
+                    }
+                }
+                Text(
+                    "已读",
+                    color = Muted,
+                    style = NestroTypeScale.value,
+                    modifier = Modifier.padding(top = 2.dp, end = 4.dp)
+                )
             } else {
                 Surface(
                     color = if (user) Ink else Card2,
@@ -215,9 +274,9 @@ internal fun translationTargetLanguage(text: String): String =
 /** 设计图 01 的语音气泡蓝。单色纪律下仅语音气泡用此蓝（定版设计钦点）。 */
 private val VoiceBubbleBlue = Color(0xFF2F7DF6)
 
-/** 波形条高度由转写文本哈希决定：同一条语音每次画出来一样，不同语音各不相同。 */
-private fun voiceWaveHeights(transcript: String): List<Int> {
-    val hash = transcript.hashCode()
+/** 波形条高度由 message.id 哈希决定：同一条语音每次画出来一样，不同语音各不相同。 */
+private fun voiceWaveHeights(seed: String): List<Int> {
+    val hash = seed.hashCode()
     return List(18) { index ->
         val bits = (hash ushr ((index % 8) * 3)) and 0x7
         8 + bits * 2
@@ -563,10 +622,150 @@ internal fun NavigationDrawerContent(
     }
 }
 
+/**
+ * 第十一轮第 5 项：设置共享排版组件——主设置页与全部子页共用一套
+ * （Card2 底、16dp 边距、13dp 组距、12dp 圆角白卡、NestroTypeScale 字阶），
+ * 不许子页再自拼另一套凑合样式。testTag 供仪器化断言子页确实用了共享件。
+ */
+@Composable
+internal fun SettingsPageScaffold(
+    title: String,
+    subtitle: String? = null,
+    content: @Composable () -> Unit
+) {
+    Column(
+        Modifier.fillMaxSize().background(Card2)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("settings-page-scaffold"),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
+    ) {
+        Text(title, color = Ink, style = NestroTypeScale.screenTitle)
+        if (!subtitle.isNullOrBlank()) {
+            Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
+        }
+        content()
+    }
+}
+
+@Composable
+internal fun SettingsGroupLabel(text: String) {
+    Text(
+        text,
+        color = Muted,
+        style = NestroTypeScale.groupLabel,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+}
+
+/** 设置白卡：圆角 12dp、内边距 horizontal 18 / vertical 6（与主设置页同一标准）。 */
+@Composable
+internal fun SettingsGroupCard(content: @Composable () -> Unit) {
+    Surface(
+        color = Card,
+        shape = RoundedCornerShape(12.dp),
+        shadowElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth().testTag("settings-group-card")
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun SettingsGroupDivider() {
+    HorizontalDivider(color = Line)
+}
+
+/** 设置行：图标框＋标题＋右值＋chevron，整行可点；行高与主设置页一致。 */
+@Composable
+internal fun SettingsGroupRow(icon: ImageVector, title: String, value: String?, onClick: () -> Unit) {
+    Surface(onClick = onClick, color = Card, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(13.dp)
+        ) {
+            Surface(
+                color = Card2,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(33.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(icon, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                }
+            }
+            Text(
+                title,
+                color = Ink,
+                style = NestroTypeScale.rowTitle,
+                modifier = Modifier.weight(1f)
+            )
+            if (value != null) {
+                Text(
+                    value,
+                    color = Muted,
+                    style = NestroTypeScale.value,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text("›", color = Muted, style = NestroTypeScale.pageTitle)
+        }
+    }
+}
+
+/** 子页常用行：标题＋副文案＋右值（可点时带 chevron），行高与主设置行一致。 */
+@Composable
+internal fun SettingsValueRow(
+    title: String,
+    subtitle: String? = null,
+    value: String? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val rowModifier = Modifier.fillMaxWidth()
+        .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+        .padding(vertical = 14.5.dp)
+    Row(rowModifier, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Ink, style = NestroTypeScale.rowTitle)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
+            }
+        }
+        if (value != null) {
+            Text(value, color = Muted, style = NestroTypeScale.value, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (onClick != null) {
+            Text("›", color = Muted, style = NestroTypeScale.pageTitle, modifier = Modifier.padding(start = 6.dp))
+        }
+    }
+}
+
+/** 子页开关行：标题＋副文案＋开关，行高与主设置行一致。 */
+@Composable
+internal fun SettingsSwitchRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = Ink, style = NestroTypeScale.rowTitle)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
 @Composable
 internal fun SimplePage(title: String, description: String) {
-    Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, color = Ink, style = NestroTypeScale.pageTitle)
-        Text(description, color = Muted, style = NestroTypeScale.body)
-    }
+    SettingsPageScaffold(title = title, subtitle = description) {}
 }

@@ -1,4 +1,7 @@
 package app.nestro.ui
+import androidx.compose.foundation.background
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import android.content.Context
 import androidx.compose.foundation.layout.*
@@ -126,20 +129,20 @@ fun CapabilityDirectoryPage(projectId: String) {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text("统一能力授权",style=MaterialTheme.typography.titleLarge)
-        Text("项目：$projectId。此处管理已注册工具的项目级授权；关闭后即使模型选中该工具，也会在执行前被拦截。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        Text("统一能力授权",style=NestroTypeScale.pageTitle)
+        Text("项目：$projectId。此处管理已注册工具的项目级授权；关闭后即使模型选中该工具，也会在执行前被拦截。",style=NestroTypeScale.secondary,color=Muted)
         if (registeredCapabilities.isEmpty()) {
-            Text("当前还没有已注册的工具能力；打开聊天或对应模块后会自动登记。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("当前还没有已注册的工具能力；打开聊天或对应模块后会自动登记。",style=NestroTypeScale.secondary,color=Muted)
         }
         registeredCapabilities.forEach { capability ->
             val granted = CapabilityRegistryStore.isGranted(prefs, projectId, capability.id)
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                        Text(capability.title,style=MaterialTheme.typography.titleSmall)
-                        Text(capability.category+" · "+capability.source,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(capability.description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(capability.title,style=NestroTypeScale.rowTitle)
+                        Text(capability.category+" · "+capability.source,style=NestroTypeScale.groupLabel,color=Muted)
+                        Text(capability.description,style=NestroTypeScale.secondary,color=Muted)
                     }
                     Switch(
                         checked=granted,
@@ -155,22 +158,22 @@ fun CapabilityDirectoryPage(projectId: String) {
         }
         // 第十轮第 3 项：MCP 工具项目授权已并入 MCP 页「工具授权与调用」组，
         // 与全局授权同组呈现；这里只留指路，功能仍可达（设置 › 连接与扩展 › MCP）。
-        Text("MCP 项目授权已移到 MCP › 工具授权与调用",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("MCP 项目授权已移到 MCP › 工具授权与调用",style=NestroTypeScale.secondary,color=Muted)
         Row(verticalAlignment=Alignment.CenterVertically) {
-            Text("项目授权与调用审计",style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
+            Text("项目授权与调用审计",style=NestroTypeScale.rowTitle,modifier=Modifier.weight(1f))
             TextButton(onClick={showCapabilityAudit=!showCapabilityAudit}) { Text(if(showCapabilityAudit) "收起" else "查看") }
         }
         if (showCapabilityAudit) {
             (capabilityAudit.take(20).map { "${it.capabilityName} · ${it.action} · ${it.outcome} · ${it.createdAt}" } +
                 toolAudit.take(20).map { "${it.serviceId}/${it.toolName} · ${it.action} · ${it.outcome} · ${it.createdAt}" })
-                .forEach { Text(it,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+                .forEach { Text(it,style=NestroTypeScale.secondary,color=Muted) }
             if (capabilityAudit.isEmpty() && toolAudit.isEmpty()) {
-                Text("当前项目暂无授权审计记录。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("当前项目暂无授权审计记录。",style=NestroTypeScale.secondary,color=Muted)
             }
         }
         HorizontalDivider()
-        Text("能力目录",style=MaterialTheme.typography.headlineSmall)
-        Text("社区目录必须由固定 RSA 公钥验签；技能包必须匹配签名目录中的 SHA-256。安装前展示权限声明，不会自动授予 Android 权限。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("能力目录",style=NestroTypeScale.pageTitle)
+        Text("社区目录必须由固定 RSA 公钥验签；技能包必须匹配签名目录中的 SHA-256。安装前展示权限声明，不会自动授予 Android 权限。",style=NestroTypeScale.secondary,color=Muted)
         OutlinedTextField(catalogUrl,{catalogUrl=it},label={Text("社区目录 HTTPS 地址")},modifier=Modifier.fillMaxWidth(),singleLine=true)
         OutlinedTextField(trustedKey,{trustedKey=it},label={Text("受信任 RSA 公钥（Base64 X.509）")},modifier=Modifier.fillMaxWidth(),minLines=2)
         OutlinedTextField(authorityKey,{authorityKey=it},label={Text("独立信任根公钥（Base64 X.509）")},modifier=Modifier.fillMaxWidth(),minLines=2)
@@ -200,13 +203,13 @@ fun CapabilityDirectoryPage(projectId: String) {
                 showKeyRotationConfirm=true
             } else refreshSignedCatalog(catalogUrl.trim(),candidateKey)
         },modifier=Modifier.fillMaxWidth()) { Text(if(loading) "验证中…" else "验证并刷新社区目录") }
-        if(status.isNotBlank()) AnimatedStatusText(status,style=MaterialTheme.typography.bodySmall)
+        if(status.isNotBlank()) AnimatedStatusText(status,style=NestroTypeScale.secondary)
         if(loading) CircularProgressIndicator()
         if(releases.isNotEmpty()) {
-            Text("已验签社区技能 · "+releases.size+" 个版本",style=MaterialTheme.typography.titleMedium)
+            Text("已验签社区技能 · "+releases.size+" 个版本",style=NestroTypeScale.rowTitle)
             OutlinedTextField(value=communityQuery,onValueChange={communityQuery=it},label={Text("搜索社区技能名称或说明")},modifier=Modifier.fillMaxWidth(),singleLine=true)
             val visibleReleases = releases.filter { !trustStore.isFingerprintRevoked(it.signerFingerprint) && (communityQuery.isBlank() || it.name.contains(communityQuery,true) || it.description.contains(communityQuery,true)) }
-            if (visibleReleases.isEmpty()) Text("没有匹配的社区技能。",style=MaterialTheme.typography.bodySmall)
+            if (visibleReleases.isEmpty()) Text("没有匹配的社区技能。",style=NestroTypeScale.secondary)
             visibleReleases.forEach { release ->
                 val installedSkills = runCatching { JSONObject(rawSkills) }.getOrDefault(JSONObject())
                 val installedMetadata = runCatching { JSONObject(JSONObject(rawMetadata).optString(release.name, "{}")) }.getOrDefault(JSONObject())
@@ -218,16 +221,16 @@ fun CapabilityDirectoryPage(projectId: String) {
                 val sameOrOlder = isCommunityInstalled && !updateAvailable
                 Card(modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp)) {
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                        Text(release.name+" · v"+release.version,style=MaterialTheme.typography.titleSmall)
-                        Text(release.description,style=MaterialTheme.typography.bodySmall)
+                        Text(release.name+" · v"+release.version,style=NestroTypeScale.rowTitle)
+                        Text(release.description,style=NestroTypeScale.secondary)
                         if (isInstalled) {
                             Text(
                                 if (updateAvailable) "本机已安装 v$installedVersion，可更新" else "本机已安装 v$installedVersion，不提供降级",
-                                style=MaterialTheme.typography.labelSmall,
-                                color=MaterialTheme.colorScheme.onSurfaceVariant
+                                style=NestroTypeScale.groupLabel,
+                                color=Muted
                             )
                         }
-                        Text("SHA-256："+release.sha256.take(20)+"…",style=MaterialTheme.typography.labelSmall)
+                        Text("SHA-256："+release.sha256.take(20)+"…",style=NestroTypeScale.groupLabel)
                         OutlinedButton(enabled=!loading && !sameOrOlder,onClick={
                             loading=true
                             scope.launch {
@@ -240,20 +243,20 @@ fun CapabilityDirectoryPage(projectId: String) {
                 }
             }
         }
-        if(installStatus.isNotBlank()) AnimatedStatusText(installStatus,style=MaterialTheme.typography.bodySmall)
-        Text("本地能力",style=MaterialTheme.typography.titleMedium)
+        if(installStatus.isNotBlank()) AnimatedStatusText(installStatus,style=NestroTypeScale.secondary)
+        Text("本地能力",style=NestroTypeScale.rowTitle)
         OutlinedTextField(value=query,onValueChange={query=it},label={Text("筛选能力")},modifier=Modifier.fillMaxWidth(),singleLine=true)
         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             filtered.forEach { item ->
-                Card(shape=RoundedCornerShape(12.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceVariant),modifier=Modifier.fillMaxWidth()) {
+                Card(shape=RoundedCornerShape(12.dp),colors=CardDefaults.cardColors(containerColor=Card2),modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                            Text(item.name,style=MaterialTheme.typography.titleMedium)
-                            Text(item.state,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
+                            Text(item.name,style=NestroTypeScale.rowTitle)
+                            Text(item.state,style=NestroTypeScale.groupLabel,color=Mint)
                         }
-                        Text(item.description,style=MaterialTheme.typography.bodySmall)
-                        Text("来源："+item.source,style=MaterialTheme.typography.labelSmall)
-                        Text(item.permission,style=MaterialTheme.typography.labelSmall)
+                        Text(item.description,style=NestroTypeScale.secondary)
+                        Text("来源："+item.source,style=NestroTypeScale.groupLabel)
+                        Text(item.permission,style=NestroTypeScale.groupLabel)
                         if (item.source.contains("已验证签名社区目录")) {
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(onClick={
@@ -298,8 +301,8 @@ fun CapabilityDirectoryPage(projectId: String) {
             title={Text("更换社区信任公钥？")},
             text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text("更换公钥意味着你将信任新的社区目录签名者。只有在通过新公钥验签后，才会保存新信任配置。")
-                Text("当前 SHA-256：$oldFingerprint",style=MaterialTheme.typography.bodySmall)
-                Text("新 SHA-256：$newFingerprint",style=MaterialTheme.typography.bodySmall)
+                Text("当前 SHA-256：$oldFingerprint",style=NestroTypeScale.secondary)
+                Text("新 SHA-256：$newFingerprint",style=NestroTypeScale.secondary)
             }},
             confirmButton={TextButton(onClick={
                 showKeyRotationConfirm=false
@@ -336,7 +339,7 @@ fun CapabilityDirectoryPage(projectId: String) {
                 Text("权限声明："+bundle.permissions.ifEmpty { listOf("无") }.joinToString("、"))
                 Text("依赖："+bundle.dependencies.map { it.name+"@"+it.version }.ifEmpty { listOf("无") }.joinToString("、"))
                 val existing = runCatching { JSONObject(prefs.getString("skills", "{}") ?: "{}") }.getOrDefault(JSONObject()).has(bundle.name)
-                if (existing) Text("本地技能库已存在同名技能。确认后将替换该技能的提示词和元数据；不会自动授予任何系统权限。", color=MaterialTheme.colorScheme.error)
+                if (existing) Text("本地技能库已存在同名技能。确认后将替换该技能的提示词和元数据；不会自动授予任何系统权限。", color=ColorStop)
                 Text("已验证签名目录和文件哈希。技能内容仅作为提示词保存，不执行包内代码；声明权限不会自动授予系统权限。")
             }},
             confirmButton={TextButton(onClick={

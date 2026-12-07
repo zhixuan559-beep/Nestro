@@ -1,5 +1,7 @@
 package app.nestro.ui
 
+import app.nestro.ui.theme.NestroTypeScale
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -59,22 +61,22 @@ fun AboutPage(
     onOpenDeveloperDocs: () -> Unit,
     onSendFeedback: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("关于", color = Ink, style = MaterialTheme.typography.titleMedium)
-        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("一、免责声明", color = Ink, style = MaterialTheme.typography.titleMedium)
-                Text(AboutContent.DISCLAIMER_INTRO, color = Muted, style = MaterialTheme.typography.bodySmall)
+    Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text("关于", color = Ink, style = NestroTypeScale.rowTitle)
+        SettingsGroupCard {
+            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("一、免责声明", color = Ink, style = NestroTypeScale.rowTitle)
+                Text(AboutContent.DISCLAIMER_INTRO, color = Muted, style = NestroTypeScale.secondary)
                 AboutContent.disclaimerItems.forEachIndexed { index, item ->
-                    Text("${index + 1}. $item", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("${index + 1}. $item", color = Muted, style = NestroTypeScale.secondary)
                 }
             }
         }
-        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("二、开发者文档", color = Ink, style = MaterialTheme.typography.titleMedium)
-                Text(AboutContent.DEVELOPER_DOCS_INTRO, color = Muted, style = MaterialTheme.typography.bodySmall)
-                Text(AboutContent.DEVELOPER_DOCS_NOTE, color = Muted, style = MaterialTheme.typography.bodySmall)
+        SettingsGroupCard {
+            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("二、开发者文档", color = Ink, style = NestroTypeScale.rowTitle)
+                Text(AboutContent.DEVELOPER_DOCS_INTRO, color = Muted, style = NestroTypeScale.secondary)
+                Text(AboutContent.DEVELOPER_DOCS_NOTE, color = Muted, style = NestroTypeScale.secondary)
                 Button(
                     onClick = onOpenDeveloperDocs,
                     modifier = Modifier.fillMaxWidth(),
@@ -82,21 +84,21 @@ fun AboutPage(
                 ) { Text("打开开发者文档") }
             }
         }
-        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("三、二次开发与授权", color = Ink, style = MaterialTheme.typography.titleMedium)
-                Text(AboutContent.LICENSE_INTRO, color = Muted, style = MaterialTheme.typography.bodySmall)
+        SettingsGroupCard {
+            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("三、二次开发与授权", color = Ink, style = NestroTypeScale.rowTitle)
+                Text(AboutContent.LICENSE_INTRO, color = Muted, style = NestroTypeScale.secondary)
                 AboutContent.licenseItems.forEachIndexed { index, item ->
-                    Text("${index + 1}. $item", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("${index + 1}. $item", color = Muted, style = NestroTypeScale.secondary)
                 }
             }
         }
-        Surface(color = Card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("四、意见反馈", color = Ink, style = MaterialTheme.typography.titleMedium)
-                Text(AboutContent.FEEDBACK_INTRO, color = Muted, style = MaterialTheme.typography.bodySmall)
-                Text("反馈邮箱：${AboutContent.FEEDBACK_EMAIL}", color = Ink, style = MaterialTheme.typography.bodySmall)
-                Text(AboutContent.FEEDBACK_NOTE, color = Muted, style = MaterialTheme.typography.bodySmall)
+        SettingsGroupCard {
+            Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("四、意见反馈", color = Ink, style = NestroTypeScale.rowTitle)
+                Text(AboutContent.FEEDBACK_INTRO, color = Muted, style = NestroTypeScale.secondary)
+                Text("反馈邮箱：${AboutContent.FEEDBACK_EMAIL}", color = Ink, style = NestroTypeScale.secondary)
+                Text(AboutContent.FEEDBACK_NOTE, color = Muted, style = NestroTypeScale.secondary)
                 Button(
                     onClick = onSendFeedback,
                     modifier = Modifier.fillMaxWidth(),

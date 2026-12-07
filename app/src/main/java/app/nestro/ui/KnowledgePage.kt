@@ -1,4 +1,7 @@
 package app.nestro.ui
+import androidx.compose.foundation.background
+
+import app.nestro.ui.theme.NestroTypeScale
 import android.content.Context
 import app.nestro.data.KnowledgeDocumentEntity
 import app.nestro.data.KnowledgeSearchResult
@@ -99,16 +102,16 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
    }
   }
  }
- Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-  Text("本地知识库",color=KnowledgeInk,style=MaterialTheme.typography.headlineSmall)
-  Text("当前空间：$projectId。已授权读取的项目知识库也会显示；写入授权可管理对应项目的文档。资料保存在本机 Room 数据库。",color=KnowledgeMuted,style=MaterialTheme.typography.bodySmall)
-  Button(onClick={launcher.launch(arrayOf("text/*","application/json","application/xml","application/octet-stream","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/vnd.openxmlformats-officedocument.presentationml.presentation","application/pdf"))},enabled=!loading,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=KnowledgeMint,contentColor=MaterialTheme.colorScheme.onPrimary)) { Text(if(loading) "处理中…" else "＋ 导入文档") }
-  Text("支持 TXT、Markdown、HTML、CSV、JSON、XML、DOCX、XLSX、PPTX、PDF。单文件上限 2 MB，Office 文件解压后上限 8 MB。PDF 文本层直接提取，扫描页自动使用本机中文 OCR 后进入索引。",color=KnowledgeMuted,style=MaterialTheme.typography.bodySmall)
+ Column(Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+  Text("本地知识库",color=KnowledgeInk,style=NestroTypeScale.pageTitle)
+  Text("当前空间：$projectId。已授权读取的项目知识库也会显示；写入授权可管理对应项目的文档。资料保存在本机 Room 数据库。",color=KnowledgeMuted,style=NestroTypeScale.secondary)
+  Button(onClick={launcher.launch(arrayOf("text/*","application/json","application/xml","application/octet-stream","application/vnd.openxmlformats-officedocument.wordprocessingml.document","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/vnd.openxmlformats-officedocument.presentationml.presentation","application/pdf"))},enabled=!loading,modifier=Modifier.fillMaxWidth(),colors=ButtonDefaults.buttonColors(containerColor=KnowledgeMint,contentColor=Bg)) { Text(if(loading) "处理中…" else "＋ 导入文档") }
+  Text("支持 TXT、Markdown、HTML、CSV、JSON、XML、DOCX、XLSX、PPTX、PDF。单文件上限 2 MB，Office 文件解压后上限 8 MB。PDF 文本层直接提取，扫描页自动使用本机中文 OCR 后进入索引。",color=KnowledgeMuted,style=NestroTypeScale.secondary)
   Text(
    if (semanticModelReady) "本地语义模型：BGE-small-zh-v1.5 已安装；检索支持 BM25 + 向量混合排序。"
    else "本地语义模型尚未安装；当前使用 BM25。首次下载约 24 MB，下载后可离线检索。",
    color = KnowledgeMuted,
-   style = MaterialTheme.typography.bodySmall
+   style = NestroTypeScale.secondary
   )
   OutlinedButton(
    onClick = {
@@ -144,7 +147,7 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
     }
    )
   }
-  Text(status,color=KnowledgeMuted,style=MaterialTheme.typography.bodySmall)
+  Text(status,color=KnowledgeMuted,style=NestroTypeScale.secondary)
   OutlinedTextField(
    value=searchQuery,
    onValueChange={searchQuery=it},
@@ -181,13 +184,13 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
    modifier=Modifier.fillMaxWidth()
   ) { Text(if(searching) "正在检索…" else "测试知识库检索") }
   if(searchResults.isNotEmpty()) {
-   Text("检索命中",color=KnowledgeInk,style=MaterialTheme.typography.titleMedium)
+   Text("检索命中",color=KnowledgeInk,style=NestroTypeScale.rowTitle)
    searchResults.forEach { result ->
     Surface(color=KnowledgeCard,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
      Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-      Text(result.documentName,color=KnowledgeInk,style=MaterialTheme.typography.titleSmall)
-      Text("${result.retrievalMode} · 片段 ${result.chunkPosition+1} · ${if (result.matchedTerms.isEmpty()) "语义相关" else "匹配词：" + result.matchedTerms.joinToString("、")}",color=KnowledgeMint,style=MaterialTheme.typography.labelSmall)
-      Text(result.content.take(700),color=KnowledgeMuted,style=MaterialTheme.typography.bodySmall)
+      Text(result.documentName,color=KnowledgeInk,style=NestroTypeScale.rowTitle)
+      Text("${result.retrievalMode} · 片段 ${result.chunkPosition+1} · ${if (result.matchedTerms.isEmpty()) "语义相关" else "匹配词：" + result.matchedTerms.joinToString("、")}",color=KnowledgeMint,style=NestroTypeScale.groupLabel)
+      Text(result.content.take(700),color=KnowledgeMuted,style=NestroTypeScale.secondary)
      }
     }
    }
@@ -195,11 +198,11 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
   if(documents.isEmpty()) Text("这里还没有文档。导入资料后，Nestro 会在当前项目内检索，不会混入其他项目。",color=KnowledgeMuted)
   else Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
    documents.forEach { doc ->
-    Surface(color=KnowledgeCard,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()) {
+    Surface(color=KnowledgeCard,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()) {
      Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically) {
       Column(Modifier.weight(1f)) {
-       Text(doc.name,color=KnowledgeInk,style=MaterialTheme.typography.titleMedium)
-       Text("${doc.sizeBytes/1024} KB · ${SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.getDefault()).format(Date(doc.importedAt))}",color=KnowledgeMuted,style=MaterialTheme.typography.bodySmall)
+       Text(doc.name,color=KnowledgeInk,style=NestroTypeScale.rowTitle)
+       Text("${doc.sizeBytes/1024} KB · ${SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.getDefault()).format(Date(doc.importedAt))}",color=KnowledgeMuted,style=NestroTypeScale.secondary)
        TextButton(onClick={
         previewDocument=doc; previewLoading=true; previewContent=""
         val requestedProjectId=projectId
@@ -217,7 +220,7 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
 
       }
       IconButton(onClick={pendingDelete=doc},enabled=(doc.projectId==projectId || doc.projectId in writableProjectIds)) {
-       Icon(Icons.Outlined.Delete,contentDescription="删除文档",tint=MaterialTheme.colorScheme.error)
+       Icon(Icons.Outlined.Delete,contentDescription="删除文档",tint=ColorStop)
       }
      }
     }
@@ -263,7 +266,7 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
        }.onFailure { status="删除失败：${it.message ?: "未知错误"}" }
       }
      }
-    }) { Text("删除",color=MaterialTheme.colorScheme.error) }
+    }) { Text("删除",color=ColorStop) }
    },
    dismissButton={TextButton(onClick={pendingDelete=null}) { Text("取消") }}
   )

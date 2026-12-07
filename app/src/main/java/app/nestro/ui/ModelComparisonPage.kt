@@ -1,4 +1,7 @@
 package app.nestro.ui
+import androidx.compose.foundation.background
+
+import app.nestro.ui.theme.NestroTypeScale
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -80,21 +83,21 @@ internal fun ModelComparisonPage(
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+        Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, contentDescription = "返回") }
             Column(Modifier.weight(1f)) {
-                Text("双模型对比", color = Ink, style = MaterialTheme.typography.headlineSmall)
-                Text("同一条指令并行发送给两个模型，直接比较回答质量", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("双模型对比", color = Ink, style = NestroTypeScale.pageTitle)
+                Text("同一条指令并行发送给两个模型，直接比较回答质量", color = Muted, style = NestroTypeScale.secondary)
             }
         }
 
         if (selectable.size < 2) {
             Card(colors = CardDefaults.cardColors(containerColor = Card2)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("至少需要两个可用模型", color = Ink, style = MaterialTheme.typography.titleMedium)
+                    Text("至少需要两个可用模型", color = Ink, style = NestroTypeScale.rowTitle)
                     Text("请先在模型管理中配置两个已启用、拥有可用 API Key 的模型。", color = Muted)
                     TextButton(onClick = onManageModels) { Text("返回模型管理", color = Mint) }
                 }
@@ -217,7 +220,7 @@ internal fun ModelComparisonPage(
                     leftAnswer = ""; rightAnswer = ""; leftError = ""; rightError = ""; status = ""
                 }, enabled = !leftRunning && !rightRunning) { Text("清空") }
             }
-            if (status.isNotBlank()) Text(status, color = Mint, style = MaterialTheme.typography.bodySmall)
+            if (status.isNotBlank()) Text(status, color = Mint, style = NestroTypeScale.secondary)
 
             if (leftAnswer.isNotBlank() || rightAnswer.isNotBlank() || leftError.isNotBlank() || rightError.isNotBlank() || leftRunning || rightRunning) {
                 if (wide) {
@@ -247,7 +250,7 @@ private fun ModelChoice(
 ) {
     val selectedName = models.firstOrNull { it.id == selectedModelId }?.name ?: "选择模型"
     Column(modifier) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelMedium)
+        Text(label, color = Muted, style = NestroTypeScale.groupLabel)
         Box {
             OutlinedButton(onClick = { onExpandedChange(true) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                 Text(selectedName, maxLines = 1)
@@ -258,7 +261,7 @@ private fun ModelChoice(
                         text = {
                             Column {
                                 Text(model.name)
-                                Text(model.modelCode, style = MaterialTheme.typography.labelSmall, color = Muted)
+                                Text(model.modelCode, style = NestroTypeScale.groupLabel, color = Muted)
                             }
                         },
                         onClick = { onSelected(model.id); onExpandedChange(false) }
@@ -283,15 +286,15 @@ private fun ComparisonResultCard(
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(label, color = Mint, style = MaterialTheme.typography.labelMedium)
-                    Text(modelName, color = Ink, style = MaterialTheme.typography.titleMedium)
+                    Text(label, color = Mint, style = NestroTypeScale.groupLabel)
+                    Text(modelName, color = Ink, style = NestroTypeScale.rowTitle)
                 }
                 if (answer.isNotBlank()) IconButton(onClick = onCopy) {
                     Icon(Icons.Outlined.ContentCopy, contentDescription = "复制回答", tint = Mint)
                 }
             }
-            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            if (answer.isNotBlank()) Text(answer, color = Ink, style = MaterialTheme.typography.bodyMedium)
+            if (error.isNotBlank()) Text(error, color = ColorStop)
+            if (answer.isNotBlank()) Text(answer, color = Ink, style = NestroTypeScale.secondary)
             if (answer.isBlank() && error.isBlank() && running) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (answer.isBlank() && error.isBlank() && !running) Text("等待生成", color = Muted)
         }

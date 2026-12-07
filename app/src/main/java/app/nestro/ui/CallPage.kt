@@ -1,5 +1,7 @@
 package app.nestro.ui
 
+import app.nestro.ui.theme.NestroTypeScale
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -348,7 +350,7 @@ fun CallPage(
                         Text(
                             "虚拟头像",
                             color = Color.White,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = NestroTypeScale.groupLabel,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -398,7 +400,7 @@ fun CallPage(
                             Text(
                                 "点我互换",
                                 color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = NestroTypeScale.groupLabel,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -420,10 +422,10 @@ fun CallPage(
         Text(
             calleeName,
             color = Ink,
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+            style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold)
         )
         Spacer(Modifier.height(7.dp))
-        Text(subtitle, color = Muted, style = MaterialTheme.typography.bodyMedium)
+        Text(subtitle, color = Muted, style = NestroTypeScale.secondary)
         Spacer(Modifier.height(22.dp))
         CallWaveform(active = connectionStatus == CallConnectionStatus.CONNECTED && !muted)
         if (transcript.isNotBlank()) {
@@ -431,7 +433,7 @@ fun CallPage(
             Text(
                 transcript.trim().takeLast(200),
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(horizontal = 24.dp),
                 maxLines = 3
             )
@@ -441,7 +443,7 @@ fun CallPage(
             Text(
                 "视频模式已开，但还没有摄像头权限：允许后小窗显示你的真实画面",
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
             Spacer(Modifier.height(8.dp))
@@ -454,7 +456,7 @@ fun CallPage(
             Text(
                 "未配置语音服务：先去配置，对方才能实时听到你",
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(horizontal = 24.dp)
             )
             Spacer(Modifier.height(8.dp))
@@ -532,7 +534,7 @@ private fun SelfCameraView(
         Text(
             fallbackText,
             color = Muted,
-            style = MaterialTheme.typography.labelSmall,
+            style = NestroTypeScale.groupLabel,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(6.dp),
         )
@@ -596,6 +598,6 @@ private fun CallButton(
             }
         }
         Spacer(Modifier.height(7.dp))
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
+        Text(label, color = Muted, style = NestroTypeScale.groupLabel)
     }
 }

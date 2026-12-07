@@ -1,5 +1,7 @@
 package app.nestro.ui
 
+import app.nestro.ui.theme.NestroTypeScale
+
 import app.nestro.BuildConfig
 import app.nestro.data.ModelConfig
 import app.nestro.data.ModelProfileMetadata
@@ -31,6 +33,7 @@ import app.nestro.speech.SpeechProviderPresetCatalog
 import app.nestro.speech.SpeechProviderFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -228,23 +231,23 @@ internal fun ModelManager(
         testStatus = ""
         formError = ""
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = { showAdvanced = false }) { Text("‹ 返回模型与用量", color = Mint) }
-        Text("高级设置", color = Ink, style = MaterialTheme.typography.headlineSmall)
+        Text("高级设置", color = Ink, style = NestroTypeScale.pageTitle)
         Text("角色、推理强度、上下文、备用模型、自定义服务商与模型目录都在这里；日常只用第一层就够了。", color = Muted)
         Text("支持官方服务商预置、自定义服务商、多 Key、多模型，以及 OpenAI 兼容、Claude 原生和 Gemini 原生模型目录发现与请求。", color = Muted)
-        Text("新版模型目录 · 服务商 / API Key / 模型独立管理", color = Ink, style = MaterialTheme.typography.titleMedium)
-        Text("新版目录与旧版配置并存兼容。密钥只进入加密存储，目录中仅保存 Key 标识。", color = Muted, style = MaterialTheme.typography.bodySmall)
-        if (registryMessage.isNotBlank()) Text(registryMessage, color = Mint, style = MaterialTheme.typography.bodySmall)
+        Text("新版模型目录 · 服务商 / API Key / 模型独立管理", color = Ink, style = NestroTypeScale.rowTitle)
+        Text("新版目录与旧版配置并存兼容。密钥只进入加密存储，目录中仅保存 Key 标识。", color = Muted, style = NestroTypeScale.secondary)
+        if (registryMessage.isNotBlank()) Text(registryMessage, color = Mint, style = NestroTypeScale.secondary)
 
-        Text("官方服务商快捷预置", color = Ink, style = MaterialTheme.typography.titleSmall)
-        Text("选择后自动填入官方 API 地址和协议类型；你只需添加自己的 API Key。模型目录仍以服务商实际返回为准。", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("官方服务商快捷预置", color = Ink, style = NestroTypeScale.rowTitle)
+        Text("选择后自动填入官方 API 地址和协议类型；你只需添加自己的 API Key。模型目录仍以服务商实际返回为准。", color = Muted, style = NestroTypeScale.secondary)
         ModelProviderPresetCatalog.all.forEach { preset ->
             val existingPreset = registry.providers.firstOrNull { it.presetId == preset.id }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(preset.displayName, color = Ink)
-                    Text(preset.description, color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text(preset.description, color = Muted, style = NestroTypeScale.secondary)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = {
@@ -280,8 +283,8 @@ internal fun ModelManager(
                 onClick = { uriHandler.openUri("https://modelscope.cn/magicube/usage") },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("查看魔搭当前免费额度与魔粒") }
-            Text("魔搭免费额度、可用模型和并发限制由账户实时决定；部分 API-Inference 服务可能要求绑定阿里云账号并完成实名认证。Nestro 不承诺永久免费或固定调用次数。", color = Muted, style = MaterialTheme.typography.bodySmall)
-            Text("魔搭 OAuth 登录链路已集成；部署方完成一次应用注册和服务端配置后，用户即可在这里登录授权并自动绑定账号。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("魔搭免费额度、可用模型和并发限制由账户实时决定；部分 API-Inference 服务可能要求绑定阿里云账号并完成实名认证。Nestro 不承诺永久免费或固定调用次数。", color = Muted, style = NestroTypeScale.secondary)
+            Text("魔搭 OAuth 登录链路已集成；部署方完成一次应用注册和服务端配置后，用户即可在这里登录授权并自动绑定账号。", color = Muted, style = NestroTypeScale.secondary)
             OutlinedButton(
                 onClick = {
                     val backend = BuildConfig.MODELSCOPE_OAUTH_BACKEND_URL.trim().trimEnd('/')
@@ -301,14 +304,14 @@ internal fun ModelManager(
                 if (BuildConfig.MODELSCOPE_OAUTH_BACKEND_URL.startsWith("https://"))
                     "登录并授权后自动返回 Nestro，完成账号绑定和密钥保存。"
                 else "待部署 OAuth 服务并通过 Gradle 属性 modelscopeOAuthBackendUrl 配置服务地址。",
-                color = Muted, style = MaterialTheme.typography.bodySmall
+                color = Muted, style = NestroTypeScale.secondary
             )
         }
         ModelProviderPresetCatalog.byId("siliconflow")?.let {
-            Text("硅基流动使用 OpenAI 兼容协议；添加 API Key 后可直接刷新实时模型目录。模型价格、可用状态与速率限制以硅基流动平台为准。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("硅基流动使用 OpenAI 兼容协议；添加 API Key 后可直接刷新实时模型目录。模型价格、可用状态与速率限制以硅基流动平台为准。", color = Muted, style = NestroTypeScale.secondary)
         }
 
-        Text("服务商", color = Ink, style = MaterialTheme.typography.titleSmall)
+        Text("服务商", color = Ink, style = NestroTypeScale.rowTitle)
         registry.providers.forEach { provider ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = selectedProviderId == provider.id, onClick = {
@@ -337,7 +340,7 @@ internal fun ModelManager(
                             app.nestro.model.ModelApiProtocol.GEMINI_GENERATE_CONTENT -> "Gemini 原生"
                             app.nestro.model.ModelApiProtocol.CUSTOM -> "自定义协议"
                         },
-                        color = Muted, style = MaterialTheme.typography.bodySmall
+                        color = Muted, style = NestroTypeScale.secondary
                     )
                 }
                 if (!provider.id.startsWith("legacy-provider-")) {
@@ -429,12 +432,12 @@ internal fun ModelManager(
         }
 
         if (selectedProviderId.isNotBlank()) {
-            Text("API Key", color = Ink, style = MaterialTheme.typography.titleSmall)
+            Text("API Key", color = Ink, style = NestroTypeScale.rowTitle)
             registry.apiKeys.filter { it.providerId == selectedProviderId }.forEach { item ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(item.label, color = Ink)
-                        Text(if (loadApiKey(item.id).isNotBlank()) "已加密保存 · 可用" else "密钥缺失", color = if (loadApiKey(item.id).isNotBlank()) Mint else ColorStop, style = MaterialTheme.typography.labelSmall)
+                        Text(if (loadApiKey(item.id).isNotBlank()) "已加密保存 · 可用" else "密钥缺失", color = if (loadApiKey(item.id).isNotBlank()) Mint else ColorStop, style = NestroTypeScale.groupLabel)
                     }
                     TextButton(
                         onClick = { onSaveApiKey(item.copy(enabled = !item.enabled), loadApiKey(item.id)) },
@@ -495,7 +498,7 @@ internal fun ModelManager(
                 enabled = !discoveringModels && selectedProvider != null,
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (discoveringModels) "正在获取模型…" else "自动获取模型列表") }
-            if (discoveryStatus.isNotBlank()) Text(discoveryStatus, color = Muted, style = MaterialTheme.typography.bodySmall)
+            if (discoveryStatus.isNotBlank()) Text(discoveryStatus, color = Muted, style = NestroTypeScale.secondary)
             discoveredModelCodes.forEach { discovered ->
                 TextButton(onClick = {
                     modelCodeDraft = discovered
@@ -503,7 +506,7 @@ internal fun ModelManager(
                 }) { Text("使用模型：$discovered", color = Mint) }
             }
 
-            Text("模型", color = Ink, style = MaterialTheme.typography.titleSmall)
+            Text("模型", color = Ink, style = NestroTypeScale.rowTitle)
             registry.models.filter { it.providerId == selectedProviderId }.forEach { item ->
                 val providerProtocol = registry.providers.firstOrNull { it.id == item.providerId }?.protocol
                 val protocolReady = providerProtocol == app.nestro.model.ModelApiProtocol.OPENAI_CHAT_COMPLETIONS ||
@@ -514,7 +517,7 @@ internal fun ModelManager(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(item.name, color = if (item.id == activeRegistryModelId) Mint else Ink)
-                            Text(item.modelCode, color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text(item.modelCode, color = Muted, style = NestroTypeScale.secondary)
                             Text(
                                 when {
                                     !protocolReady -> "该协议暂不可启用"
@@ -522,7 +525,7 @@ internal fun ModelManager(
                                     else -> "缺少可用 Key 或已停用"
                                 },
                                 color = if (available) Mint else ColorStop,
-                                style = MaterialTheme.typography.labelSmall
+                                style = NestroTypeScale.groupLabel
                             )
                         }
                         if (item.id == activeRegistryModelId) Text("当前", color = Mint)
@@ -552,11 +555,11 @@ internal fun ModelManager(
             OutlinedTextField(modelNameDraft, { modelNameDraft = it.take(80) }, modifier = Modifier.fillMaxWidth(), label = { Text("模型显示名称") }, singleLine = true)
             OutlinedTextField(modelCodeDraft, { modelCodeDraft = it.take(200) }, modifier = Modifier.fillMaxWidth(), label = { Text("模型 ID / model code") }, singleLine = true)
             OutlinedTextField(modelContextWindowDraft, { modelContextWindowDraft = it.filter(Char::isDigit).take(7) }, modifier = Modifier.fillMaxWidth(), label = { Text("上下文窗口 tokens（官方未确认可留空）") }, singleLine = true)
-            Text("按当前模型的官方上下文窗口填写；留空时使用 16,384 tokens 保守预算。故障切换时按候选模型中最小窗口裁剪。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("按当前模型的官方上下文窗口填写；留空时使用 16,384 tokens 保守预算。故障切换时按候选模型中最小窗口裁剪。", color = Muted, style = NestroTypeScale.secondary)
             val selectedPresetId = registry.providers.firstOrNull { it.id == selectedProviderId }?.presetId.orEmpty()
             val suggestedModels = ModelProviderPresetCatalog.byId(selectedPresetId)?.suggestedModels.orEmpty()
             if (suggestedModels.isNotEmpty()) {
-                Text("常用模型快捷选择（以服务商账户实际可用列表为准）", color = Muted, style = MaterialTheme.typography.bodySmall)
+                Text("常用模型快捷选择（以服务商账户实际可用列表为准）", color = Muted, style = NestroTypeScale.secondary)
                 suggestedModels.forEach { suggested ->
                     TextButton(onClick = {
                         modelCodeDraft = suggested
@@ -567,14 +570,14 @@ internal fun ModelManager(
             OutlinedTextField(modelInputPriceDraft, { modelInputPriceDraft = it.take(24) }, modifier = Modifier.fillMaxWidth(), label = { Text("输入价格 / 百万 Token（可留空）") }, singleLine = true)
             OutlinedTextField(modelOutputPriceDraft, { modelOutputPriceDraft = it.take(24) }, modifier = Modifier.fillMaxWidth(), label = { Text("输出价格 / 百万 Token（可留空）") }, singleLine = true)
             OutlinedTextField(modelCurrencyDraft, { modelCurrencyDraft = it.take(3).uppercase() }, modifier = Modifier.fillMaxWidth(), label = { Text("价格币种（3 位代码）") }, singleLine = true)
-            Text("编辑时会保留模型启停状态及原有价格等目录元数据；API Key 关联按当前勾选保存。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("编辑时会保留模型启停状态及原有价格等目录元数据；API Key 关联按当前勾选保存。", color = Muted, style = NestroTypeScale.secondary)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = supportsReasoningEffortDraft, onCheckedChange = { supportsReasoningEffortDraft = it })
-                Text("该模型明确支持 reasoning_effort（四档参数）", color = Ink, style = MaterialTheme.typography.bodySmall)
+                Text("该模型明确支持 reasoning_effort（四档参数）", color = Ink, style = NestroTypeScale.secondary)
             }
-            Text("只有服务商确认支持 Off/Low/Medium/High 四档时才勾选；否则不发送该参数。", color = Muted, style = MaterialTheme.typography.bodySmall)
-            Text("模型输入能力", color = Ink, style = MaterialTheme.typography.titleSmall)
-            Text("仅勾选模型官方文档或实测确认支持的类型；未声明的图片、音频、视频不会发送给该模型。", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("只有服务商确认支持 Off/Low/Medium/High 四档时才勾选；否则不发送该参数。", color = Muted, style = NestroTypeScale.secondary)
+            Text("模型输入能力", color = Ink, style = NestroTypeScale.rowTitle)
+            Text("仅勾选模型官方文档或实测确认支持的类型；未声明的图片、音频、视频不会发送给该模型。", color = Muted, style = NestroTypeScale.secondary)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 ModelModality.values().forEach { modality ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -591,16 +594,16 @@ internal fun ModelManager(
                             ModelModality.IMAGE -> "图片"
                             ModelModality.AUDIO -> "音频"
                             ModelModality.VIDEO -> "视频"
-                        }, color = Ink, style = MaterialTheme.typography.bodySmall)
+                        }, color = Ink, style = NestroTypeScale.secondary)
                     }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = supportsNativeToolCallingDraft, onCheckedChange = { supportsNativeToolCallingDraft = it })
-                Text("支持原生 Function / Tool Calling", color = Ink, style = MaterialTheme.typography.bodySmall)
+                Text("支持原生 Function / Tool Calling", color = Ink, style = NestroTypeScale.secondary)
             }
-            Text("关闭后不会向该模型发送原生工具定义；系统仍可用受限的文本方式调用工具。", color = Muted, style = MaterialTheme.typography.bodySmall)
-            Text("关联 API Key（可多选，按顺序故障切换）", color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text("关闭后不会向该模型发送原生工具定义；系统仍可用受限的文本方式调用工具。", color = Muted, style = NestroTypeScale.secondary)
+            Text("关联 API Key（可多选，按顺序故障切换）", color = Muted, style = NestroTypeScale.secondary)
             registry.apiKeys.filter { it.providerId == selectedProviderId }.forEach { item ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = item.id in selectedModelKeyIds, onCheckedChange = { checked ->
@@ -656,7 +659,7 @@ internal fun ModelManager(
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("自动故障切换", color = Ink)
-                    Text("主模型连接失败时，按配置列表顺序尝试其他已保存 Key。开启后可能产生备用服务商费用。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("主模型连接失败时，按配置列表顺序尝试其他已保存 Key。开启后可能产生备用服务商费用。", color = Muted, style = NestroTypeScale.secondary)
                 }
                 Switch(checked = failoverEnabled, onCheckedChange = onFailoverChange)
             }
@@ -670,12 +673,12 @@ internal fun ModelManager(
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(profile.name + if (active) " · 当前使用" else "", color = if (active) Mint else Ink, style = MaterialTheme.typography.titleMedium)
-                                Text("${profile.model} · ${profile.baseUrl}", color = Muted, style = MaterialTheme.typography.bodySmall)
-                                Text(if (loadKey(profile.id).isNotBlank()) "API Key 已加密保存 · 可用" else "API Key 已删除或未配置 · 此模型不可选择", color = if (loadKey(profile.id).isNotBlank()) Mint else ColorStop, style = MaterialTheme.typography.labelSmall)
+                                Text(profile.name + if (active) " · 当前使用" else "", color = if (active) Mint else Ink, style = NestroTypeScale.rowTitle)
+                                Text("${profile.model} · ${profile.baseUrl}", color = Muted, style = NestroTypeScale.secondary)
+                                Text(if (loadKey(profile.id).isNotBlank()) "API Key 已加密保存 · 可用" else "API Key 已删除或未配置 · 此模型不可选择", color = if (loadKey(profile.id).isNotBlank()) Mint else ColorStop, style = NestroTypeScale.groupLabel)
                                 usage[profile.id]?.let { stats ->
-                                    Text("成功请求 ${stats.requests} 次 · 服务商实报 Token：输入 ${stats.providerInputTokens} / 输出 ${stats.providerOutputTokens}（${stats.providerUsageRequests} 次）", color = Muted, style = MaterialTheme.typography.labelSmall)
-                                    Text("本地估算 Token：输入 ${stats.estimatedInputTokens} / 输出 ${stats.estimatedOutputTokens}（${stats.estimatedUsageRequests} 次）", color = Muted, style = MaterialTheme.typography.labelSmall)
+                                    Text("成功请求 ${stats.requests} 次 · 服务商实报 Token：输入 ${stats.providerInputTokens} / 输出 ${stats.providerOutputTokens}（${stats.providerUsageRequests} 次）", color = Muted, style = NestroTypeScale.groupLabel)
+                                    Text("本地估算 Token：输入 ${stats.estimatedInputTokens} / 输出 ${stats.estimatedOutputTokens}（${stats.estimatedUsageRequests} 次）", color = Muted, style = NestroTypeScale.groupLabel)
                                 }
                             }
                         }
@@ -689,12 +692,12 @@ internal fun ModelManager(
                 }
             }
         }
-        Text(if (editingId in profiles.map { it.id }) "编辑模型配置" else "新增模型配置", color = Ink, style = MaterialTheme.typography.titleMedium)
+        Text(if (editingId in profiles.map { it.id }) "编辑模型配置" else "新增模型配置", color = Ink, style = NestroTypeScale.rowTitle)
         OutlinedTextField(name, { name = it.take(40) }, modifier = Modifier.fillMaxWidth(), label = { Text("配置名称") }, singleLine = true)
         OutlinedTextField(endpoint, { endpoint = it.take(2048) }, modifier = Modifier.fillMaxWidth(), label = { Text("API 地址") }, placeholder = { Text("https://api.example.com/v1") }, singleLine = true)
         OutlinedTextField(model, { model = it.take(200) }, modifier = Modifier.fillMaxWidth(), label = { Text("模型名称") }, placeholder = { Text("例如 deepseek-chat") }, singleLine = true)
         OutlinedTextField(key, { key = it.take(4096) }, modifier = Modifier.fillMaxWidth(), label = { Text("API Key") }, visualTransformation = if (revealKey) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true, trailingIcon = { TextButton(onClick = { revealKey = !revealKey }) { Text(if (revealKey) "隐藏" else "查看") } })
-        Text("每组 Key 独立使用 Android Keystore AES-GCM 加密。备份只包含配置名称、地址和模型名，不包含 Key。", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("每组 Key 独立使用 Android Keystore AES-GCM 加密。备份只包含配置名称、地址和模型名，不包含 Key。", color = Muted, style = NestroTypeScale.secondary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = activateAfterSave, onCheckedChange = { activateAfterSave = it })
             Text("保存后立即设为当前模型", color = Ink)
@@ -724,10 +727,10 @@ internal fun ModelManager(
             enabled = !testing && endpoint.startsWith("https://") && model.isNotBlank() && key.isNotBlank(),
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (testing) "测试中…" else "测试当前编辑配置") }
-        if (formError.isNotBlank()) Text(formError, color = ColorStop, style = MaterialTheme.typography.bodySmall)
-        if (testStatus.isNotBlank()) Text(testStatus, color = if (testStatus.startsWith("连接成功")) Muted else ColorStop, style = MaterialTheme.typography.bodySmall)
+        if (formError.isNotBlank()) Text(formError, color = ColorStop, style = NestroTypeScale.secondary)
+        if (testStatus.isNotBlank()) Text(testStatus, color = if (testStatus.startsWith("连接成功")) Muted else ColorStop, style = NestroTypeScale.secondary)
         TextButton(onClick = { beginNew() }, modifier = Modifier.fillMaxWidth()) { Text("＋ 新建另一组配置", color = Mint) }
-        Text("当前实际调用的模型：${activeConfig.model.ifBlank { "未配置" }}", color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text("当前实际调用的模型：${activeConfig.model.ifBlank { "未配置" }}", color = Muted, style = NestroTypeScale.secondary)
     }
 }
 
@@ -768,23 +771,23 @@ private fun ModelManagerFirstLayer(
 
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         TextButton(onClick = onBack) { Text("‹ 返回", color = Mint) }
         Text(
             "模型",
             color = Ink,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
             modifier = Modifier.padding(start = 2.dp)
         )
         Text(
             "语言、语音、视频、图片四类都在这里管；点进一类，选厂家、只填 Key",
             color = Muted,
-            style = MaterialTheme.typography.bodySmall,
+            style = NestroTypeScale.secondary,
             modifier = Modifier.padding(start = 2.dp)
         )
-        Text("模型分类", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("模型分类", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             ModelIconRow(
                 icon = Icons.Outlined.Chat,
@@ -815,7 +818,7 @@ private fun ModelManagerFirstLayer(
                 onClick = { onOpenCategory("image") }
             )
         }
-        Text("自定义", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("自定义", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             ModelIconRow(
                 icon = Icons.Outlined.Add,
@@ -847,23 +850,23 @@ private fun LanguageCategoryPage(
 
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
         Text(
             "语言模型",
             color = Ink,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
             modifier = Modifier.padding(start = 2.dp)
         )
         Text(
             "点哪个服务商，进哪个的 Key 页；地址和模型都已预配好，只填 Key",
             color = Muted,
-            style = MaterialTheme.typography.bodySmall,
+            style = NestroTypeScale.secondary,
             modifier = Modifier.padding(start = 2.dp)
         )
-        Text("服务商", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("服务商", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             ModelProviderPresetCatalog.all.forEachIndexed { index, preset ->
                 if (index > 0) HorizontalDivider(color = Line)
@@ -902,17 +905,17 @@ private fun LanguageCategoryPage(
                                 Text(
                                     if (connected) "✓" else preset.displayName.first().toString(),
                                     color = if (connected) Bg else Ink,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    style = NestroTypeScale.rowTitle.copy(fontWeight = FontWeight.Bold)
                                 )
                             }
                         }
-                        Text(preset.displayName, color = Ink, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                        Text(preset.displayName, color = Ink, style = NestroTypeScale.body, modifier = Modifier.weight(1f))
                         Text(
                             if (connected) "已连接 · Key 已填" else "未配置",
                             color = if (connected) Ink else Muted,
-                            style = MaterialTheme.typography.bodySmall
+                            style = NestroTypeScale.secondary
                         )
-                        Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
+                        Text("›", color = Muted, style = NestroTypeScale.pageTitle)
                     }
                 }
             }
@@ -938,23 +941,23 @@ private fun VoiceCategoryPage(
 
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
         Text(
             "语音模型",
             color = Ink,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
             modifier = Modifier.padding(start = 2.dp)
         )
         Text(
             "识别和合成分开选，各选各的厂家；地址和模型都已预配好，只填 Key",
             color = Muted,
-            style = MaterialTheme.typography.bodySmall,
+            style = NestroTypeScale.secondary,
             modifier = Modifier.padding(start = 2.dp)
         )
-        Text("语音识别", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("语音识别", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             SpeechProviderPresetCatalog.asrPresets.forEachIndexed { index, preset ->
                 if (index > 0) HorizontalDivider(color = Line)
@@ -966,7 +969,7 @@ private fun VoiceCategoryPage(
                 )
             }
         }
-        Text("语音合成", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("语音合成", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             SpeechProviderPresetCatalog.ttsPresets.forEachIndexed { index, preset ->
                 if (index > 0) HorizontalDivider(color = Line)
@@ -978,7 +981,7 @@ private fun VoiceCategoryPage(
                 )
             }
         }
-        Text("手动配置", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("手动配置", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             ModelIconRow(
                 icon = Icons.Outlined.Settings,
@@ -1006,23 +1009,23 @@ private fun VideoCategoryPage(
 
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
         Text(
             "视频模型",
             color = Ink,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
             modifier = Modifier.padding(start = 2.dp)
         )
         Text(
             "点哪个厂家，进哪个的 Key 页；地址和模型都已预配好，只填 Key",
             color = Muted,
-            style = MaterialTheme.typography.bodySmall,
+            style = NestroTypeScale.secondary,
             modifier = Modifier.padding(start = 2.dp)
         )
-        Text("服务商", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("服务商", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             VideoProviderPresetCatalog.all.forEachIndexed { index, preset ->
                 if (index > 0) HorizontalDivider(color = Line)
@@ -1037,7 +1040,7 @@ private fun VideoCategoryPage(
                 )
             }
         }
-        Text("手动配置", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("手动配置", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             ModelIconRow(
                 icon = Icons.Outlined.Settings,
@@ -1074,15 +1077,24 @@ private fun VoicePresetKeyPage(
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
+    // 第十一轮第 1 项：所选音色（已存值优先）；清单 >1 个才显示选择器。
+    var selectedVoice by remember {
+        mutableStateOf(
+            preset?.let {
+                it.effectiveVoice(store.readSlot(it.kind)?.takeIf { slot -> slot.presetId == it.id }?.voice)
+            }
+        )
+    }
+    var voicePickerOpen by remember { mutableStateOf(false) }
 
     if (preset == null) {
         Column(
             Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语音模型", color = Mint) }
-            Text("预置厂家不存在", color = Ink, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Text("预置厂家不存在", color = Ink, style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold))
             Text("请返回语音模型列表重试。", color = Muted)
         }
         return
@@ -1120,7 +1132,7 @@ private fun VoicePresetKeyPage(
                     baseUrl = preset.baseUrl,
                     apiKey = key,
                     model = "",
-                    voice = preset.voice,
+                    voice = preset.effectiveVoice(selectedVoice),
                     inputModel = preset.model,
                     outputModel = preset.model,
                     presetId = preset.id
@@ -1137,55 +1149,124 @@ private fun VoicePresetKeyPage(
         }
     }
 
+    // 第十一轮第 1 项：已配置时换音色立即落盘（不用重填 Key）；未配置时先记下，保存 Key 时一并存。
+    fun selectVoice(voiceId: String) {
+        selectedVoice = voiceId
+        voicePickerOpen = false
+        if (configured && savedKey.isNotBlank()) {
+            runCatching {
+                store.saveSlot(
+                    preset.kind,
+                    SpeechProviderConfig(
+                        providerId = when (preset.adapter) {
+                            SpeechPresetAdapter.DASHSCOPE_NATIVE -> "dashscope-native"
+                            SpeechPresetAdapter.DEEPSEEK_NATIVE -> "deepseek-native"
+                            SpeechPresetAdapter.OPENAI_COMPATIBLE -> "openai-compatible"
+                        },
+                        baseUrl = preset.baseUrl,
+                        apiKey = savedKey,
+                        model = "",
+                        voice = voiceId,
+                        inputModel = preset.model,
+                        outputModel = preset.model,
+                        presetId = preset.id
+                    )
+                )
+            }.onSuccess { message = "音色已保存：${preset.voiceLabel(voiceId)}" }
+                .onFailure { message = "音色保存失败，请重试" }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语音模型", color = Mint) }
             Text(
                 preset.displayName,
                 color = Ink,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(start = 2.dp)
             )
             Text(
                 preset.description,
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(start = 2.dp)
             )
             if (reuseLanguageKey.isNotBlank() && !configured) {
                 Text(
                     "检测到语言模型里已保存 DeepSeek Key，点下方保存就能直接开通语音，不用再填一遍。",
-                    color = Mint, style = MaterialTheme.typography.bodySmall,
+                    color = Mint, style = NestroTypeScale.secondary,
                     modifier = Modifier.padding(start = 2.dp)
                 )
             }
-            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("服务地址", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Text(
                     preset.baseUrl,
                     color = Ink,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = NestroTypeScale.body,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 14.5.dp)
                 )
             }
             Text(
                 if (preset.kind == SpeechPresetKind.ASR) "语音识别模型" else "语音合成模型",
                 color = Muted,
-                style = MaterialTheme.typography.labelMedium,
+                style = NestroTypeScale.groupLabel,
                 modifier = Modifier.padding(start = 4.dp)
             )
             ModelGroupCard {
                 Text(
-                    preset.model + (preset.voice?.let { " · 音色 $it" } ?: ""),
+                    preset.model + (preset.effectiveVoice(selectedVoice)?.let { " · 音色 ${preset.voiceLabel(it)}" } ?: ""),
                     color = Ink,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = NestroTypeScale.body,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 14.5.dp)
                 )
             }
-            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            if (preset.voices.size > 1) {
+                Text("音色", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
+                ModelGroupCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { voicePickerOpen = !voicePickerOpen }
+                                .padding(vertical = 8.5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                preset.voiceLabel(preset.effectiveVoice(selectedVoice)).orEmpty(),
+                                color = Ink,
+                                style = NestroTypeScale.body,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(if (voicePickerOpen) "收起" else "选择音色", color = Mint, style = NestroTypeScale.secondary)
+                        }
+                        if (voicePickerOpen) {
+                            preset.voices.forEach { option ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable { selectVoice(option.id) }
+                                        .padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        option.label,
+                                        color = Ink,
+                                        style = NestroTypeScale.body,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (option.id == preset.effectiveVoice(selectedVoice)) {
+                                        Text("已选", color = Mint, style = NestroTypeScale.secondary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Text("API Key", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             KeyBoxRow(
                 maskedKey = maskApiKey(savedKey),
                 stateText = if (configured) "已保存" else "未配置",
@@ -1210,16 +1291,16 @@ private fun VoicePresetKeyPage(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true
                         )
-                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             }
-            Text("测试", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("测试", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "点一下发一条真实最小请求验 Key、模型与音色（合成一句「你好」或识别半秒静音），费用极小。",
-                        color = Muted, style = MaterialTheme.typography.bodySmall
+                        color = Muted, style = NestroTypeScale.secondary
                     )
                     OutlinedButton(
                         onClick = {
@@ -1230,7 +1311,7 @@ private fun VoicePresetKeyPage(
                             testing = true
                             testResult = "测试中…"
                             scope.launch {
-                                testResult = testSpeechPreset(preset, savedKey)
+                                testResult = testSpeechPreset(preset, savedKey, preset.effectiveVoice(selectedVoice))
                                 testing = false
                             }
                         },
@@ -1241,13 +1322,13 @@ private fun VoicePresetKeyPage(
                         Text(
                             testResult,
                             color = if (testResult.startsWith("连接成功")) Mint else ColorStop,
-                            style = MaterialTheme.typography.bodySmall
+                            style = NestroTypeScale.secondary
                         )
                     }
                 }
             }
             if (message.isNotBlank()) {
-                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+                Text(message, color = Mint, style = NestroTypeScale.secondary, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.height(4.dp))
         }
@@ -1286,7 +1367,8 @@ private fun VoicePresetKeyPage(
 /** 第十轮第 2 项：语音真实最小测试（全部厂家）——TTS 合成一句「你好」，ASR 识别半秒静音 WAV。 */
 private suspend fun testSpeechPreset(
     preset: app.nestro.speech.SpeechProviderPreset,
-    apiKey: String
+    apiKey: String,
+    voice: String? = preset.voice
 ): String {
     val config = SpeechProviderConfig(
         providerId = when (preset.adapter) {
@@ -1297,7 +1379,7 @@ private suspend fun testSpeechPreset(
         baseUrl = preset.baseUrl,
         apiKey = apiKey,
         model = preset.model,
-        voice = preset.voice,
+        voice = voice,
         inputModel = preset.model,
         outputModel = preset.model,
         presetId = preset.id
@@ -1365,11 +1447,11 @@ private fun VideoPresetKeyPage(
     if (preset == null) {
         Column(
             Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回视频模型", color = Mint) }
-            Text("预置厂家不存在", color = Ink, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Text("预置厂家不存在", color = Ink, style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold))
             Text("请返回视频模型列表重试。", color = Muted)
         }
         return
@@ -1463,32 +1545,32 @@ private fun VideoPresetKeyPage(
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回视频模型", color = Mint) }
             Text(
                 preset.displayName,
                 color = Ink,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(start = 2.dp)
             )
             Text(
                 preset.description,
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(start = 2.dp)
             )
-            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("服务地址", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Text(
                     preset.baseUrl,
                     color = Ink,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = NestroTypeScale.body,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 14.5.dp)
                 )
             }
-            Text("视频模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("视频模型", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 preset.suggestedModels.forEachIndexed { index, code ->
                     if (index > 0) HorizontalDivider(color = Line)
@@ -1506,19 +1588,19 @@ private fun VideoPresetKeyPage(
                             Text(
                                 code,
                                 color = Ink,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = NestroTypeScale.body,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 if (code == selectedModel) "当前使用" else "点按选择",
                                 color = if (code == selectedModel) Ink else Muted,
-                                style = MaterialTheme.typography.bodySmall
+                                style = NestroTypeScale.secondary
                             )
                         }
                     }
                 }
             }
-            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("API Key", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             KeyBoxRow(
                 maskedKey = maskApiKey(savedKey),
                 stateText = if (configured) "已保存" else "未配置",
@@ -1543,16 +1625,16 @@ private fun VideoPresetKeyPage(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true
                         )
-                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             }
-            Text("测试", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("测试", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "测试只验 Key 是否可用，不生成视频、不花钱（真生成要花钱且要等几分钟，不适合做测试）。",
-                        color = Muted, style = MaterialTheme.typography.bodySmall
+                        color = Muted, style = NestroTypeScale.secondary
                     )
                     OutlinedButton(
                         onClick = {
@@ -1574,13 +1656,13 @@ private fun VideoPresetKeyPage(
                         Text(
                             testResult,
                             color = if (testResult.startsWith("连接成功")) Mint else ColorStop,
-                            style = MaterialTheme.typography.bodySmall
+                            style = NestroTypeScale.secondary
                         )
                     }
                 }
             }
             if (message.isNotBlank()) {
-                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+                Text(message, color = Mint, style = NestroTypeScale.secondary, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.height(4.dp))
         }
@@ -1602,23 +1684,23 @@ private fun ImageCategoryPage(
 
     Column(
         Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         TextButton(onClick = onBack) { Text("‹ 返回模型", color = Mint) }
         Text(
             "图片模型",
             color = Ink,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
             modifier = Modifier.padding(start = 2.dp)
         )
         Text(
             "点哪个厂家，进哪个的 Key 页；地址和模型都已预配好，只填 Key",
             color = Muted,
-            style = MaterialTheme.typography.bodySmall,
+            style = NestroTypeScale.secondary,
             modifier = Modifier.padding(start = 2.dp)
         )
-        Text("服务商", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+        Text("服务商", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
         ModelGroupCard {
             ImageProviderPresetCatalog.all.forEachIndexed { index, preset ->
                 if (index > 0) HorizontalDivider(color = Line)
@@ -1664,11 +1746,11 @@ private fun ImagePresetKeyPage(
     if (preset == null) {
         Column(
             Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回图片模型", color = Mint) }
-            Text("预置厂家不存在", color = Ink, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Text("预置厂家不存在", color = Ink, style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold))
             Text("请返回图片模型列表重试。", color = Muted)
         }
         return
@@ -1714,32 +1796,32 @@ private fun ImagePresetKeyPage(
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回图片模型", color = Mint) }
             Text(
                 preset.displayName,
                 color = Ink,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(start = 2.dp)
             )
             Text(
                 preset.description,
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(start = 2.dp)
             )
-            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("服务地址", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Text(
                     preset.baseUrl,
                     color = Ink,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = NestroTypeScale.body,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 14.5.dp)
                 )
             }
-            Text("图片模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("图片模型", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 preset.suggestedModels.forEachIndexed { index, code ->
                     if (index > 0) HorizontalDivider(color = Line)
@@ -1757,19 +1839,19 @@ private fun ImagePresetKeyPage(
                             Text(
                                 code,
                                 color = Ink,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = NestroTypeScale.body,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 if (code == selectedModel) "当前使用" else "点按选择",
                                 color = if (code == selectedModel) Ink else Muted,
-                                style = MaterialTheme.typography.bodySmall
+                                style = NestroTypeScale.secondary
                             )
                         }
                     }
                 }
             }
-            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("API Key", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             KeyBoxRow(
                 maskedKey = maskApiKey(savedKey),
                 stateText = if (configured) "已保存" else "未配置",
@@ -1794,16 +1876,16 @@ private fun ImagePresetKeyPage(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true
                         )
-                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             }
-            Text("测试", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("测试", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "点一下会真实生成一张小图验 Key 与模型，费用极小。",
-                        color = Muted, style = MaterialTheme.typography.bodySmall
+                        color = Muted, style = NestroTypeScale.secondary
                     )
                     OutlinedButton(
                         onClick = {
@@ -1833,13 +1915,13 @@ private fun ImagePresetKeyPage(
                         Text(
                             testResult,
                             color = if (testResult.startsWith("连接成功")) Mint else ColorStop,
-                            style = MaterialTheme.typography.bodySmall
+                            style = NestroTypeScale.secondary
                         )
                     }
                 }
             }
             if (message.isNotBlank()) {
-                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+                Text(message, color = Mint, style = NestroTypeScale.secondary, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.height(4.dp))
         }
@@ -1875,19 +1957,10 @@ private fun ImagePresetKeyPage(
     }
 }
 
-/** 模型页的白色大圆角卡片（与设置总页、资料页同款：圆角 22dp、轻阴影）。 */
+/** 第十一轮第 5 项：模型页卡片改走共享 SettingsGroupCard（圆角 12dp，与主设置页同一标准）。 */
 @Composable
 private fun ModelGroupCard(content: @Composable () -> Unit) {
-    Surface(
-        color = Card,
-        shape = RoundedCornerShape(22.dp),
-        shadowElevation = 1.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
-            content()
-        }
-    }
+    SettingsGroupCard(content)
 }
 
 /** 模型页的一行：图标框＋标题＋右值＋ chevron，整行可点；右值过长省略。 */
@@ -1911,19 +1984,19 @@ private fun ModelIconRow(icon: ImageVector, title: String, value: String?, onCli
             Text(
                 title,
                 color = Ink,
-                style = MaterialTheme.typography.bodyLarge,
+                style = NestroTypeScale.body,
                 modifier = Modifier.weight(1f)
             )
             if (value != null) {
                 Text(
                     value,
                     color = Muted,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = NestroTypeScale.secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
+            Text("›", color = Muted, style = NestroTypeScale.pageTitle)
         }
     }
 }
@@ -1953,10 +2026,10 @@ private fun KeyBoxRow(maskedKey: String, stateText: String, onClick: () -> Unit)
             Text(
                 maskedKey,
                 color = Ink,
-                style = MaterialTheme.typography.bodyLarge,
+                style = NestroTypeScale.body,
                 modifier = Modifier.weight(1f)
             )
-            Text(stateText, color = Muted, style = MaterialTheme.typography.bodySmall)
+            Text(stateText, color = Muted, style = NestroTypeScale.secondary)
         }
     }
 }
@@ -2042,11 +2115,11 @@ private fun ProviderKeyPage(
     if (provider == null) {
         Column(
             Modifier.fillMaxSize().background(Card2).verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语言模型", color = Mint) }
-            Text("服务商尚未添加", color = Ink, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+            Text("服务商尚未添加", color = Ink, style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold))
             Text("请返回模型列表重试；若一直失败，看一眼提示里的保存失败原因。", color = Muted)
         }
         return
@@ -2128,32 +2201,32 @@ private fun ProviderKeyPage(
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语言模型", color = Mint) }
             Text(
                 provider.name,
                 color = Ink,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(start = 2.dp)
             )
             Text(
                 preset?.description ?: provider.baseUrl,
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(start = 2.dp)
             )
-            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("服务地址", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Text(
                     provider.baseUrl,
                     color = Ink,
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = NestroTypeScale.body,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 14.5.dp)
                 )
             }
-            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("API Key", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             KeyBoxRow(
                 maskedKey = maskApiKey(activeSecret),
                 stateText = if (activeSecret.isNotBlank()) "已保存" else "未配置",
@@ -2185,11 +2258,11 @@ private fun ProviderKeyPage(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true
                         )
-                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             }
-            Text("模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("模型", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 modelCodes.forEachIndexed { index, code ->
                     if (index > 0) HorizontalDivider(color = Line)
@@ -2207,13 +2280,13 @@ private fun ProviderKeyPage(
                             Text(
                                 code,
                                 color = Ink,
-                                style = MaterialTheme.typography.bodyLarge,
+                                style = NestroTypeScale.body,
                                 modifier = Modifier.weight(1f)
                             )
                             Text(
                                 modelStatus(code),
                                 color = if (code == activeModelCode) Ink else Muted,
-                                style = MaterialTheme.typography.bodySmall
+                                style = NestroTypeScale.secondary
                             )
                         }
                     }
@@ -2222,26 +2295,26 @@ private fun ProviderKeyPage(
                     Text(
                         "还没有模型，先在高级设置里添加。",
                         color = Muted,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = NestroTypeScale.secondary,
                         modifier = Modifier.padding(vertical = 14.5.dp)
                     )
                 }
             }
-            Text("用量", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("用量", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 14.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
-                    Text("累计成功请求", color = Ink, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Text("$providerRequests 次", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                    Text("累计成功请求", color = Ink, style = NestroTypeScale.body, modifier = Modifier.weight(1f))
+                    Text("$providerRequests 次", color = Muted, style = NestroTypeScale.secondary)
                 }
             }
-            Text("测试", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("测试", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("点一下就知道通不通；只发一句最小对话请求。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                    Text("点一下就知道通不通；只发一句最小对话请求。", color = Muted, style = NestroTypeScale.secondary)
                     OutlinedButton(
                         onClick = {
                             if (activeSecret.isBlank()) {
@@ -2272,12 +2345,12 @@ private fun ProviderKeyPage(
                         Text(
                             testResult,
                             color = if (testResult.startsWith("连接成功")) Mint else ColorStop,
-                            style = MaterialTheme.typography.bodySmall
+                            style = NestroTypeScale.secondary
                         )
                     }
                 }
             }
-            Text("高级设置", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("高级设置", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             ModelGroupCard {
                 ModelIconRow(
                     icon = Icons.Outlined.Settings,
@@ -2287,7 +2360,7 @@ private fun ProviderKeyPage(
                 )
             }
             if (keyMessage.isNotBlank()) {
-                Text(keyMessage, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+                Text(keyMessage, color = Mint, style = NestroTypeScale.secondary, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.height(4.dp))
         }
@@ -2378,23 +2451,23 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回语音模型", color = Mint) }
             Text(
                 "语音服务",
                 color = Ink,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(start = 2.dp)
             )
             Text(
                 "只有你主动启动远程录音、远程朗读或实时语音时，音频/文本才会发送到下方配置的 HTTPS 服务商。API Key 使用 Android Keystore 加密保存。",
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(start = 2.dp)
             )
-            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("API Key", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             KeyBoxRow(
                 maskedKey = maskApiKey(savedKey),
                 stateText = if (configured) "已保存" else "未配置",
@@ -2418,11 +2491,11 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true
                         )
-                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             }
-            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("服务地址", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             OutlinedTextField(
                 baseUrl,
                 { baseUrl = it.take(300) },
@@ -2430,7 +2503,7 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
                 label = { Text("服务地址（HTTPS）") },
                 singleLine = true
             )
-            Text("模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("模型", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             OutlinedTextField(
                 realtimeModel,
                 { realtimeModel = it.take(120) },
@@ -2452,7 +2525,7 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
                 label = { Text("语音合成模型") },
                 singleLine = true
             )
-            Text("音色", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("音色", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             OutlinedTextField(
                 voice,
                 { voice = it.take(120) },
@@ -2461,7 +2534,7 @@ private fun VoiceProviderKeyPage(onBack: () -> Unit) {
                 singleLine = true
             )
             if (message.isNotBlank()) {
-                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+                Text(message, color = Mint, style = NestroTypeScale.secondary, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.height(4.dp))
         }
@@ -2572,23 +2645,23 @@ private fun VideoProviderKeyPage(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().background(Card2)) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(13.dp)
         ) {
             TextButton(onClick = onBack) { Text("‹ 返回视频模型", color = Mint) }
             Text(
                 "视频服务",
                 color = Ink,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = NestroTypeScale.pageTitle.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(start = 2.dp)
             )
             Text(
                 "异步视频生成：提交任务后轮询状态，再下载成品。不同服务商的任务协议和字段名可能不同，请按服务商文档填写。",
                 color = Muted,
-                style = MaterialTheme.typography.bodySmall,
+                style = NestroTypeScale.secondary,
                 modifier = Modifier.padding(start = 2.dp)
             )
-            Text("API Key", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("API Key", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             KeyBoxRow(
                 maskedKey = maskApiKey(savedKey),
                 stateText = if (configured) "已保存" else "未配置",
@@ -2612,11 +2685,11 @@ private fun VideoProviderKeyPage(onBack: () -> Unit) {
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true
                         )
-                        Text("密钥只进加密存储，不进备份。", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        Text("密钥只进加密存储，不进备份。", color = Muted, style = NestroTypeScale.secondary)
                     }
                 }
             }
-            Text("服务地址", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("服务地址", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             OutlinedTextField(
                 baseUrl,
                 { baseUrl = it.take(2048) },
@@ -2624,7 +2697,7 @@ private fun VideoProviderKeyPage(onBack: () -> Unit) {
                 label = { Text("服务地址（HTTPS）") },
                 singleLine = true
             )
-            Text("视频模型", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("视频模型", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             OutlinedTextField(
                 videoModel,
                 { videoModel = it.take(120) },
@@ -2632,7 +2705,7 @@ private fun VideoProviderKeyPage(onBack: () -> Unit) {
                 label = { Text("视频生成模型 ID") },
                 singleLine = true
             )
-            Text("任务路径", color = Muted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(start = 4.dp))
+            Text("任务路径", color = Muted, style = NestroTypeScale.groupLabel, modifier = Modifier.padding(start = 4.dp))
             OutlinedTextField(
                 videoSubmitPath,
                 { videoSubmitPath = it.take(160) },
@@ -2648,7 +2721,7 @@ private fun VideoProviderKeyPage(onBack: () -> Unit) {
                 singleLine = true
             )
             if (message.isNotBlank()) {
-                Text(message, color = Mint, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 2.dp))
+                Text(message, color = Mint, style = NestroTypeScale.secondary, modifier = Modifier.padding(start = 2.dp))
             }
             Spacer(Modifier.height(4.dp))
         }

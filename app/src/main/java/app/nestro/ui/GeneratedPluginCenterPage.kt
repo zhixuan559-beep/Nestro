@@ -1,5 +1,7 @@
 package app.nestro.ui
 
+import app.nestro.ui.theme.NestroTypeScale
+
 import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -163,14 +165,14 @@ internal fun GeneratedPluginCenterPage(
 
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("插件工坊", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            Text("插件工坊", style = NestroTypeScale.pageTitle, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = { pluginImportLauncher.launch(arrayOf("application/json", "text/json")) }, enabled = !busy) {
                 Text("导入插件")
             }
         }
         Text(
             "描述你想自动化的流程，主模型会从已注册能力中组合工作步骤。插件仅允许调用只读或外部写入工具；执行时由统一 AgentRuntime 调度。",
-            style = MaterialTheme.typography.bodySmall
+            style = NestroTypeScale.secondary
         )
         OutlinedTextField(
             value = request,
@@ -220,19 +222,19 @@ internal fun GeneratedPluginCenterPage(
             modifier = Modifier.fillMaxWidth()
         ) { Text(if (busy) "生成中…" else "AI 生成插件草案") }
 
-        if (status.isNotBlank()) AnimatedStatusText(status, style = MaterialTheme.typography.bodySmall)
+        if (status.isNotBlank()) AnimatedStatusText(status, style = NestroTypeScale.secondary)
 
         draft?.let { candidate ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("草案预览", style = MaterialTheme.typography.titleMedium)
+                    Text("草案预览", style = NestroTypeScale.rowTitle)
                     Text("${candidate.name} · ${candidate.id} · v${candidate.version}")
-                    Text(candidate.description, style = MaterialTheme.typography.bodySmall)
+                    Text(candidate.description, style = NestroTypeScale.secondary)
                     Text("输入参数：${candidate.inputs.joinToString { it.name + if (it.required) "（必填）" else "（可选）" }}")
                     candidate.steps.forEachIndexed { index, step ->
-                        Text("${index + 1}. ${step.id} → ${step.toolId}", style = MaterialTheme.typography.bodySmall)
+                        Text("${index + 1}. ${step.id} → ${step.toolId}", style = NestroTypeScale.secondary)
                     }
-                    Text("安全边界：不执行任意代码；高风险设备、身份验证和金融工具不能加入插件。", style = MaterialTheme.typography.bodySmall)
+                    Text("安全边界：不执行任意代码；高风险设备、身份验证和金融工具不能加入插件。", style = NestroTypeScale.secondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             val wasUpdate = updateTarget != null
@@ -260,27 +262,27 @@ internal fun GeneratedPluginCenterPage(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("执行审计", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("执行审计", style = NestroTypeScale.rowTitle, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = { scope.launch { reloadAudit() } }, enabled = !busy) { Text("刷新记录") }
         }
         if (auditEntries.isEmpty()) {
-            Text("暂无插件执行记录。插件运行后会记录工具调用、结果和失败原因。", style = MaterialTheme.typography.bodySmall)
+            Text("暂无插件执行记录。插件运行后会记录工具调用、结果和失败原因。", style = NestroTypeScale.secondary)
         } else {
             auditEntries.forEach { entry ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             "${entry.state.owner.removePrefix("generated-plugin:")} · ${entry.state.status}",
-                            style = MaterialTheme.typography.titleSmall
+                            style = NestroTypeScale.rowTitle
                         )
-                        Text(DateFormat.getDateTimeInstance().format(Date(entry.state.updatedAt)), style = MaterialTheme.typography.labelSmall)
+                        Text(DateFormat.getDateTimeInstance().format(Date(entry.state.updatedAt)), style = NestroTypeScale.groupLabel)
                         if (entry.state.lastError.isNotBlank()) {
-                            Text(entry.state.lastError.take(600), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            Text(entry.state.lastError.take(600), color = ColorStop, style = NestroTypeScale.secondary)
                         }
                         entry.traces.forEach { trace ->
                             Text(
                                 "${trace.event}：${trace.detail.take(400)}",
-                                style = MaterialTheme.typography.bodySmall
+                                style = NestroTypeScale.secondary
                             )
                         }
                         if (
@@ -394,24 +396,24 @@ internal fun GeneratedPluginCenterPage(
             }
         }
 
-        Text("已安装插件（${plugins.size}）", style = MaterialTheme.typography.titleMedium)
+        Text("已安装插件（${plugins.size}）", style = NestroTypeScale.rowTitle)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(plugins, key = { it.id }) { plugin ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("${plugin.name} · v${plugin.version}", style = MaterialTheme.typography.titleSmall)
-                        Text(plugin.id, style = MaterialTheme.typography.labelSmall)
-                        Text(plugin.description, style = MaterialTheme.typography.bodySmall)
+                        Text("${plugin.name} · v${plugin.version}", style = NestroTypeScale.rowTitle)
+                        Text(plugin.id, style = NestroTypeScale.groupLabel)
+                        Text(plugin.description, style = NestroTypeScale.secondary)
                         val compatibility = runCatching {
                             GeneratedPluginPackageValidator.validate(plugin, application.agentToolCatalog)
                         }
                         Text(
                             if (compatibility.isSuccess) "工具依赖匹配"
                             else "依赖不兼容：${compatibility.exceptionOrNull()?.message ?: "请重新审查插件"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (compatibility.isSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            style = NestroTypeScale.groupLabel,
+                            color = if (compatibility.isSuccess) Mint else ColorStop
                         )
-                        Text("${plugin.steps.size} 个步骤 · ${plugin.inputs.size} 个输入参数", style = MaterialTheme.typography.labelSmall)
+                        Text("${plugin.steps.size} 个步骤 · ${plugin.inputs.size} 个输入参数", style = NestroTypeScale.groupLabel)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
                                 val result = runCatching {

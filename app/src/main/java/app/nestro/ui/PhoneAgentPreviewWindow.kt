@@ -1,5 +1,7 @@
 package app.nestro.ui
 
+import app.nestro.ui.theme.NestroTypeScale
+
 import app.nestro.phone.virtualdisplay.mika.MikaVirtualDisplayController
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -130,7 +132,7 @@ internal fun PhoneAgentPreviewWindow(
                         TextButton(
                             onClick = onExpand,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                        ) { Text("展开", color = Mint, style = MaterialTheme.typography.labelSmall) }
+                        ) { Text("展开", color = Mint, style = NestroTypeScale.groupLabel) }
                     }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -200,7 +202,7 @@ internal fun PhoneAgentPreviewWindow(
                         )
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("等待虚拟屏画面…", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            Text("等待虚拟屏画面…", color = Muted, style = NestroTypeScale.groupLabel)
                         }
                     }
                     if (frameStale && bitmap != null) {
@@ -213,7 +215,7 @@ internal fun PhoneAgentPreviewWindow(
                                 Text(
                                     "画面已停止",
                                     color = Color(0xFFE8A33D),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = NestroTypeScale.groupLabel,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
