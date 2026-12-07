@@ -530,6 +530,77 @@ class NestroApplication : Application() {
                     ?: return@register app.nestro.agent.AgentToolResult(false, error = "当前项目不存在该媒体任务")
                 app.nestro.agent.AgentToolResult(true, output = formatMediaAiTask(task))
             }
+            register(
+                app.nestro.agent.AgentToolSpec(
+                    id = "calendar.schedule",
+                    description = "在当前项目中创建一个后台定时自动任务（日历触发调度）。参数：title（必填，任务标题）；prompt（必填，到期时执行的目标指令）；start_at_iso（可选，ISO-8601 或 yyyy-MM-dd HH:mm）、start_at_ms（可选，毫秒时间戳）或 delay_minutes（未填开始时间时表示距当前分钟数；已填开始时间时表示相对事件偏移分钟数）；recurrence（可选，NONE/DAILY/WEEKLY/MONTHLY）。",
+                    permission = app.nestro.agent.AgentToolPermission.EXTERNAL_WRITE,
+                    requiresConfirmation = true
+                )
+            ) { arguments ->
+                runCatching {
+                    val event = app.nestro.calendar.CalendarScheduleToolParser.buildEvent(arguments)
+                    val saved = calendarRepository.save(event)
+                    val nextRunAt = app.nestro.calendar.CalendarRules.nextAutomationRunAt(saved, System.currentTimeMillis())
+                    app.nestro.agent.AgentToolResult(
+                        true,
+                        output = "已创建定时自动任务：id=${saved.id}; title=${saved.title}; recurrence=${saved.recurrence}; next_run_at=${nextRunAt ?: saved.startAt}"
+                    )
+                }.getOrElse { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    app.nestro.agent.AgentToolResult(false, error = error.message ?: "定时任务创建失败")
+                }
+            }
+            register(
+                app.nestro.agent.AgentToolSpec(
+                    id = "calendar.list",
+                    description = "列出当前项目的后台定时自动任务（日历触发调度）。参数：include_completed（可选，true/false，默认 false）。",
+                    permission = app.nestro.agent.AgentToolPermission.READ_ONLY
+                )
+            ) { arguments ->
+                runCatching {
+                    val projectId = arguments["__nestro_project_id"]?.trim()?.takeIf(String::isNotBlank)
+                        ?: return@register app.nestro.agent.AgentToolResult(false, error = "缺少当前项目范围，无法列出定时任务")
+                    val includeCompleted = arguments["include_completed"]?.trim()?.equals("true", ignoreCase = true) == true
+                    val tasks = app.nestro.calendar.CalendarScheduleToolParser.filterProjectTasks(
+                        calendarRepository.allEvents(),
+                        projectId,
+                        includeCompleted = includeCompleted
+                    )
+                    app.nestro.agent.AgentToolResult(
+                        true,
+                        output = app.nestro.calendar.CalendarScheduleToolParser.formatTaskList(
+                            tasks,
+                            System.currentTimeMillis()
+                        )
+                    )
+                }.getOrElse { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    app.nestro.agent.AgentToolResult(false, error = error.message ?: "定时任务列表读取失败")
+                }
+            }
+            register(
+                app.nestro.agent.AgentToolSpec(
+                    id = "calendar.delete",
+                    description = "删除当前项目的指定后台定时自动任务并取消调度。参数：task_id（优先，calendar.list 返回的 id）或 title（当前项目内唯一任务标题）。",
+                    permission = app.nestro.agent.AgentToolPermission.EXTERNAL_WRITE,
+                    requiresConfirmation = true
+                )
+            ) { arguments ->
+                runCatching {
+                    val events = calendarRepository.allEvents()
+                    val targetId = app.nestro.calendar.CalendarScheduleToolParser.resolveDeleteTargetId(events, arguments)
+                    val targetTitle = events.firstOrNull { it.id == targetId }?.title.orEmpty()
+                    calendarRepository.delete(targetId)
+                    app.nestro.agent.AgentToolResult(
+                        true,
+                        output = "已删除定时自动任务：id=$targetId; title=$targetTitle"
+                    )
+                }.getOrElse { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    app.nestro.agent.AgentToolResult(false, error = error.message ?: "定时任务删除失败")
+                }
+            }
             registerInstalledGeneratedPlugins(this)
         }.also { catalog ->
             val capabilityPrefs = getSharedPreferences("nestro_local", MODE_PRIVATE)
