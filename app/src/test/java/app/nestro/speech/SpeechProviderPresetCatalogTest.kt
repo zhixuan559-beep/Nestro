@@ -42,7 +42,7 @@ class SpeechProviderPresetCatalogTest {
         assertEquals(SpeechPresetKind.TTS, assemblyAi.kind)
         assertEquals("https://tts.us.assemblyai.com/v1/openai", assemblyAi.baseUrl)
         assertEquals("assemblyai-tts-en", assemblyAi.model)
-        assertEquals("alloy", assemblyAi.voice)
+        assertEquals("aai-kyla", assemblyAi.voice)
         val ark = SpeechProviderPresetCatalog.byId("ark-tts")!!
         assertEquals(SpeechPresetKind.TTS, ark.kind)
         assertEquals("https://ark.cn-beijing.volces.com/api/v3", ark.baseUrl)
@@ -57,8 +57,9 @@ class SpeechProviderPresetCatalogTest {
         val groq = SpeechProviderPresetCatalog.byId("groq-tts")!!
         assertEquals(SpeechPresetKind.TTS, groq.kind)
         assertEquals("https://api.groq.com/openai/v1", groq.baseUrl)
-        assertEquals("playai-tts", groq.model)
-        assertEquals("Fritz-PlayAI", groq.voice)
+        // 第十一轮：playai-tts 已关停，换官方替代 Orpheus。
+        assertEquals("canopylabs/orpheus-v1-english", groq.model)
+        assertEquals("autumn", groq.voice)
         // OpenAI TTS 在 /v1/audio/speech 上 2027-01-06 下线，不预置。
         assertTrue(SpeechProviderPresetCatalog.ttsPresets.none { it.id.startsWith("openai") })
     }
@@ -73,6 +74,52 @@ class SpeechProviderPresetCatalogTest {
         )
         // 每家都有预填地址与模型，Key 页只填 Key、不手填地址。
         assertTrue(SpeechProviderPresetCatalog.all.all { it.baseUrl.length > "https://".length && it.model.isNotBlank() })
+    }
+
+    /** 第十一轮第 1 项：音色清单只认官方文档；无清单厂家不凑假选项。 */
+    @Test
+    fun ttsVoiceOptionsComeFromOfficialLists() {
+        val deepseek = SpeechProviderPresetCatalog.byId("deepseek-tts")!!
+        assertEquals(listOf("stella", "tide"), deepseek.voices.map { it.id })
+        assertEquals("tide", deepseek.effectiveVoice("tide"))
+        assertEquals("stella", deepseek.effectiveVoice("不存在的音色"))
+        assertEquals("stella", deepseek.effectiveVoice(null))
+
+        val dashscope = SpeechProviderPresetCatalog.byId("dashscope-tts")!!
+        assertTrue(dashscope.voices.size >= 20)
+        assertEquals("Cherry", dashscope.voices.first().id)
+        assertTrue(dashscope.description.contains("48"))
+
+        val siliconflow = SpeechProviderPresetCatalog.byId("siliconflow-tts")!!
+        assertEquals(8, siliconflow.voices.size)
+        assertTrue(siliconflow.voices.all { it.id.startsWith("FunAudioLLM/CosyVoice2-0.5B:") })
+
+        val assemblyAi = SpeechProviderPresetCatalog.byId("assemblyai-tts")!!
+        assertTrue(assemblyAi.voices.size >= 10)
+        assertTrue(assemblyAi.voices.all { it.id.startsWith("aai-") })
+        // alloy 等 OpenAI 风格名是假选择，不许进清单。
+        assertTrue(assemblyAi.voices.none { it.id == "alloy" })
+
+        val groq = SpeechProviderPresetCatalog.byId("groq-tts")!!
+        assertEquals(
+            listOf("autumn", "diana", "hannah", "austin", "daniel", "troy"),
+            groq.voices.map { it.id }
+        )
+        assertTrue(groq.description.contains("200"))
+
+        // 火山 Ark 官方音色清单未核实到：不设下拉，只保留单音色。
+        val ark = SpeechProviderPresetCatalog.byId("ark-tts")!!
+        assertTrue(ark.voices.isEmpty())
+        assertEquals("multi_female_tuanzi_v3_uranus_bigtts", ark.effectiveVoice("随便什么"))
+
+        // ASR 预置没有音色概念。
+        assertTrue(SpeechProviderPresetCatalog.asrPresets.all { it.voices.isEmpty() })
+        // 每家默认音色都在自家清单里（有清单时）。
+        assertTrue(
+            SpeechProviderPresetCatalog.ttsPresets
+                .filter { it.voices.isNotEmpty() }
+                .all { preset -> preset.voices.any { it.id == preset.voice } }
+        )
     }
 
     @Test
