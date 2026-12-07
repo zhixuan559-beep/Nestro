@@ -111,6 +111,9 @@ class AdbPairingWatchdogService : Service() {
                     } ?: continue
                     when (event) {
                         is WatchEvent.Ports -> {
+                            // 配对刚成功时迟到的发现事件不许把 4101 输码通知复活：
+                            // AdbPairingService 已撤通知并停看门，这里再发会留僵尸通知（CI #2214）。
+                            if (pairingDone()) break
                             backoffAttempt = 0
                             val update = portTracker.onPorts(event.ports)
                             // 第12轮：发现结果发布给页面读，页面不再自己跑 NSD 抢名额。
