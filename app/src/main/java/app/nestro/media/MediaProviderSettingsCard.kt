@@ -1,5 +1,7 @@
 package app.nestro.media
 
+import app.nestro.ui.theme.NestroTypeScale
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -91,8 +93,8 @@ fun MediaProviderSettingsCard() {
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("媒体 AI 服务商", style = MaterialTheme.typography.titleMedium)
-            Text("媒体服务商可只配置视频模型，不必同时填写聊天模型。聊天/视觉连接测试只验证对应聊天接口；视频生成协议会在首次真实任务时验证，可能产生费用。", style = MaterialTheme.typography.bodySmall)
+            Text("媒体 AI 服务商", style = NestroTypeScale.rowTitle)
+            Text("媒体服务商可只配置视频模型，不必同时填写聊天模型。聊天/视觉连接测试只验证对应聊天接口；视频生成协议会在首次真实任务时验证，可能产生费用。", style = NestroTypeScale.secondary)
             OutlinedButton(onClick={ providerId="openai"; displayName="OpenAI 官方 API"; baseUrl="https://api.openai.com/v1"; transcriptionPath="audio/transcriptions"; transcriptionModel="gpt-transcribe"; scenePath=""; audioPath=""; imageModel=""; imagePath="images/generations"; videoModel=""; videoSubmitPath="video/generations"; videoStatusPath="video/generations/{job_id}"; videoModelField="model"; videoPromptField="prompt"; videoAuthHeader="Authorization"; videoAuthPrefix="Bearer "; videoExtraRequestJson="{}"; videoJobIdField="id"; videoStatusField="status"; videoResultUrlField="video_url"; status="已填入 OpenAI 官方接口地址。请填写 API Key 和支持图像输入的聊天模型 ID 后测试。" },modifier=Modifier.fillMaxWidth()) { Text("填入 OpenAI 官方接口预设") }
             OutlinedTextField(providerId, { providerId = it }, label = { Text("服务商 ID（唯一）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(displayName, { displayName = it }, label = { Text("服务商名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -100,14 +102,14 @@ fun MediaProviderSettingsCard() {
             OutlinedTextField(apiKey, { apiKey = it }, label = { Text(if (configured) "新 API Key（留空不允许覆盖）" else "API Key") }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
             OutlinedTextField(model, { model = it }, label = { Text("图像理解聊天模型 ID") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(transcriptionModel, { transcriptionModel = it }, label = { Text("音频转写模型 ID（OpenAI 官方默认 gpt-transcribe）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("gpt-transcribe 是官方推荐模型，但返回全文而非逐句时间戳；如需分段字幕，可暂用 whisper-1 的 segment 时间戳模式，该旧模型计划于 2027-02-26 停止服务。", style = MaterialTheme.typography.bodySmall)
+            Text("gpt-transcribe 是官方推荐模型，但返回全文而非逐句时间戳；如需分段字幕，可暂用 whisper-1 的 segment 时间戳模式，该旧模型计划于 2027-02-26 停止服务。", style = NestroTypeScale.secondary)
             OutlinedTextField(transcriptionPath, { transcriptionPath = it }, label = { Text("转写接口路径") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(scenePath, { scenePath = it }, label = { Text("场景识别接口路径（可选，需按服务商文档填写）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(audioPath, { audioPath = it }, label = { Text("音频处理接口路径（可选，需按服务商文档填写）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("图像生成（可选）：独立配置生图模型；接口按 OpenAI Images API 兼容格式提交，结果会保存为当前项目图片素材。", style = MaterialTheme.typography.bodySmall)
+            Text("图像生成（可选）：独立配置生图模型；接口按 OpenAI Images API 兼容格式提交，结果会保存为当前项目图片素材。", style = NestroTypeScale.secondary)
             OutlinedTextField(imageModel, { imageModel = it }, label = { Text("图像生成模型 ID（留空表示不支持）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(imagePath, { imagePath = it }, label = { Text("图像生成接口路径") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-            Text("异步视频生成（可选）：提交任务后轮询状态，再下载成品。不同服务商的任务协议和字段名可能不同，请按服务商文档填写。", style = MaterialTheme.typography.bodySmall)
+            Text("异步视频生成（可选）：提交任务后轮询状态，再下载成品。不同服务商的任务协议和字段名可能不同，请按服务商文档填写。", style = NestroTypeScale.secondary)
             OutlinedTextField(videoModel, { videoModel = it }, label = { Text("视频生成模型 ID（留空表示不支持）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(videoSubmitPath, { videoSubmitPath = it }, label = { Text("视频任务提交路径") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
             OutlinedTextField(videoStatusPath, { videoStatusPath = it }, label = { Text("任务状态路径（必须包含 {job_id}）") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -212,16 +214,16 @@ fun MediaProviderSettingsCard() {
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (busy) "处理中…" else "保存并启用媒体服务") }
             if (providerSummaries.isNotEmpty()) {
-                Text("已配置服务商", style = MaterialTheme.typography.titleSmall)
+                Text("已配置服务商", style = NestroTypeScale.rowTitle)
                 providerSummaries.forEach { summary ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text(summary.displayName, style = MaterialTheme.typography.bodyMedium)
+                            Text(summary.displayName, style = NestroTypeScale.secondary)
                             Text(
                                 summary.providerId + " · 聊天：" + summary.model.ifBlank { "未配置" } +
                                     (summary.imageGenerationModel.takeIf { it.isNotBlank() }?.let { " · 生图：$it" } ?: "") +
                                     (summary.videoGenerationModel.takeIf { it.isNotBlank() }?.let { " · 视频：$it" } ?: " · 未配置视频模型"), 
-                                style = MaterialTheme.typography.labelSmall
+                                style = NestroTypeScale.groupLabel
                             )
                         }
                         OutlinedButton(enabled = !busy, onClick = {
@@ -309,7 +311,7 @@ fun MediaProviderSettingsCard() {
                     }
                 }
             }
-            Text(status, style = MaterialTheme.typography.bodySmall)
+            Text(status, style = NestroTypeScale.secondary)
         }
     }
 }

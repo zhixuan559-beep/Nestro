@@ -1,4 +1,7 @@
 // 文件级 OptIn 标注必须写在 package 之前，否则 import 会被判非法（#1616：ksp 编译失败）。
+import app.nestro.ui.ColorStop
+
+import app.nestro.ui.theme.NestroTypeScale
 @file:OptIn(UnstableApi::class, ExperimentalApi::class)
 
 package app.nestro.media
@@ -513,14 +516,14 @@ fun MediaEditorPage(
         Modifier.fillMaxSize().padding(14.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("智能剪辑", style = MaterialTheme.typography.headlineSmall)
-        Text("项目隔离的本地素材库、多轨时间线、非破坏性剪辑、字幕编辑与后台 MP4 导出。", style = MaterialTheme.typography.bodySmall)
-        Text(status, style = MaterialTheme.typography.bodySmall)
+        Text("智能剪辑", style = NestroTypeScale.pageTitle)
+        Text("项目隔离的本地素材库、多轨时间线、非破坏性剪辑、字幕编辑与后台 MP4 导出。", style = NestroTypeScale.secondary)
+        Text(status, style = NestroTypeScale.secondary)
         MediaProviderSettingsCard()
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("AI 视频生成", style = MaterialTheme.typography.titleMedium)
-                Text("主聊天模型负责理解需求和修改提示词；已配置的视频模型负责生成成品。生成结果会自动进入当前项目素材库。", style = MaterialTheme.typography.bodySmall)
+                Text("AI 视频生成", style = NestroTypeScale.rowTitle)
+                Text("主聊天模型负责理解需求和修改提示词；已配置的视频模型负责生成成品。生成结果会自动进入当前项目素材库。", style = NestroTypeScale.secondary)
                 TextField(
                     value = videoPromptDraft,
                     onValueChange = { videoPromptDraft = it.take(12_000) },
@@ -533,7 +536,7 @@ fun MediaEditorPage(
                     enabled = !mediaAiRunning && videoPromptDraft.isNotBlank(),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(if (mediaAiRunning) "媒体任务处理中…" else "生成视频") }
-                Text("注意：上方通用聊天接口连通测试不代表视频生成接口已验证。首次生成会实际提交视频任务，可能产生服务商费用。", style = MaterialTheme.typography.bodySmall)
+                Text("注意：上方通用聊天接口连通测试不代表视频生成接口已验证。首次生成会实际提交视频任务，可能产生服务商费用。", style = NestroTypeScale.secondary)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -542,37 +545,37 @@ fun MediaEditorPage(
             OutlinedButton(onClick = { mediaArchiveImportLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("恢复工程") }
             OutlinedButton(onClick = { scope.launch { runCatching { reload() }.onFailure { status = it.message ?: "刷新失败" } } }) { Text("刷新") }
         }
-        Text("工程 ZIP 只包含时间线和原始素材；不包含渲染后的 MP4、导出任务或临时文件。通用设备备份也不包含媒体原文件，视频成品请单独保存。", style = MaterialTheme.typography.bodySmall)
+        Text("工程 ZIP 只包含时间线和原始素材；不包含渲染后的 MP4、导出任务或临时文件。通用设备备份也不包含媒体原文件，视频成品请单独保存。", style = NestroTypeScale.secondary)
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("预览", style = MaterialTheme.typography.titleMedium)
+                Text("预览", style = NestroTypeScale.rowTitle)
                 val previewPlayer = player
                 AndroidView(
                     factory = { viewContext -> PlayerView(viewContext).apply { this.player = previewPlayer; useController = true } },
                     modifier = Modifier.fillMaxWidth().height(190.dp)
                 )
-                Text("时间线预览", style = MaterialTheme.typography.labelMedium)
+                Text("时间线预览", style = NestroTypeScale.groupLabel)
                 val selectedPreviewAsset = assets.firstOrNull { it.id == selectedAssetId }
                 if (selectedPreviewAsset != null && selectedPreviewAsset.kind != MediaAssetKind.IMAGE) {
                     AndroidView(
                         factory = { viewContext -> PlayerView(viewContext).apply { this.player = assetPreviewPlayer; useController = true } },
                         modifier = Modifier.fillMaxWidth().height(190.dp)
                     )
-                    Text("素材预览：${selectedPreviewAsset.displayName}", style = MaterialTheme.typography.bodySmall)
+                    Text("素材预览：${selectedPreviewAsset.displayName}", style = NestroTypeScale.secondary)
                 } else {
-                    Text("选择视频或音频素材即可单独预览。", style = MaterialTheme.typography.bodySmall)
+                    Text("选择视频或音频素材即可单独预览。", style = NestroTypeScale.secondary)
                 }
-                Text("时间线剪辑调整不会修改原始素材。", style = MaterialTheme.typography.bodySmall)
+                Text("时间线剪辑调整不会修改原始素材。", style = NestroTypeScale.secondary)
             }
         }
-        Text("素材库 · " + assets.size, style = MaterialTheme.typography.titleMedium)
+        Text("素材库 · " + assets.size, style = NestroTypeScale.rowTitle)
         assets.forEach { asset ->
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text(asset.displayName, style = MaterialTheme.typography.bodyMedium)
+                        Text(asset.displayName, style = NestroTypeScale.secondary)
                         Text(asset.kind.name + " · " + formatDuration(asset.durationMs) + " · " + (asset.byteSize / 1024 / 1024) + " MB",
-                            style = MaterialTheme.typography.bodySmall)
+                            style = NestroTypeScale.secondary)
                     }
                     TextButton(onClick = { selectedAssetId = asset.id }) { Text(if (selectedAssetId == asset.id) "预览中" else "预览") }
                     TextButton(onClick = { runCatching { addAssetToTimeline(asset) }.onFailure { status = it.message ?: "添加失败" } }) { Text("加入时间线") }
@@ -617,7 +620,7 @@ fun MediaEditorPage(
             }) { Text("重做") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("主视频轨 + 最多 8 条音频混音轨", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+            Text("主视频轨 + 最多 8 条音频混音轨", modifier = Modifier.weight(1f), style = NestroTypeScale.secondary)
             OutlinedButton(onClick = {
                 runCatching {
                     val next = MediaTimelinePolicy.addTrack(timeline, MediaTrackKind.AUDIO)
@@ -629,12 +632,12 @@ fun MediaEditorPage(
                 }.onFailure { status = it.message ?: "新增音频轨失败" }
             }) { Text("添加音频轨") }
         }
-        Text("时间线 · " + formatDuration(timeline.durationMs), style = MaterialTheme.typography.titleMedium)
+        Text("时间线 · " + formatDuration(timeline.durationMs), style = NestroTypeScale.rowTitle)
         timeline.tracks.forEach { track ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(track.name + " · " + track.kind.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Text(track.name + " · " + track.kind.name, style = NestroTypeScale.rowTitle, modifier = Modifier.weight(1f))
                         if (track.kind == MediaTrackKind.AUDIO) {
                             TextButton(onClick = { selectedAudioTrackId = track.id }) {
                                 Text(if (selectedAudioTrackId == track.id) "当前添加轨" else "设为添加轨")
@@ -661,7 +664,7 @@ fun MediaEditorPage(
                         }
                     }
                     val trackVolume = audioTrackVolumeDrafts[track.id] ?: track.volume
-                    Text("轨道音量 · ${(trackVolume * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    Text("轨道音量 · ${(trackVolume * 100).toInt()}%", style = NestroTypeScale.groupLabel)
                     Slider(
                         enabled = !isSaving,
                         value = trackVolume,
@@ -680,9 +683,9 @@ fun MediaEditorPage(
                         val asset = assets.firstOrNull { it.id == clip.assetId }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Column(Modifier.weight(1f)) {
-                                Text(asset?.displayName ?: "缺失素材", style = MaterialTheme.typography.bodySmall)
+                                Text(asset?.displayName ?: "缺失素材", style = NestroTypeScale.secondary)
                                 Text(formatDuration(clip.timelineStartMs) + " → " + formatDuration(clip.timelineEndMs),
-                                    style = MaterialTheme.typography.labelSmall)
+                                    style = NestroTypeScale.groupLabel)
                                 TextButton(onClick = {
                                     val speedOptions = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f)
                                     val currentIndex = speedOptions.indexOf(clip.speed).let { if (it < 0) 2 else it }
@@ -735,7 +738,7 @@ fun MediaEditorPage(
                 }
             }
         }
-        Text("字幕 · " + timeline.subtitles.size, style = MaterialTheme.typography.titleMedium)
+        Text("字幕 · " + timeline.subtitles.size, style = NestroTypeScale.rowTitle)
         TextField(
             value = subtitleDraft, onValueChange = { subtitleDraft = it },
             modifier = Modifier.fillMaxWidth(), label = { Text("新增字幕内容") }
@@ -758,7 +761,7 @@ fun MediaEditorPage(
             Text(
                 if (timeline.subtitles.isEmpty()) "暂无字幕" else "显示第 " + (safeSubtitlePage * 100 + 1) + "-" + minOf((safeSubtitlePage + 1) * 100, timeline.subtitles.size) + " 条 / 共 " + timeline.subtitles.size + " 条",
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall
+                style = NestroTypeScale.groupLabel
             )
             TextButton(enabled = safeSubtitlePage > 0, onClick = { subtitlePage = safeSubtitlePage - 1 }) { Text("上一页") }
             TextButton(enabled = safeSubtitlePage + 1 < subtitlePageCount, onClick = { subtitlePage = safeSubtitlePage + 1 }) { Text("下一页") }
@@ -766,7 +769,7 @@ fun MediaEditorPage(
         timeline.subtitles.drop(safeSubtitlePage * 100).take(100).forEach { cue ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(formatDuration(cue.startMs) + " - " + formatDuration(cue.endMs), style = MaterialTheme.typography.labelSmall)
+                    Text(formatDuration(cue.startMs) + " - " + formatDuration(cue.endMs), style = NestroTypeScale.groupLabel)
                     TextField(
                         value = subtitleEdits[cue.id] ?: cue.text,
                         onValueChange = { value -> subtitleEdits = subtitleEdits + (cue.id to value.take(5_000)) },
@@ -801,7 +804,7 @@ fun MediaEditorPage(
             }
         }
         Divider()
-        Text("AI 协作", style = MaterialTheme.typography.titleMedium)
+        Text("AI 协作", style = NestroTypeScale.rowTitle)
         TextField(value = topicDraft, onValueChange = { topicDraft = it }, modifier = Modifier.fillMaxWidth(), label = { Text("视频主题") })
         TextField(value = audienceDraft, onValueChange = { audienceDraft = it }, modifier = Modifier.fillMaxWidth(), label = { Text("目标受众") })
         TextField(value = durationDraft, onValueChange = { durationDraft = it.filter(Char::isDigit).take(3) },
@@ -844,12 +847,12 @@ fun MediaEditorPage(
             }) { Text("取消媒体 AI 任务") }
         }
         if (mediaAiTasks.isNotEmpty()) {
-            Text("后台媒体 AI 任务", style = MaterialTheme.typography.titleSmall)
+            Text("后台媒体 AI 任务", style = NestroTypeScale.rowTitle)
             mediaAiTasks.take(5).forEach { task ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(task.action+" · "+task.status.name+" · "+task.progress+"%", style = MaterialTheme.typography.bodySmall)
-                        if (task.error.isNotBlank()) Text(task.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        Text(task.action+" · "+task.status.name+" · "+task.progress+"%", style = NestroTypeScale.secondary)
+                        if (task.error.isNotBlank()) Text(task.error, style = NestroTypeScale.secondary, color = ColorStop)
                         if (task.status == MediaAiTaskStatus.QUEUED || task.status == MediaAiTaskStatus.RUNNING) {
                             LinearProgressIndicator(progress = task.progress / 100f, modifier = Modifier.fillMaxWidth())
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -914,12 +917,12 @@ fun MediaEditorPage(
             }
         }
         if (imageAnalysis.isNotBlank()) {
-            Text("图片理解结果", style = MaterialTheme.typography.titleSmall)
-            Text(imageAnalysis, style = MaterialTheme.typography.bodySmall)
+            Text("图片理解结果", style = NestroTypeScale.rowTitle)
+            Text(imageAnalysis, style = NestroTypeScale.secondary)
         }
         detectedScenes.forEach { scene ->
             Text(formatDuration(scene.startMs) + " - " + formatDuration(scene.endMs) + " · " + scene.title,
-                style = MaterialTheme.typography.bodySmall)
+                style = NestroTypeScale.secondary)
         }
         Divider()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -943,8 +946,8 @@ fun MediaEditorPage(
         tasks.forEach { task ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(task.status.name + " · " + task.progress + "%", style = MaterialTheme.typography.titleSmall)
-                    if (task.error.isNotBlank()) Text(task.error, style = MaterialTheme.typography.bodySmall)
+                    Text(task.status.name + " · " + task.progress + "%", style = NestroTypeScale.rowTitle)
+                    if (task.error.isNotBlank()) Text(task.error, style = NestroTypeScale.secondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (task.status == MediaRenderStatus.RUNNING || task.status == MediaRenderStatus.QUEUED) {
                             TextButton(onClick = {
