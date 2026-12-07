@@ -152,7 +152,6 @@ fun KnowledgePage(repository:KnowledgeRepository,projectId:String,readableProjec
   if(status.isNotBlank()) Text(status,color=KnowledgeMuted,style=NestroTypeScale.secondary)
    }
   }
-  SettingsGroupLabel("检索测试")
   SettingsGroupCard {
    Column(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
   OutlinedTextField(
