@@ -134,7 +134,7 @@ class ConnectChainInstrumentedTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("没找到无线调试连接端口", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("IP 地址和端口", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("去系统设置 › 开发者选项 › 无线调试页面查看「IP 地址和端口」", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("连接端口").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("用此端口连接").performScrollTo().assertIsDisplayed()
     }
@@ -283,6 +283,7 @@ class ConnectChainInstrumentedTest {
         )
         val attempts = AtomicInteger(0)
         val completed = AtomicBoolean(false)
+        val retryOutcome = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
 
         composeRule.setContent {
             PhoneAgentPage(
@@ -309,7 +310,7 @@ class ConnectChainInstrumentedTest {
                             true to null
                         }
                     }
-                    assertTrue(outcome.value == true)
+                    retryOutcome.set(outcome.value)
                     completed.set(true)
                 },
             )
@@ -317,15 +318,39 @@ class ConnectChainInstrumentedTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("连接重试").performScrollTo().performClick()
 
-        waitUntil("重试应自动推进到第 3 次并成功") {
+        // hook 里的 delay/退避跑在组合作用域上，受 Compose 主时钟驱动：
+        // 必须用 composeRule.waitUntil 推进时钟等待，裸 SystemClock.sleep 不推进时钟，
+        // 协程会永远卡在第一次 delay 上（CI #2224 超时根因）。
+        composeRule.waitUntil(timeoutMillis = 20_000L) {
             completed.get() && attempts.get() == 3 && !AdbPairingState.snapshot.value.inProgress
         }
         composeRule.waitForIdle()
+        assertTrue("重试应自动推进到第 3 次并成功", retryOutcome.get() == true)
 
         assertTrue(AdbPairingState.isPaired(context))
         assertNull(AdbPairingState.snapshot.value.lastError)
         assertNull(AdbPairingState.snapshot.value.failedStage)
         composeRule.onNodeWithText("已就绪，可以直接派活").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test(timeout = 60_000)
+    fun foregroundServiceWithUnexpectedActionStillEntersForegroundAndStops() {
+        grantNotificationsIfSupported()
+        // 以 startForegroundService 启动但 action 不对：服务必须先 startForeground 再早退，
+        // 否则 5 秒义务无人满足，系统以 RemoteServiceException 崩掉整个进程（CI #2224）。
+        ContextCompat.startForegroundService(
+            context,
+            Intent(context, AdbPairingService::class.java).setAction("app.nestro.action.UNEXPECTED"),
+        )
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        waitUntil("异常 action 时进度通知应被清理、服务自停") {
+            manager.activeNotifications.none {
+                it.id == AdbPairingNotification.NOTIFICATION_ID_PROGRESS
+            }
+        }
+        // 跨过 5 秒义务窗口：进程还活着即证明义务已满足。
+        SystemClock.sleep(5_500L)
+        assertTrue(true)
     }
 
     private fun awaitResultNotification(): Pair<String, String> {
