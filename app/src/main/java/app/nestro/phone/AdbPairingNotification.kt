@@ -44,10 +44,19 @@ import kotlinx.coroutines.launch
 object AdbPairingState {
     @Volatile
     var paired: Boolean = false
+
+    /**
+     * 第12轮：看门服务发现到的配对端口（页面只读它，不再自己跑 NSD 与看门抢名额）。
+     * null = 还没发现配对页；服务停/配对完成时清掉。
+     */
+    @Volatile
+    var discoveredPort: Int? = null
 }
 
 object AdbPairingNotification {
-    const val CHANNEL_ID = "adb_pairing"
+    // 第12轮：换新渠道 id——旧渠道建过后重要性改不动（用户/系统调低过就永远不弹横幅），
+    // 新渠道以 IMPORTANCE_HIGH 重建，保证输码通知能弹出来。
+    const val CHANNEL_ID = "adb_pairing_v2"
     const val ACTION_SUBMIT_CODE = "app.nestro.action.SUBMIT_PAIRING_CODE"
     const val EXTRA_PORT = "pairing_port"
     const val REMOTE_INPUT_KEY = "pairing_code"
@@ -75,10 +84,13 @@ object AdbPairingNotification {
     private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val existing = manager.getNotificationChannel(CHANNEL_ID)
+        if (existing != null && existing.importance >= NotificationManager.IMPORTANCE_HIGH) return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "配对通知", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "无线调试配对时，在通知栏里输入六位配对码"
+                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
     }
@@ -94,12 +106,11 @@ object AdbPairingNotification {
     }
 
     /**
-     * 配对输码通知：带 RemoteInput 的常驻通知。端口抄进 PendingIntent——服务被杀时
-     * 用户正在输码也不丢（Shizuku 同款做法）；服务收到码后若该端口已失效，会再发现一次。
+     * 输码动作（RemoteInput）：端口已知就抄进 PendingIntent，未知传 -1——
+     * AdbPairingService 收到码后会自己再发现端口（pairWithCandidates）。
      */
-    fun buildCodeEntryNotification(context: Context, pairingPort: Int): Notification {
+    internal fun codeEntryAction(context: Context, pairingPort: Int): NotificationCompat.Action {
         val app = context.applicationContext
-        ensureChannel(app)
         val serviceIntent = Intent(app, AdbPairingService::class.java)
             .setAction(ACTION_SUBMIT_CODE)
             .putExtra(EXTRA_PORT, pairingPort)
@@ -110,9 +121,19 @@ object AdbPairingNotification {
         val remoteInput = RemoteInput.Builder(REMOTE_INPUT_KEY)
             .setLabel("六位配对码")
             .build()
-        val submitAction = NotificationCompat.Action.Builder(
+        return NotificationCompat.Action.Builder(
             android.R.drawable.ic_menu_send, "输入六位配对码", submitPending
         ).addRemoteInput(remoteInput).build()
+    }
+
+    /**
+     * 配对输码通知：带 RemoteInput 的常驻通知。端口抄进 PendingIntent——服务被杀时
+     * 用户正在输码也不丢（Shizuku 同款做法）；服务收到码后若该端口已失效，会再发现一次。
+     */
+    fun buildCodeEntryNotification(context: Context, pairingPort: Int): Notification {
+        val app = context.applicationContext
+        ensureChannel(app)
+        val submitAction = codeEntryAction(app, pairingPort)
         return NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setContentTitle("在通知里输配对码")
@@ -120,10 +141,15 @@ object AdbPairingNotification {
             .setStyle(NotificationCompat.BigTextStyle().bigText("配对页保持开着别关，下拉通知栏，在这条通知里输入上面显示的六位码，不用切回 Nestro，配对在后台自己完成。"))
             .setContentIntent(openAppPendingIntent(app))
             .addAction(submitAction)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setOnlyAlertOnce(true)
+            // 第12轮：不许 onlyAlertOnce——端口更新重发时也要重新弹横幅，
+            // Samsung One UI 上静默更新等于没弹。
+            .setOnlyAlertOnce(false)
             .build()
     }
 
@@ -184,10 +210,17 @@ object AdbPairingNotification {
             )
             .setStyle(NotificationCompat.BigTextStyle().bigText("去无线调试点「使用配对码配对设备」，保持那个页面开着别关；找到配对页后这里会发一条能输码的通知，下拉通知栏输六位码就行，不用切回 Nestro。"))
             .setContentIntent(openAppPendingIntent(app))
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            // 第12轮命门：等待通知从点「打开配对页」那刻就带输码入口且高优先级弹横幅——
+            // 不等 NSD 发现成功才有处输码。发现慢/失败时用户下拉通知栏照样能输，
+            // 服务收到码后自己再发现端口。发现成功后另发一条输码通知重新提醒。
+            .addAction(codeEntryAction(app, -1))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(false)
             .build()
     }
 

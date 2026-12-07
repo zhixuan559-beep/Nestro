@@ -38,6 +38,7 @@ class AdbPairingWatchdogService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var watchJob: Job? = null
     private var paired = false
+    private var foregroundBusyState: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,6 +53,7 @@ class AdbPairingWatchdogService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        AdbPairingState.discoveredPort = null
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -105,6 +107,8 @@ class AdbPairingWatchdogService : Service() {
                         is WatchEvent.Ports -> {
                             backoffAttempt = 0
                             val port = event.ports.firstOrNull()
+                            // 第12轮：发现结果发布给页面读，页面不再自己跑 NSD 抢名额。
+                            AdbPairingState.discoveredPort = port
                             if (port != null && port != postedPort) {
                                 // 输码通知只由服务发（应用退后台也发得出来），端口变了同 id 覆盖重发。
                                 if (AdbPairingNotification.postCodeEntryNotification(this, port)) {
@@ -137,6 +141,9 @@ class AdbPairingWatchdogService : Service() {
     }
 
     private fun enterForeground(discoveryBusy: Boolean = false) {
+        // 同状态不重复挂：通知已改成会弹横幅/响铃，onCreate+onStartCommand 连挂两次会连弹两遍。
+        if (foregroundBusyState == discoveryBusy) return
+        foregroundBusyState = discoveryBusy
         val searching = AdbPairingNotification.buildSearchingNotification(this, discoveryBusy)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(
