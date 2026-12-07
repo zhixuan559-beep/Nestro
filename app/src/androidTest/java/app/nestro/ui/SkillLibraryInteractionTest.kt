@@ -65,6 +65,9 @@ class SkillLibraryInteractionTest {
             runCatching { composeRule.onNodeWithText("本地技能库").assertIsDisplayed() }.isSuccess
         }
         composeRule.onNodeWithText("本地技能库").assertIsDisplayed()
+        // 第十一轮第 11 项：首开技能库就有开源模板默认技能，带来源标注、开箱可用。
+        composeRule.onNodeWithText("小红书笔记").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("来源：改写自 langgptai/wonderful-prompts（MIT License）").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithText("＋ 创建技能").performScrollTo().performClick()
         composeRule.onNodeWithText("技能名称").performTextInput("交互测试技能")
@@ -72,14 +75,14 @@ class SkillLibraryInteractionTest {
         composeRule.onNodeWithText("保存").performClick()
         composeRule.onNodeWithText("交互测试技能").performScrollTo().assertIsDisplayed()
 
-        // 技能库页每个已启用技能各带一个“停用”按钮（内置技能＋新建技能共 4 个），不能直接按文本点。
+        // 技能库页每个已启用技能各带一个“停用”按钮（内置技能＋新建技能共 13 个），不能直接按文本点。
         // 新建技能是唯一带“删除”按钮的卡片（内置技能无删除，NestroApp.kt 技能卡内同一 Row），
         // 用同级“删除”锚定新建技能卡内的“停用”按钮；先滚到可见再点（新建卡片在列表末尾）。
         composeRule.onNode(hasText("停用").and(hasAnySibling(hasText("删除")))).performScrollTo().performClick()
         composeRule.onNodeWithText("已停用").assertIsDisplayed()
-        // 重新启用后 4 张技能卡（3 个内置＋新建）都显示“已启用”，不能按文本断言唯一节点；
-        // 计 4 个即证明新建技能已回到启用态（若启用失败会只剩 3 个，且仍有“已停用”）。
+        // 重新启用后 13 张技能卡（12 个默认＋新建）都显示“已启用”，不能按文本断言唯一节点；
+        // 计 13 个即证明新建技能已回到启用态（若启用失败会只剩 12 个，且仍有“已停用”）。
         composeRule.onNodeWithText("启用").performClick()
-        composeRule.onAllNodesWithText("已启用").assertCountEquals(4)
+        composeRule.onAllNodesWithText("已启用").assertCountEquals(13)
     }
 }

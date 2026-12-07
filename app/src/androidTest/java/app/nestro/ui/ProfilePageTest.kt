@@ -40,17 +40,20 @@ class ProfilePageTest {
         openMainProfile()
         // 单 Agent 行都在：形象组、模型组、工作方式组。
         composeRule.onNodeWithText("形象", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("头像", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("吉祥物形象", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("吉祥物大小", substring = false).performScrollTo().assertIsDisplayed()
+        // 第十一轮第 6 项：头像/吉祥物形象/吉祥物大小三行合并为一个入口。
+        composeRule.onNodeWithText("头像与吉祥物", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("头像", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("吉祥物形象", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("吉祥物大小", substring = false).assertCountEquals(0)
         composeRule.onNodeWithText("该 Agent 的模型", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Temperature", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("最大输出 Token", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("角色与工作要求", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("简介", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("分组", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("挂载技能", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("启用", substring = false).performScrollTo().assertIsDisplayed()
+        // 第十一轮第 7 项：主助手没有分组/启用语义，假功能行撤下。
+        composeRule.onAllNodesWithText("分组", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("启用", substring = false).assertCountEquals(0)
         // 唯一全局入口行。
         composeRule.onAllNodesWithText("设置", substring = false).assertCountEquals(1)
         composeRule.onNodeWithText("设置", substring = false).performScrollTo().assertIsDisplayed()
@@ -137,16 +140,22 @@ class ProfilePageTest {
             composeRule.onAllNodesWithText(agentName, substring = false)
                 .fetchSemanticsNodes().isNotEmpty()
         }
-        composeRule.onNodeWithText("头像", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("吉祥物形象", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("吉祥物大小", substring = false).performScrollTo().assertIsDisplayed()
+        // 第十一轮第 6 项：头像/吉祥物形象/吉祥物大小三行合并为一个入口。
+        composeRule.onNodeWithText("头像与吉祥物", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("头像", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("吉祥物形象", substring = false).assertCountEquals(0)
+        composeRule.onAllNodesWithText("吉祥物大小", substring = false).assertCountEquals(0)
         composeRule.onNodeWithText("该 Agent 的模型", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("分组", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("挂载技能", substring = false).performScrollTo().assertIsDisplayed()
-        // 把它的吉祥物大小改成「大」。
-        composeRule.onNodeWithText("吉祥物大小", substring = false).performScrollTo().performClick()
-        composeRule.onNodeWithText("大", substring = false).performClick()
+        composeRule.onNodeWithText("启用", substring = false).performScrollTo().assertIsDisplayed()
+        // 点合并入口，同页把大小改成「大」，形象选项也在同一弹窗里。
+        composeRule.onNodeWithText("头像与吉祥物", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("卡皮巴拉", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("大", substring = false).performScrollTo().performClick()
+        composeRule.onNodeWithText("完成", substring = false).performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("大", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("卡皮巴拉 · 大", substring = false).performScrollTo().assertIsDisplayed()
         // 回主界面进主助手资料页：主助手大小仍是默认「中」，per-agent 隔离成立。
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.onBackPressedDispatcher.onBackPressed()
@@ -155,8 +164,8 @@ class ProfilePageTest {
             composeRule.onAllNodesWithContentDescription("打开资料页").fetchSemanticsNodes().isNotEmpty()
         }
         openMainProfile()
-        composeRule.onNodeWithText("吉祥物大小", substring = false).performScrollTo().assertIsDisplayed()
-        composeRule.onAllNodesWithText("大", substring = false).assertCountEquals(0)
+        composeRule.onNodeWithText("头像与吉祥物", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onAllNodesWithText("卡皮巴拉 · 大", substring = false).assertCountEquals(0)
     }
 
     @Test

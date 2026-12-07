@@ -37,4 +37,26 @@ class ChatReplyInternalLabelGuardTest {
         composeRule.onAllNodesWithText("TOOL").assertCountEquals(0)
         composeRule.onNodeWithText("你好呀，今天天气不错。").assertIsDisplayed()
     }
+
+    /**
+     * 第十一轮第 10 项：机械词与 Markdown 星号不许进气泡——
+     * 「信号信号」清洗掉，**粗体**渲染成粗体而不是裸星号。
+     */
+    @Test(timeout = 120_000)
+    fun chatReplyAreaNeverShowsMechanicalWordsOrRawMarkdown() {
+        val leaked = "信号信号\n我能**写东西**、查资料。"
+        val finalization = ChatResponseFinalizer.build(
+            result = Result.success(leaked),
+            partialAnswer = "",
+            stopRequested = false,
+            previousAssistant = null,
+            requestHistory = emptyList(),
+            assistantId = "xiao-xuan"
+        )
+        assertEquals("我能**写东西**、查资料。", finalization.finalText)
+        composeRule.setContent { MessageBubble(finalization.completedHistory.last()) }
+        composeRule.onAllNodesWithText("信号", substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("**", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithText("我能写东西、查资料。").assertIsDisplayed()
+    }
 }
