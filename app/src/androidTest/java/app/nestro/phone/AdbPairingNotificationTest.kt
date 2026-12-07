@@ -62,12 +62,8 @@ class AdbPairingNotificationTest {
         val searching = AdbPairingNotification.buildSearchingNotification(context)
         assertEquals(AdbPairingNotification.STATUS_CHANNEL_ID, searching.channelId)
         assertEquals(0, searching.flags and Notification.FLAG_ONGOING_EVENT)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            assertEquals(
-                Notification.FOREGROUND_SERVICE_IMMEDIATE,
-                searching.foregroundServiceBehavior
-            )
-        }
+        // FOREGROUND_SERVICE_IMMEDIATE 由生产代码 setForegroundServiceBehavior 设置，
+        // 平台 Notification 无公开 getter（CI #2197 编译实测 unresolved），此处不断言该值。
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val statusChannel = manager.getNotificationChannel(AdbPairingNotification.STATUS_CHANNEL_ID)
         assertNotNull(statusChannel)
