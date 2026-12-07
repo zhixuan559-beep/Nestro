@@ -3,8 +3,10 @@ package app.nestro.ui
 import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
+import android.net.nsd.NsdManager
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -12,9 +14,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import app.nestro.phone.AdbPairingNotification
+import app.nestro.phone.AdbPairingState
 import app.nestro.phone.AdbPairingWatchdogService
 import app.nestro.phone.PairingDeviceState
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -59,6 +63,8 @@ class AdbPairingWatchdogServiceTest {
         // stop 是异步的：等服务真停了再放行下一用例，不许带着半死服务进下一轮 start
         // （CI #2180：上一轮服务未停净又 startForegroundService，义务未满足崩进程）。
         waitUntil("看门服务应已停止") { !AdbPairingWatchdogService.isRunning }
+        AdbPairingState.paired = false
+        AdbPairingState.discoveredPort = null
         AdbPairingNotification.cancelCodeEntry(context)
     }
 
@@ -194,6 +200,154 @@ class AdbPairingWatchdogServiceTest {
         composeRule.onNodeWithText("配对端口").performScrollTo()
         composeRule.onNodeWithText("六位配对码").performScrollTo()
         composeRule.onNodeWithText("配对并连接").performScrollTo()
+    }
+
+    /**
+     * 点「打开配对页」那一刻，即使看门服务早已因无线调试开启而启动、且 NSD 尚未发现端口，
+     * 也必须立刻发出高优 4101 输码通知（不被 enterForeground 幂等跳过吞掉）。
+     */
+    @Test(timeout = 120_000)
+    fun clickingOpenPairingPageImmediatelyPostsCodeEntryNotificationEvenWhenWatchdogRunning() {
+        grantNotificationsIfSupported()
+        AdbPairingWatchdogService.testDiscoveryStarter = { _, _ -> AutoCloseable { } }
+        var jumped = false
+        composeRule.setContent {
+            PhoneAgentPage(
+                context,
+                {},
+                detectState = {
+                    PairingDeviceState(
+                        developerOptionsEnabled = true,
+                        wirelessDebuggingEnabled = true,
+                        pairingPorts = emptyList(),
+                    )
+                },
+                openPairingPage = { jumped = true },
+                notificationsEnabledOverride = { true },
+            )
+        }
+        composeRule.waitForIdle()
+        waitUntil("进入第 3 步后看门服务应已在运行") { AdbPairingWatchdogService.isRunning }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        waitUntil("4100 前台保活通知应已挂上") {
+            manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_SEARCHING }
+        }
+        assertFalse(
+            "未点打开配对页且未发现端口前不应提前挂出 4101",
+            manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_ENTRY }
+        )
+
+        composeRule.onNodeWithText("打开配对页").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("点打开配对页后应触发跳转", jumped)
+        waitUntil("点打开配对页当刻必须立刻发出 4101 输码通知") {
+            manager.activeNotifications.any { status ->
+                status.id == AdbPairingNotification.NOTIFICATION_ID_ENTRY &&
+                    status.notification.actions?.any { it.remoteInputs?.isNotEmpty() == true } == true
+            }
+        }
+    }
+
+    /**
+     * NSD 上报 onError 后看门服务必须退避重启发现（不静默挂死），
+     * 且旧端口未 onServiceLost 时新端口追加也能更新 discoveredPort 与 4101。
+     */
+    @Test(timeout = 120_000)
+    fun watchdogRestartsDiscoveryAfterErrorAndTracksAppendedNewPort() {
+        grantNotificationsIfSupported()
+        val discoveryStarts = java.util.concurrent.atomic.AtomicInteger(0)
+        AdbPairingWatchdogService.testDiscoveryStarter = { onPorts, onError ->
+            val attempt = discoveryStarts.incrementAndGet()
+            if (attempt == 1) {
+                onError(NsdManager.FAILURE_MAX_LIMIT)
+            } else {
+                onPorts(listOf(23456))
+                onPorts(listOf(23456, 34567))
+            }
+            AutoCloseable { }
+        }
+
+        AdbPairingWatchdogService.start(context)
+
+        waitUntil("onError 后看门服务必须重启发现") { discoveryStarts.get() >= 2 }
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        waitUntil("重启发现后应发出 4101 输码通知") {
+            manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_ENTRY }
+        }
+        waitUntil("应更新为最新追加的新端口而非卡在 firstOrNull") {
+            AdbPairingState.discoveredPort == 34567
+        }
+        assertEquals(34567, AdbPairingState.discoveredPort)
+    }
+
+    /** P1：权限永久拒绝且 pairingPorts 为空时，「去开通知权限」按钮也必须渲染。 */
+    @Test(timeout = 120_000)
+    fun notificationPermissionButtonRenderedWhenDeniedAndPairingPortsEmpty() {
+        composeRule.setContent {
+            PhoneAgentPage(
+                context,
+                {},
+                detectState = {
+                    PairingDeviceState(
+                        developerOptionsEnabled = true,
+                        wirelessDebuggingEnabled = true,
+                        pairingPorts = emptyList(),
+                    )
+                },
+                notificationsEnabledOverride = { false },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("打开配对页").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("去开通知权限").performScrollTo().assertIsDisplayed()
+    }
+
+    /** P1：配对通知渠道被降级/关闭时，UI 必须渲染跳渠道设置按钮。 */
+    @Test(timeout = 120_000)
+    fun channelSettingsButtonRenderedWhenChannelDegraded() {
+        composeRule.setContent {
+            PhoneAgentPage(
+                context,
+                {},
+                detectState = {
+                    PairingDeviceState(
+                        developerOptionsEnabled = true,
+                        wirelessDebuggingEnabled = true,
+                        pairingPorts = emptyList(),
+                    )
+                },
+                notificationsEnabledOverride = { true },
+                channelDegradedOverride = { true },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("去开配对通知渠道").performScrollTo().assertIsDisplayed()
+    }
+
+    /** P1：手动输码端口框在已有发现端口时依然常驻可改，且预填发现到的端口。 */
+    @Test(timeout = 120_000)
+    fun manualPortFieldRemainsVisibleAndPrefilledWhenPortDiscovered() {
+        composeRule.setContent {
+            PhoneAgentPage(
+                context,
+                {},
+                detectState = {
+                    PairingDeviceState(
+                        developerOptionsEnabled = true,
+                        wirelessDebuggingEnabled = true,
+                        pairingPorts = listOf(23456),
+                    )
+                },
+                notificationsEnabledOverride = { true },
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("通知没看到？在这里手动输码")
+            .performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("配对端口").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("23456").performScrollTo().assertIsDisplayed()
     }
 
     /** 第12轮：版本号规则——本轮 1.1，关于页显示当前版本号。 */
