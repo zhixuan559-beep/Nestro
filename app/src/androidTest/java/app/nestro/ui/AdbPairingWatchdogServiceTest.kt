@@ -55,6 +55,9 @@ class AdbPairingWatchdogServiceTest {
     fun tearDown() {
         AdbPairingWatchdogService.testDiscoveryStarter = null
         AdbPairingWatchdogService.stop(context)
+        // stop 是异步的：等服务真停了再放行下一用例，不许带着半死服务进下一轮 start
+        // （CI #2180：上一轮服务未停净又 startForegroundService，义务未满足崩进程）。
+        waitUntil("看门服务应已停止") { !AdbPairingWatchdogService.isRunning }
         AdbPairingNotification.cancelCodeEntry(context)
     }
 
@@ -134,6 +137,12 @@ class AdbPairingWatchdogServiceTest {
         composeRule.waitForIdle()
         assertTrue("授权后应跳转", jumped)
         waitUntil("授权后看门服务应已启动") { AdbPairingWatchdogService.isRunning }
+        // 等「正在等配对页」前台通知真挂上（startForeground 已执行）再结束用例，
+        // 不许在 FGS 义务未满足时就进 tearDown stop。
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        waitUntil("看门服务前台通知应已挂上") {
+            manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_SEARCHING }
+        }
     }
 
     private fun waitUntil(message: String, condition: () -> Boolean) {
