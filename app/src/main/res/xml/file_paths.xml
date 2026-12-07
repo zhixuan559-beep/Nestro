@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="artifacts" path="artifacts/" />
+    <files-path name="media_editor" path="media-editor/" />
+    <files-path name="generated" path="generated/" />
+    <cache-path name="shared_cache" path="." />
+</paths>
