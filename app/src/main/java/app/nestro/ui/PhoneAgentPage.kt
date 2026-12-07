@@ -14,6 +14,9 @@ import app.nestro.phone.PairingStep
 import app.nestro.phone.StepTimeoutException
 import app.nestro.phone.openDeveloperOptions
 import app.nestro.phone.resolvePairingProgress
+import app.nestro.phone.virtualdisplay.mika.ConnectFailureReason
+import app.nestro.phone.virtualdisplay.mika.ConnectStage
+import app.nestro.phone.virtualdisplay.mika.MikaVirtualDisplayController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,8 +39,6 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -103,6 +104,7 @@ internal fun PhoneAgentPage(
     notificationsEnabledOverride: (() -> Boolean)? = null,
     channelDegradedOverride: (() -> Boolean)? = null,
     onReconnectRetry: (suspend () -> Unit)? = null,
+    onReconnectRetryWithPort: (suspend (Int?) -> Unit)? = null,
 ) {
     val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -119,6 +121,8 @@ internal fun PhoneAgentPage(
     var manualPort by remember { mutableStateOf("") }
     var manualPortEdited by remember { mutableStateOf(false) }
     var manualEntryExpanded by remember { mutableStateOf(false) }
+    var manualConnectPort by remember { mutableStateOf("") }
+    var manualConnectExpanded by remember { mutableStateOf(false) }
     var notificationTick by remember { mutableStateOf(0) }
     var virtualSession by remember { mutableStateOf(displayController.currentSession()) }
     var message by remember { mutableStateOf("") }
@@ -161,13 +165,24 @@ internal fun PhoneAgentPage(
         }
     }
 
+    val portDiscoveryFailed = pairingSnapshot.failedStage == ConnectStage.DISCOVER_PORT.id ||
+        pairingSnapshot.failureReason in setOf(
+            ConnectFailureReason.PORT_NOT_FOUND.name,
+            ConnectFailureReason.NSD_DISCOVERY_ERROR.name,
+            ConnectFailureReason.TCP_CONNECT_FAILED.name,
+        )
+    LaunchedEffect(portDiscoveryFailed) {
+        if (portDiscoveryFailed) manualConnectExpanded = true
+    }
+
     // 助手在：虚拟屏没建好就自动建好，授权过期就自动续一次；都不问用户。
-    // 已配对但助手断连且尚无失败记录时：进页自动无感重连一次（不重输码）；若刚失败过则留给用户点「连接重试」。
+    // 已配对但助手断连且尚无失败记录时：进页自动无感重连一次（内部多策略重试，不重输码）；若刚失败过则留给用户点「连接重试」或填连接端口。
     LaunchedEffect(helperBinder, pairingSnapshot.inProgress, isPaired) {
         if (helperBinder == null) {
-            if (isPaired && !pairingSnapshot.inProgress && pairingSnapshot.lastError == null && !silentReconnectTried) {
+            val hasTestRetryHook = onReconnectRetry != null || onReconnectRetryWithPort != null
+            if (!hasTestRetryHook && isPaired && !pairingSnapshot.inProgress && pairingSnapshot.lastError == null && !silentReconnectTried) {
                 silentReconnectTried = true
-                runCatching { displayController.connectAndActivate() }
+                runCatching { displayController.connectAndActivateWithRetry() }
             }
             return@LaunchedEffect
         }
@@ -269,32 +284,51 @@ internal fun PhoneAgentPage(
         ready -> "已就绪，可以直接派活"
         helperConnected -> "助手已连上，正在准备虚拟屏…"
         isPaired && pairingSnapshot.inProgress ->
-            pairingSnapshot.stageMessage.ifBlank { "已配对，正在连接助手…" }
+            if (pairingSnapshot.attempt > 0 && pairingSnapshot.maxAttempts > 0) {
+                "已配对，正在重连助手（第 ${pairingSnapshot.attempt}/${pairingSnapshot.maxAttempts} 次）…"
+            } else {
+                "已配对，正在连接无线调试助手…"
+            }
         isPaired -> "已配对，助手尚未连接"
         pairingSnapshot.inProgress ->
             pairingSnapshot.stageMessage.ifBlank { "正在配对…" }
         else -> "还没配对——点一下授权，跟着引导输一次配对码就能用"
     }
-    val statusDetailMessage = message.ifBlank { pairingSnapshot.lastError.orEmpty() }
+    val statusDetailMessage = when {
+        ready -> if (message == "已就绪，可以直接派活") message else ""
+        pairingSnapshot.inProgress -> pairingSnapshot.stageMessage
+        else -> pairingSnapshot.lastError?.takeIf { it.isNotBlank() } ?: message
+    }
 
-    fun retryConnection() {
+    fun retryConnection(connectPort: Int? = null) {
         if (busy || pairingSnapshot.inProgress) return
+        silentReconnectTried = true
         busy = true
-        message = "正在重连无线调试助手…"
+        message = ""
         scope.launch {
-            val failure = runCatching {
-                if (onReconnectRetry != null) {
-                    onReconnectRetry()
-                } else {
-                    virtualSession = displayController.connectAndActivate()
-                }
-            }.exceptionOrNull()
-            busy = false
-            message = if (failure == null) {
-                "已就绪，可以直接派活"
+            var hookFailure: Throwable? = null
+            var connectResult: MikaVirtualDisplayController.ControllerConnectResult? = null
+            if (onReconnectRetryWithPort != null) {
+                hookFailure = runCatching { onReconnectRetryWithPort(connectPort) }.exceptionOrNull()
+            } else if (connectPort == null && onReconnectRetry != null) {
+                hookFailure = runCatching { onReconnectRetry() }.exceptionOrNull()
             } else {
-                AdbPairingState.snapshot.value.lastError
-                    ?: "连接没成功，确认「无线调试」开着后再点「连接重试」"
+                val result = displayController.connectAndActivateWithRetry(manualPort = connectPort)
+                connectResult = result
+                if (result is MikaVirtualDisplayController.ControllerConnectResult.Connected) {
+                    virtualSession = result.session
+                }
+            }
+            busy = false
+            val latestSnapshot = AdbPairingState.snapshot.value
+            message = when {
+                hookFailure == null && (connectResult == null || connectResult is MikaVirtualDisplayController.ControllerConnectResult.Connected) ->
+                    "已就绪，可以直接派活"
+                connectResult is MikaVirtualDisplayController.ControllerConnectResult.Failed ->
+                    connectResult.failure.toUserMessage()
+                else ->
+                    latestSnapshot.lastError?.takeIf { it.isNotBlank() }
+                        ?: "连接没成功，确认「无线调试」开着后再点「连接重试」"
             }
         }
     }
@@ -327,23 +361,25 @@ internal fun PhoneAgentPage(
                 return@launch
             }
             AdbPairingState.markPaired(context, port)
+            silentReconnectTried = true
             AdbPairingNotification.cancelCodeEntry(context)
             AdbPairingWatchdogService.stop(context)
-            val connectFailure = runCatching {
-                virtualSession = displayController.connectAndActivate()
-            }.exceptionOrNull()
+            val connectResult = displayController.connectAndActivateWithRetry()
             busy = false
             pairingCode = ""
-            if (connectFailure == null) {
-                message = "已就绪，可以直接派活"
-                rePairing = false
-                delay(900)
-                onBack()
-            } else {
-                // 配对已成功但连接失败：保留已配对状态并切回连接重试卡片，不要求重输码。
-                rePairing = false
-                message = AdbPairingState.snapshot.value.lastError
-                    ?: "已配对，但助手没连上：点「连接重试」就行，不用再输码。"
+            when (connectResult) {
+                is MikaVirtualDisplayController.ControllerConnectResult.Connected -> {
+                    virtualSession = connectResult.session
+                    message = "已就绪，可以直接派活"
+                    rePairing = false
+                    delay(900)
+                    onBack()
+                }
+                is MikaVirtualDisplayController.ControllerConnectResult.Failed -> {
+                    // 配对已成功但连接失败：保留已配对状态并切回连接重试卡片，不要求重输码。
+                    rePairing = false
+                    message = connectResult.failure.toUserMessage()
+                }
             }
         }
     }
@@ -365,25 +401,75 @@ internal fun PhoneAgentPage(
             }
         }
         if (showReconnectCard) {
+            val trimmedConnectPort = manualConnectPort.trim()
+            val parsedConnectPort = trimmedConnectPort.toIntOrNull()?.takeIf { it in 1..65535 }
+            val connectPortInvalid = trimmedConnectPort.isNotEmpty() && parsedConnectPort == null
+            val retryInProgress = busy || pairingSnapshot.inProgress
+            val retryButtonLabel = when {
+                pairingSnapshot.inProgress && pairingSnapshot.attempt > 0 && pairingSnapshot.maxAttempts > 0 ->
+                    "正在第 ${pairingSnapshot.attempt}/${pairingSnapshot.maxAttempts} 次重连…"
+                retryInProgress -> "正在连接…"
+                else -> "连接重试"
+            }
             Surface(color = Card, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("连接无线调试助手", color = Ink, style = NestroTypeScale.rowTitle)
                     Text(
-                        "已完成配对，不用再输配对码；确认「无线调试」开着后点下面重试连接。",
+                        "已完成配对，不用再输配对码；点一次「连接重试」会自动重新找端口、换本机地址并重试连接。",
                         color = Muted,
                         style = NestroTypeScale.secondary,
                     )
                     Button(
                         onClick = { retryConnection() },
-                        enabled = !busy && !pairingSnapshot.inProgress,
+                        enabled = !retryInProgress,
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg),
-                    ) { Text(if (busy || pairingSnapshot.inProgress) "正在连接…" else "连接重试") }
+                    ) { Text(retryButtonLabel) }
+                    TextButton(
+                        onClick = { manualConnectExpanded = !manualConnectExpanded },
+                        enabled = !retryInProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            if (manualConnectExpanded) "收起手动连接端口" else "发现不到端口？手动填连接端口",
+                            color = Muted,
+                        )
+                    }
+                    if (manualConnectExpanded) {
+                        Text(
+                            "去系统设置 › 开发者选项 › 无线调试页面查看「IP 地址和端口」（不是配对弹窗里的端口），把冒号后面的数字填在下面：",
+                            color = Muted,
+                            style = NestroTypeScale.secondary,
+                        )
+                        OutlinedTextField(
+                            value = manualConnectPort,
+                            onValueChange = { manualConnectPort = it.filter(Char::isDigit).take(5) },
+                            label = { Text("连接端口") },
+                            placeholder = { Text("1-65535，例如 38901") },
+                            singleLine = true,
+                            isError = connectPortInvalid,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (connectPortInvalid) {
+                            Text(
+                                "连接端口必须是 1 到 65535 之间的数字",
+                                color = Ink,
+                                style = NestroTypeScale.secondary,
+                            )
+                        }
+                        Button(
+                            onClick = { retryConnection(connectPort = parsedConnectPort) },
+                            enabled = !retryInProgress && parsedConnectPort != null,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg),
+                        ) { Text("用此端口连接") }
+                    }
                     TextButton(
                         onClick = {
                             rePairing = true
                             message = ""
                         },
+                        enabled = !retryInProgress,
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("重新配对", color = Muted) }
                 }
@@ -529,7 +615,7 @@ internal fun PhoneAgentPage(
 internal suspend fun detectPairingDeviceState(
     context: Context,
     displayController: app.nestro.phone.virtualdisplay.mika.MikaVirtualDisplayController,
-): PairingDeviceState = coroutineScope {
+): PairingDeviceState {
     val resolver = context.contentResolver
     val devOptionsEnabled = runCatching {
         Settings.Global.getInt(resolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
@@ -537,24 +623,23 @@ internal suspend fun detectPairingDeviceState(
     val wirelessDebugEnabled = runCatching {
         Settings.Global.getInt(resolver, "adb_wifi_enabled", 0) == 1
     }.getOrDefault(false)
-    // 第12轮命门：看门服务守着时页面绝不再跑 NSD——旧实现页面每 5 秒并发两路
-    // findPorts，与看门长驻发现抢 NSD 名额/解析锁，用户在设置页时页面协程仍在
-    // 后台跑，发现被挤失败、输码通知发不出来。看门在跑就只读它发布的端口。
+    // 第12/14轮命门：看门服务守着时页面绝不再跑 NSD；未跑看门时也顺序查两路，
+    // 不在同一 NsdManager 上同时并发两个 discoverServices，避免撞 FAILURE_MAX_LIMIT 或解析锁抢占。
     val watchdogRunning = AdbPairingWatchdogService.isRunning
-    val pairingPortsDeferred = async {
-        if (watchdogRunning) listOfNotNull(AdbPairingState.discoveredPort)
-        else runCatching { displayController.findPairingPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
+    val pairingPorts = if (watchdogRunning) {
+        listOfNotNull(AdbPairingState.discoveredPort)
+    } else {
+        runCatching { displayController.findPairingPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
     }
-    val connectPortsDeferred = async {
-        if (watchdogRunning) emptyList()
-        else runCatching { displayController.findConnectionPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
+    val connectPorts = if (watchdogRunning) {
+        emptyList()
+    } else {
+        runCatching { displayController.findConnectionPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
     }
-    val pairingPorts = pairingPortsDeferred.await()
-    val connectPorts = connectPortsDeferred.await()
     val adbReachable = connectPorts.any { port ->
         runCatching { displayController.probeAdbConnect(port) }.getOrDefault(false)
     }
-    PairingDeviceState(
+    return PairingDeviceState(
         developerOptionsEnabled = devOptionsEnabled,
         wirelessDebuggingEnabled = wirelessDebugEnabled,
         pairingPorts = pairingPorts,
@@ -565,4 +650,4 @@ internal suspend fun detectPairingDeviceState(
     )
 }
 
-private const val DETECT_TIMEOUT_MS = 2_500L
+private const val DETECT_TIMEOUT_MS = 1_800L

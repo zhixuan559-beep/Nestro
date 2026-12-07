@@ -1658,7 +1658,7 @@ fun NestroApp(initialPage: String = "home") {
                 !snap.inProgress &&
                 snap.lastError == null
             ) {
-                runCatching { virtualDisplayController.connectAndActivate() }
+                runCatching { virtualDisplayController.connectAndActivateWithRetry() }
             }
         }
     }
@@ -2904,14 +2904,26 @@ fun NestroApp(initialPage: String = "home") {
                         val bannerTitle = when (phoneAgentBannerState) {
                             PhoneAgentBannerState.MISSING_PAIRING -> "首次使用请先配对无线调试助手"
                             PhoneAgentBannerState.PAIRED_DISCONNECTED ->
-                                if (pairingSnapshot.inProgress) "已配对，正在连接无线调试助手…" else "已配对，无线调试助手未连接"
+                                if (pairingSnapshot.inProgress) {
+                                    if (pairingSnapshot.attempt > 0 && pairingSnapshot.maxAttempts > 0) {
+                                        "已配对，正在重连助手（第 ${pairingSnapshot.attempt}/${pairingSnapshot.maxAttempts} 次）…"
+                                    } else {
+                                        "已配对，正在连接无线调试助手…"
+                                    }
+                                } else {
+                                    "已配对，无线调试助手未连接"
+                                }
                             PhoneAgentBannerState.MISSING_ENVIRONMENT -> "虚拟屏未建立，点此前往 Phone Agent 页"
                             PhoneAgentBannerState.HIDDEN -> ""
                         }
                         val bannerSubtitle = when (phoneAgentBannerState) {
                             PhoneAgentBannerState.MISSING_PAIRING -> "点一下授权，跟着引导输一次配对码就能用"
                             PhoneAgentBannerState.PAIRED_DISCONNECTED ->
-                                pairingSnapshot.lastError ?: "不用再输配对码，点「连接重试」或去手机控制页重连"
+                                if (pairingSnapshot.inProgress) {
+                                    pairingSnapshot.stageMessage.ifBlank { "正在自动重连，请稍候…" }
+                                } else {
+                                    pairingSnapshot.lastError ?: "不用再输配对码，点「连接重试」或去手机控制页重连"
+                                }
                             PhoneAgentBannerState.MISSING_ENVIRONMENT -> "回手机控制页看一眼，虚拟屏会自动建好"
                             PhoneAgentBannerState.HIDDEN -> ""
                         }
@@ -2945,7 +2957,7 @@ fun NestroApp(initialPage: String = "home") {
                                             !pairingSnapshot.inProgress
                                         ) {
                                             scope.launch {
-                                                runCatching { virtualDisplayController.connectAndActivate() }
+                                                runCatching { virtualDisplayController.connectAndActivateWithRetry() }
                                             }
                                         } else {
                                             page = "phone-agent"
