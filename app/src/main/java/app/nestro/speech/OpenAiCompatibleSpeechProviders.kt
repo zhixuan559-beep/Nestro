@@ -45,7 +45,7 @@ class OpenAiCompatibleSpeechOutputProvider(
             setRequestProperty("Accept", "audio/mpeg, audio/*")
         }
         try {
-            val payload = OpenAiSpeechPayload.build(config.outputModel, text, config.voice)
+            val payload = OpenAiSpeechPayload.build(config.outputModel, text, config.voice, config.presetId)
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
             val status = connection.responseCode
             if (status !in 200..299) {
@@ -75,10 +75,18 @@ internal object OpenAiSpeechPayload {
 
     fun responseFormat(model: String): String = if (isOrpheus(model)) "wav" else "mp3"
 
-    fun build(model: String, input: String, voice: String?): String = JSONObject()
+    fun resolveVoice(voice: String?, presetId: String = ""): String {
+        val clean = voice?.trim()?.ifBlank { null }
+        if (clean != null) return clean
+        val presetDefault = presetId.takeIf { it.isNotBlank() }
+            ?.let { SpeechProviderPresetCatalog.byId(it)?.voice }
+        return presetDefault ?: "alloy"
+    }
+
+    fun build(model: String, input: String, voice: String?, presetId: String = ""): String = JSONObject()
         .put("model", model)
         .put("input", input)
-        .put("voice", voice ?: "alloy")
+        .put("voice", resolveVoice(voice, presetId))
         .put("response_format", responseFormat(model))
         .toString()
 

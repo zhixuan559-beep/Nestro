@@ -262,6 +262,30 @@ class DashscopeSpeechInputProvider(
     }
 }
 
+/** 百炼原生 TTS 请求拼装（纯函数，可单测）。 */
+internal object DashscopeSpeechPayload {
+    const val MAX_TTS_CHARACTERS = 600
+    const val DEFAULT_VOICE = "Cherry"
+
+    fun resolveVoice(config: SpeechProviderConfig): String =
+        config.voice?.trim()?.ifBlank { null } ?: DEFAULT_VOICE
+
+    fun buildTtsBody(text: String, config: SpeechProviderConfig): String {
+        val normalized = SpeechTextPolicy.normalize(text)
+            ?: throw IllegalArgumentException("朗读文本为空或超过 4000 字符")
+        require(normalized.length <= MAX_TTS_CHARACTERS) { "这段文字太长了，百炼语音一次最多读 600 字，请分段再试" }
+        return JSONObject()
+            .put("model", config.outputModel)
+            .put(
+                "input",
+                JSONObject()
+                    .put("text", normalized)
+                    .put("voice", resolveVoice(config))
+            )
+            .toString()
+    }
+}
+
 /**
  * 百炼原生 TTS（qwen3-tts-flash）：一次请求拿音频链接，再下载成品。
  * 文本一次最多 600 字符（官方上限），超了只说人话、不替用户切分；
@@ -274,20 +298,9 @@ class DashscopeSpeechOutputProvider(
     override suspend fun synthesize(text: String, config: SpeechProviderConfig): SpeechAudio =
         withContext(Dispatchers.IO) {
             config.validateForRemoteProvider()
-            val normalized = SpeechTextPolicy.normalize(text)
-                ?: throw IllegalArgumentException("朗读文本为空或超过 4000 字符")
-            require(normalized.length <= MAX_TTS_CHARACTERS) { "这段文字太长了，百炼语音一次最多读 600 字，请分段再试" }
             val base = config.baseUrl.trim().trimEnd('/')
             require(base.startsWith("https://", ignoreCase = true)) { "语音服务地址必须使用 HTTPS" }
-            val body = JSONObject()
-                .put("model", config.outputModel)
-                .put(
-                    "input",
-                    JSONObject()
-                        .put("text", normalized)
-                        .put("voice", config.voice ?: "Cherry")
-                )
-                .toString()
+            val body = DashscopeSpeechPayload.buildTtsBody(text, config)
             val headers = mapOf("Authorization" to "Bearer ${config.apiKey}")
             val json = submitDashscopeSpeechTask(
                 transport,
@@ -304,8 +317,4 @@ class DashscopeSpeechOutputProvider(
             runCatching { transport.downloadAudio(audioUrl, emptyMap()) }
                 .getOrElse { throw humanizeSpeechTransportError(it) }
         }
-
-    private companion object {
-        const val MAX_TTS_CHARACTERS = 600
-    }
 }

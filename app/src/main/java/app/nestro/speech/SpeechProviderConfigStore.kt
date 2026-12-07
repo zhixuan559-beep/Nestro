@@ -40,11 +40,12 @@ class SpeechProviderConfigStore(context: Context) {
         deleteKey(slotMetadataKey(kind))
     }
 
-    /**
-     * 第八轮第 2 项：识别/合成取配置的统一入口——分槽优先，旧单份配置兜底。
-     * 实时通话不走这里，仍用 read()（实时模型只在旧单份配置里）。
-     */
+    /** 第八轮第 2 项：识别/合成取配置的统一入口——分槽优先，旧单份配置兜底。 */
     fun readFor(kind: SpeechPresetKind): SpeechProviderConfig? = readSlot(kind) ?: read()
+
+    fun inspectSlot(kind: SpeechPresetKind): SpeechSlotDiagnostic = inspectKey(slotMetadataKey(kind))
+
+    fun inspectLegacy(): SpeechSlotDiagnostic = inspectKey(METADATA_KEY)
 
     private fun slotMetadataKey(kind: SpeechPresetKind): String = when (kind) {
         SpeechPresetKind.ASR -> METADATA_KEY_ASR
@@ -56,44 +57,22 @@ class SpeechProviderConfigStore(context: Context) {
         val previousKeyId = readKeyIdFromKey(metadataKey)
         val nextKeyId = "speech-provider-${UUID.randomUUID()}"
         LocalVault.writeApiKey(appContext, nextKeyId, config.apiKey)
-        val metadata = JSONObject()
-            .put("providerId", config.providerId)
-            .put("presetId", config.presetId)
-            .put("keyId", nextKeyId)
-            .put("baseUrl", config.baseUrl.trim().trimEnd('/'))
-            .put("model", config.model.trim())
-            .put("inputModel", config.inputModel.trim())
-            .put("outputModel", config.outputModel.trim())
-            .put("voice", config.voice?.trim().orEmpty())
-        if (!preferences.edit().putString(metadataKey, metadata.toString()).commit()) {
+        val metadataJson = SpeechProviderConfigCodec.encodeMetadataJson(config, nextKeyId)
+        if (!preferences.edit().putString(metadataKey, metadataJson).commit()) {
             LocalVault.deleteApiKey(appContext, nextKeyId)
             error("语音服务配置保存失败")
         }
         previousKeyId?.takeIf { it != nextKeyId }?.let { LocalVault.deleteApiKey(appContext, it) }
     }
 
-    private fun readFromKey(metadataKey: String): SpeechProviderConfig? {
-        val raw = preferences.getString(metadataKey, null) ?: return null
-        val metadata = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        val providerId = metadata.optString("providerId")
-        if (!providerId.matches(Regex("[a-zA-Z0-9._-]{1,80}"))) return null
-        val keyId = metadata.optString("keyId").takeIf {
-            it.matches(Regex("[A-Za-z0-9_.-]{1,120}"))
-        } ?: "speech-provider-$providerId"
-        val apiKey = runCatching { LocalVault.readApiKey(appContext, keyId) }.getOrDefault("")
-        if (apiKey.isBlank()) return null
-        return runCatching {
-            SpeechProviderConfig(
-                providerId = providerId,
-                baseUrl = metadata.optString("baseUrl"),
-                apiKey = apiKey,
-                model = metadata.optString("model"),
-                voice = metadata.optString("voice").ifBlank { null },
-                inputModel = metadata.optString("inputModel").ifBlank { "whisper-1" },
-                outputModel = metadata.optString("outputModel").ifBlank { "gpt-4o-mini-tts" },
-                presetId = metadata.optString("presetId")
-            ).also { it.validateForRemoteProvider() }
-        }.getOrNull()
+    private fun readFromKey(metadataKey: String): SpeechProviderConfig? =
+        (inspectKey(metadataKey) as? SpeechSlotDiagnostic.Ready)?.config
+
+    private fun inspectKey(metadataKey: String): SpeechSlotDiagnostic {
+        val raw = preferences.getString(metadataKey, null) ?: return SpeechSlotDiagnostic.NotSet
+        return SpeechProviderConfigCodec.inspectMetadataJson(raw) { keyId ->
+            runCatching { LocalVault.readApiKey(appContext, keyId) }.getOrDefault("")
+        }
     }
 
     private fun deleteKey(metadataKey: String) {
@@ -105,19 +84,88 @@ class SpeechProviderConfigStore(context: Context) {
 
     private fun readKeyIdFromKey(metadataKey: String): String? {
         val raw = preferences.getString(metadataKey, null) ?: return null
-        return runCatching {
-            val metadata = JSONObject(raw)
-            metadata.optString("keyId").takeIf {
-                it.matches(Regex("[A-Za-z0-9_.-]{1,120}"))
-            } ?: metadata.optString("providerId")
-                .takeIf { it.matches(Regex("[a-zA-Z0-9._-]{1,80}")) }
-                ?.let { "speech-provider-$it" }
-        }.getOrNull()
+        return SpeechProviderConfigCodec.extractKeyId(raw)
     }
 
     private companion object {
         const val METADATA_KEY = "provider_metadata"
         const val METADATA_KEY_ASR = "provider_metadata_asr"
         const val METADATA_KEY_TTS = "provider_metadata_tts"
+    }
+}
+
+/**
+ * 语音配置元数据编解码与音色解析（纯函数，不依赖 Android Context，可直接 JVM 单测）。
+ * 存/读使用一致字段名（voice 存音色 ID），避免显示名与 ID 混淆或默认值冲掉已选值。
+ */
+internal object SpeechProviderConfigCodec {
+    fun encodeMetadataJson(config: SpeechProviderConfig, keyId: String): String =
+        JSONObject()
+            .put("providerId", config.providerId)
+            .put("presetId", config.presetId)
+            .put("keyId", keyId)
+            .put("baseUrl", config.baseUrl.trim().trimEnd('/'))
+            .put("model", config.model.trim())
+            .put("inputModel", config.inputModel.trim())
+            .put("outputModel", config.outputModel.trim())
+            .put("voice", config.voice?.trim().orEmpty())
+            .toString()
+
+    fun decodeMetadataJson(raw: String, apiKey: String): SpeechProviderConfig? =
+        (inspectMetadataJson(raw) { apiKey } as? SpeechSlotDiagnostic.Ready)?.config
+
+    fun extractKeyId(raw: String): String? = runCatching {
+        val metadata = JSONObject(raw)
+        metadata.optString("keyId").takeIf {
+            it.matches(Regex("[A-Za-z0-9_.-]{1,120}"))
+        } ?: metadata.optString("providerId")
+            .takeIf { it.matches(Regex("[a-zA-Z0-9._-]{1,80}")) }
+            ?.let { "speech-provider-$it" }
+    }.getOrNull()
+
+    fun resolveEffectiveVoice(config: SpeechProviderConfig): String? {
+        val clean = config.voice?.trim()?.ifBlank { null }
+        val preset = config.presetId.takeIf { it.isNotBlank() }?.let { SpeechProviderPresetCatalog.byId(it) }
+        return if (preset != null) preset.effectiveVoice(clean) else clean
+    }
+
+    fun inspectMetadataJson(raw: String, readApiKey: (keyId: String) -> String): SpeechSlotDiagnostic {
+        val metadata = runCatching { JSONObject(raw) }.getOrNull()
+            ?: return SpeechSlotDiagnostic.Invalid("语音配置格式损坏")
+        val providerId = metadata.optString("providerId")
+        if (!providerId.matches(Regex("[a-zA-Z0-9._-]{1,80}"))) {
+            return SpeechSlotDiagnostic.Invalid("语音服务商标识无效")
+        }
+        val presetId = metadata.optString("presetId").trim()
+        val preset = presetId.takeIf { it.isNotBlank() }?.let { SpeechProviderPresetCatalog.byId(it) }
+        val displayName = preset?.displayName ?: providerId
+        val keyId = metadata.optString("keyId").takeIf {
+            it.matches(Regex("[A-Za-z0-9_.-]{1,120}"))
+        } ?: "speech-provider-$providerId"
+        val apiKey = runCatching { readApiKey(keyId) }.getOrDefault("")
+        if (apiKey.isBlank()) {
+            return SpeechSlotDiagnostic.MissingKey(presetId = presetId, providerId = providerId, displayName = displayName)
+        }
+        val storedInputModel = metadata.optString("inputModel").trim()
+        val storedOutputModel = metadata.optString("outputModel").trim()
+        val resolvedInputModel = storedInputModel.ifBlank { preset?.model.orEmpty() }
+        val resolvedOutputModel = storedOutputModel.ifBlank { preset?.model.orEmpty() }
+        val storedVoice = metadata.optString("voice").trim().ifBlank { null }
+        val resolvedVoice = if (preset != null) preset.effectiveVoice(storedVoice) else storedVoice
+        return runCatching {
+            SpeechProviderConfig(
+                providerId = providerId,
+                baseUrl = metadata.optString("baseUrl"),
+                apiKey = apiKey,
+                model = metadata.optString("model"),
+                voice = resolvedVoice,
+                inputModel = resolvedInputModel,
+                outputModel = resolvedOutputModel,
+                presetId = presetId
+            ).also { it.validateForRemoteProvider() }
+        }.fold(
+            onSuccess = { SpeechSlotDiagnostic.Ready(it) },
+            onFailure = { SpeechSlotDiagnostic.Invalid(it.message ?: "语音服务配置无效") }
+        )
     }
 }

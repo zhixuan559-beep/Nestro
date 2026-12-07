@@ -85,15 +85,16 @@ class OpenAiRealtimeVoiceProvider(
                     webSocket.close(1000, "client closed")
                     return
                 }
+                val sessionObj = JSONObject()
+                    .put("modalities", org.json.JSONArray().put("text").put("audio"))
+                    .put("input_audio_format", "pcm16")
+                    .put("output_audio_format", "pcm16")
+                    .put("input_audio_transcription", JSONObject().put("model", config.inputModel))
+                    .put("turn_detection", JSONObject().put("type", "server_vad"))
+                config.voice?.trim()?.takeIf { it.isNotBlank() }?.let { sessionObj.put("voice", it) }
                 val sessionUpdate = JSONObject()
                     .put("type", "session.update")
-                    .put("session", JSONObject()
-                        .put("modalities", org.json.JSONArray().put("text").put("audio"))
-                        .put("voice", config.voice ?: "alloy")
-                        .put("input_audio_format", "pcm16")
-                        .put("output_audio_format", "pcm16")
-                        .put("input_audio_transcription", JSONObject().put("model", config.inputModel))
-                        .put("turn_detection", JSONObject().put("type", "server_vad")))
+                    .put("session", sessionObj)
                 if (!webSocket.send(sessionUpdate.toString())) {
                     listener.onError("实时语音会话初始化消息发送失败")
                 } else {

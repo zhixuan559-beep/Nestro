@@ -188,6 +188,34 @@ class DeepSeekSpeechInputProvider(
     }
 }
 
+/**
+ * DeepSeek 官方 TTS 请求拼装（纯函数，可直接 JVM 单测）：
+ * 已知目录映射 stella=女声（默认）、tide=男声。
+ */
+internal object DeepSeekSpeechPayload {
+    const val DEFAULT_VOICE_ID = "stella"
+
+    fun resolveVoice(config: SpeechProviderConfig): String {
+        val voice = config.voice?.trim().orEmpty().ifBlank { DEFAULT_VOICE_ID }
+        require(voice == "stella" || voice == "tide") {
+            "DeepSeek 音色只有 stella（女声）和 tide（男声）"
+        }
+        return voice
+    }
+
+    fun buildTtsBody(text: String, config: SpeechProviderConfig): String {
+        val normalized = SpeechTextPolicy.normalize(text)
+            ?: throw IllegalArgumentException("朗读文本为空或超过 4000 字符")
+        val voice = resolveVoice(config)
+        return JSONObject()
+            .put("text", normalized)
+            .put("voice_id", voice)
+            .put("format", "wav")
+            .put("filter_markdown", true)
+            .toString()
+    }
+}
+
 /** DeepSeek 官方 TTS：一次请求，响应体即 WAV 音频。 */
 class DeepSeekSpeechOutputProvider(
     override val providerId: String = "deepseek-native",
@@ -196,20 +224,9 @@ class DeepSeekSpeechOutputProvider(
     override suspend fun synthesize(text: String, config: SpeechProviderConfig): SpeechAudio =
         withContext(Dispatchers.IO) {
             config.validateForRemoteProvider()
-            val normalized = SpeechTextPolicy.normalize(text)
-                ?: throw IllegalArgumentException("朗读文本为空或超过 4000 字符")
-            val voice = config.voice?.trim().orEmpty().ifBlank { "stella" }
-            require(voice == "stella" || voice == "tide") {
-                "DeepSeek 音色只有 stella（女声）和 tide（男声）"
-            }
             val base = config.baseUrl.trim().trimEnd('/')
             require(base.startsWith("https://", ignoreCase = true)) { "语音服务地址必须使用 HTTPS" }
-            val body = JSONObject()
-                .put("text", normalized)
-                .put("voice_id", voice)
-                .put("format", "wav")
-                .put("filter_markdown", true)
-                .toString()
+            val body = DeepSeekSpeechPayload.buildTtsBody(text, config)
             val response = runCatching {
                 transport.postJsonForAudio(
                     url = "$base/v1/tools/tts",

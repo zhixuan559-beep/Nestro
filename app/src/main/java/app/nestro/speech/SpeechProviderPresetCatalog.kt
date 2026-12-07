@@ -48,11 +48,15 @@ data class SpeechProviderPreset(
     val voices: List<SpeechVoiceOption> = emptyList()
 ) {
     /** 当前选中音色（已存值优先，须在清单内；否则回落预置默认）。纯函数，可单测。 */
-    fun effectiveVoice(savedVoice: String?): String? =
-        savedVoice?.takeIf { saved -> voices.any { it.id == saved } } ?: voice
+    fun effectiveVoice(savedVoice: String?): String? {
+        val clean = savedVoice?.trim()?.ifBlank { null }
+        return clean?.takeIf { saved -> voices.any { it.id == saved } } ?: voice
+    }
 
-    fun voiceLabel(voiceId: String?): String? =
-        voices.firstOrNull { it.id == voiceId }?.label ?: voiceId
+    fun voiceLabel(voiceId: String?): String? {
+        val clean = voiceId?.trim()?.ifBlank { null }
+        return voices.firstOrNull { it.id == clean }?.label ?: clean
+    }
 }
 
 object SpeechProviderPresetCatalog {
