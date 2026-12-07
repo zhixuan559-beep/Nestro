@@ -45,4 +45,17 @@ class PhoneAgentBannerTest {
             resolvePhoneAgentBanner(page = "home", helperConnected = true, environmentActive = false)
         )
     }
+
+    @Test
+    fun pairedButHelperDisconnectedShowsPairedDisconnectedInsteadOfMissingPairing() {
+        assertEquals(
+            PhoneAgentBannerState.PAIRED_DISCONNECTED,
+            resolvePhoneAgentBanner(
+                page = "home",
+                helperConnected = false,
+                environmentActive = false,
+                paired = true,
+            )
+        )
+    }
 }
