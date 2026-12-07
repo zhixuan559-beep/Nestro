@@ -4,11 +4,13 @@ package app.nestro.phone.virtualdisplay.mika.adb
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +21,19 @@ import java.net.NetworkInterface
 /** NSD 发现启动失败（错误码不吞：FAILURE_MAX_LIMIT=4 等，调用方退避重试）。 */
 class NsdDiscoveryException(val errorCode: Int) :
     IllegalStateException("NSD discovery failed: $errorCode")
+
+/**
+ * 第12轮：配对服务广播地址是否算「本机」。旧判定只认网卡枚举精确相等——
+ * 手机开 VPN/隧道时配对服务可能广播在隧道接口（Adrian 真机 172.19.0.1），
+ * 枚举漏掉该接口就把本机服务滤掉、通知不弹。放宽为：回环/本机任一接口地址/
+ * 私网或链路本地地址都认（配对最终连 127.0.0.1，误认邻居设备也只会配对失败，
+ * 不会连错机器）。纯函数，可单测。
+ */
+internal fun isAcceptablePairingHost(host: InetAddress?, localAddresses: () -> List<InetAddress>): Boolean {
+    if (host == null) return false
+    if (host.isLoopbackAddress || host.isSiteLocalAddress || host.isLinkLocalAddress) return true
+    return localAddresses().any { it == host }
+}
 
 /** 第十一轮配对修复：发现失败指数退避 4s→8s→16s→30s 封顶，不空转撞限流。纯函数，可单测。 */
 internal fun nsdDiscoveryBackoffMs(attempt: Int): Long =
@@ -41,8 +56,25 @@ internal fun nsdDiscoveryBackoffMs(attempt: Int): Long =
  * 但同样不再吞错误。
  */
 class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
-    private val nsd = context.applicationContext.getSystemService(NsdManager::class.java)
+    private val appContext = context.applicationContext
+    private val nsd = appContext.getSystemService(NsdManager::class.java)
     private val resolveMutex = Mutex()
+
+    /**
+     * 第12轮：mDNS 是组播，Samsung 等机型在没有 MulticastLock 时会过滤组播包，
+     * NSD 发现静默无结果（真机配对页开着、通知却不弹的嫌疑之一）。
+     * 发现期间持有组播锁，引用计数、发现结束释放。
+     */
+    private val multicastLock: WifiManager.MulticastLock? = runCatching {
+        (appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+            .createMulticastLock("nestro-adb-pairing")
+            .apply { setReferenceCounted(true) }
+    }.getOrNull()
+
+    private fun acquireMulticast() { runCatching { multicastLock?.acquire() } }
+    private fun releaseMulticast() {
+        runCatching { if (multicastLock?.isHeld == true) multicastLock.release() }
+    }
 
     /**
      * 长驻发现：discoverServices 只调一次，端口集变化才回调 [onPorts]，
@@ -63,8 +95,17 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
         val listener = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(info: NsdServiceInfo) {
                 scope.launch {
-                    val port = resolveMutex.withLock { resolve(info) } ?: return@launch
-                    synchronized(lock) { portsByService[info.serviceName] = port }
+                    // 第12轮：解析失败不许一次定生死——配对页还开着就重试几次，
+                    // 旧实现解析撞 ALREADY_ACTIVE/超时即丢弃，通知永远不发。
+                    var port: Int? = null
+                    var attempt = 0
+                    while (port == null && attempt < RESOLVE_ATTEMPTS) {
+                        if (attempt > 0) delay(RESOLVE_RETRY_MS)
+                        port = resolveMutex.withLock { resolve(info) }
+                        attempt++
+                    }
+                    val found = port ?: return@launch
+                    synchronized(lock) { portsByService[info.serviceName] = found }
                     emit()
                 }
             }
@@ -79,9 +120,11 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
+        acquireMulticast()
         nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
         return AutoCloseable {
             runCatching { nsd.stopServiceDiscovery(listener) }
+            releaseMulticast()
             scope.cancel()
         }
     }
@@ -100,6 +143,7 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             }
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
+        acquireMulticast()
         nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
         val ports = LinkedHashSet<Int>()
         try {
@@ -117,6 +161,7 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             }
         } finally {
             runCatching { nsd.stopServiceDiscovery(listener) }
+            releaseMulticast()
         }
         // 错误不吞：启动失败与「没发现」必须分得清，调用方才能退避。
         startError?.let { throw NsdDiscoveryException(it) }
@@ -142,15 +187,16 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             ?: withTimeoutOrNull(RESOLVE_SETTLE_MS) { done.receive() }
     }
 
-    private fun isLocal(host: InetAddress?): Boolean {
-        if (host == null) return false
-        if (host.isLoopbackAddress) return true
-        return runCatching {
-            NetworkInterface.getNetworkInterfaces().asSequence().any { nic -> nic.inetAddresses.asSequence().any { it == host } }
-        }.getOrDefault(false)
+    private fun isLocal(host: InetAddress?): Boolean = isAcceptablePairingHost(host) {
+        runCatching {
+            NetworkInterface.getNetworkInterfaces().asSequence()
+                .flatMap { nic -> nic.inetAddresses.asSequence() }.toList()
+        }.getOrDefault(emptyList())
     }
 
     private companion object {
+        const val RESOLVE_ATTEMPTS = 4
+        const val RESOLVE_RETRY_MS = 800L
         const val SETTLE_MS = 400L
         const val RESOLVE_MS = 1_500L
         const val RESOLVE_SETTLE_MS = 2_000L
