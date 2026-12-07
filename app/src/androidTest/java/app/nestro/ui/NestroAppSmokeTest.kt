@@ -49,17 +49,36 @@ class NestroAppSmokeTest {
         }
     }
 
-    /** 第十轮第 3 项：全局功能全在设置栏——抽屉底部「设置」进，等抽屉卸载再往下点。 */
+    /** 第十轮第 3 项：全局功能全在设置栏——抽屉底部「设置」进，等抽屉卸载再往下点。
+     * 第 12 轮 CI #2190：横屏重建未稳时点「设置」可能落空，旧写法随后干等 30 秒超时
+     * （remainsNavigableAfterLandscapeWindowChange，241 项唯一失败；同款超时历史上
+     * #1709/#1921/#1923/#1963 反复出现）。改成幂等重试：已落位直接返回；没落位就
+     * 重新开抽屉再点，最多 3 次，最后仍未落位才大声失败，不静默。 */
     private fun openSettings() {
-        composeRule.onNodeWithContentDescription("菜单").performClick()
-        composeRule.waitUntil(timeoutMillis = 30_000) {
-            composeRule.onAllNodesWithText("设置", substring = false).fetchSemanticsNodes().isNotEmpty()
-        }
-        composeRule.onNodeWithText("设置", substring = false).performClick()
-        composeRule.waitUntil(timeoutMillis = 30_000) {
+        fun landed(): Boolean =
             composeRule.onAllNodesWithContentDescription("主助手对话").fetchSemanticsNodes().isEmpty() &&
                 composeRule.onAllNodesWithText("连接与扩展", substring = false).fetchSemanticsNodes().isNotEmpty()
+        repeat(3) {
+            if (landed()) return
+            if (composeRule.onAllNodesWithText("设置", substring = false).fetchSemanticsNodes().isEmpty()) {
+                runCatching {
+                    composeRule.onNodeWithContentDescription("菜单").performClick()
+                }
+                runCatching {
+                    composeRule.waitUntil(timeoutMillis = 10_000) {
+                        composeRule.onAllNodesWithText("设置", substring = false)
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
+            }
+            runCatching {
+                composeRule.onAllNodesWithText("设置", substring = false)[0].performClick()
+            }
+            runCatching {
+                composeRule.waitUntil(timeoutMillis = 10_000) { landed() }
+            }
         }
+        composeRule.waitUntil(timeoutMillis = 30_000) { landed() }
     }
 
     /** 设置 › 模型行（组标签与行同名，行是第二个节点）。 */
