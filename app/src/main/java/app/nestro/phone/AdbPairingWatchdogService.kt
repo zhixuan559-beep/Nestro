@@ -54,6 +54,7 @@ class AdbPairingWatchdogService : Service() {
     override fun onDestroy() {
         isRunning = false
         AdbPairingState.discoveredPort = null
+        if (!AdbPairingState.paired) AdbPairingNotification.cancelCodeEntry(this)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -77,7 +78,7 @@ class AdbPairingWatchdogService : Service() {
     private suspend fun watchLoop() {
         val controller = (applicationContext as NestroApplication).mikaVirtualDisplayController
         val deadline = System.currentTimeMillis() + WATCH_TIMEOUT_MS
-        var postedPort: Int? = null
+        val portTracker = WatchPortTracker()
         var backoffAttempt = 0
         AdbPairingState.paired = false
 
@@ -93,7 +94,7 @@ class AdbPairingWatchdogService : Service() {
                     onPorts = { ports -> events.trySend(WatchEvent.Ports(ports)) },
                     onError = { errorCode -> events.trySend(WatchEvent.Error(errorCode)) }
                 )
-            }.getOrElse { failure ->
+            }.getOrElse { _ ->
                 events.trySend(WatchEvent.Error(-1))
                 null
             }
@@ -106,13 +107,13 @@ class AdbPairingWatchdogService : Service() {
                     when (event) {
                         is WatchEvent.Ports -> {
                             backoffAttempt = 0
-                            val port = event.ports.firstOrNull()
+                            val update = portTracker.onPorts(event.ports)
                             // 第12轮：发现结果发布给页面读，页面不再自己跑 NSD 抢名额。
-                            AdbPairingState.discoveredPort = port
-                            if (port != null && port != postedPort) {
-                                // 输码通知只由服务发（应用退后台也发得出来），端口变了同 id 覆盖重发。
-                                if (AdbPairingNotification.postCodeEntryNotification(this, port)) {
-                                    postedPort = port
+                            AdbPairingState.discoveredPort = update.discoveredPort
+                            for (port in update.portsToNotify) {
+                                // 输码通知只由服务发（应用退后台也发得出来），新端口到达即覆盖重发。
+                                if (!AdbPairingNotification.postCodeEntryNotification(this, port)) {
+                                    portTracker.clearPostedOnFailure(port)
                                 }
                             }
                         }
@@ -161,6 +162,47 @@ class AdbPairingWatchdogService : Service() {
         data class Error(val errorCode: Int) : WatchEvent
     }
 
+    internal class WatchPortTracker {
+        private val seenPorts = LinkedHashSet<Int>()
+        private var postedPort: Int? = null
+
+        data class Update(
+            val discoveredPort: Int?,
+            val portsToNotify: List<Int>,
+        )
+
+        fun onPorts(rawPorts: List<Int>): Update {
+            val validPorts = rawPorts.filter { it in 1..65535 }.distinct()
+            if (validPorts.isEmpty()) {
+                seenPorts.clear()
+                postedPort = null
+                return Update(discoveredPort = null, portsToNotify = emptyList())
+            }
+            seenPorts.retainAll(validPorts.toSet())
+            val newPorts = validPorts.filter { it !in seenPorts }
+            seenPorts.addAll(newPorts)
+            val nextPort = when {
+                newPorts.isNotEmpty() -> newPorts.last()
+                postedPort != null && postedPort in validPorts -> postedPort!!
+                else -> validPorts.last()
+            }
+            val toNotify = when {
+                newPorts.isNotEmpty() -> newPorts
+                nextPort != postedPort -> listOf(nextPort)
+                else -> emptyList()
+            }
+            if (toNotify.isNotEmpty()) {
+                postedPort = toNotify.last()
+            }
+            return Update(discoveredPort = nextPort, portsToNotify = toNotify)
+        }
+
+        fun clearPostedOnFailure(port: Int) {
+            if (postedPort == port) postedPort = null
+            seenPorts.remove(port)
+        }
+    }
+
     companion object {
         private const val WATCH_TIMEOUT_MS = 5 * 60 * 1_000L
         private const val POLL_INTERVAL_MS = 1_000L
@@ -180,9 +222,18 @@ class AdbPairingWatchdogService : Service() {
          * 在应用前台时启动看门服务。Android 12+ 后台启动前台服务会抛
          * ForegroundServiceStartNotAllowedException，按 Shizuku 做法 fallback
          * 到普通 startService，绝不崩溃。
+         *
+         * [promptCodeEntry] 为 true（点「打开配对页」）时，立刻主动发/更新 4101 高优输码通知，
+         * 即使看门服务已在运行也不被 enterForeground 幂等跳过吞掉。
          */
-        fun start(context: Context) {
+        fun start(context: Context, promptCodeEntry: Boolean = false) {
             val app = context.applicationContext
+            if (promptCodeEntry) {
+                AdbPairingNotification.postCodeEntryNotification(
+                    app,
+                    AdbPairingState.discoveredPort ?: -1
+                )
+            }
             val intent = Intent(app, AdbPairingWatchdogService::class.java)
             // 已在运行=已在前台：普通 startService 续命即可，不再新建一份
             // startForegroundService 义务——紧接着 stop 时那份义务无人满足会崩进程（#2180）。

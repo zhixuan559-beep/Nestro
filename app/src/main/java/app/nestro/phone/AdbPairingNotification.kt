@@ -57,6 +57,8 @@ object AdbPairingNotification {
     // 第12轮：换新渠道 id——旧渠道建过后重要性改不动（用户/系统调低过就永远不弹横幅），
     // 新渠道以 IMPORTANCE_HIGH 重建，保证输码通知能弹出来。
     const val CHANNEL_ID = "adb_pairing_v2"
+    // 看门服务低调保活与配对中进度通知走独立 LOW 渠道，避免与 4101 高优输码通知同渠道双 Ongoing 堆叠。
+    const val STATUS_CHANNEL_ID = "adb_pairing_status"
     const val ACTION_SUBMIT_CODE = "app.nestro.action.SUBMIT_PAIRING_CODE"
     const val EXTRA_PORT = "pairing_port"
     const val REMOTE_INPUT_KEY = "pairing_code"
@@ -66,8 +68,8 @@ object AdbPairingNotification {
     const val NOTIFICATION_ID_PROGRESS = 4102
     const val NOTIFICATION_ID_RESULT = 4103
 
-    /** 通知权限是否已给（Android 13 以下安装即有）。没给就发不出配对通知，页面改走开权限引导。 */
-    fun notificationsEnabled(context: Context): Boolean {
+    /** 运行时通知权限是否已给（Android 13 以下安装即有）。 */
+    fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < 33) return true
         return ContextCompat.checkSelfPermission(
             context.applicationContext,
@@ -75,22 +77,88 @@ object AdbPairingNotification {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    /** 通知总开关、运行时权限与高优配对渠道是否都可用（渠道未被关闭）。 */
+    fun notificationsEnabled(context: Context): Boolean {
+        val app = context.applicationContext
+        val hasPerm = hasNotificationPermission(app)
+        val appEnabled = NotificationManagerCompat.from(app).areNotificationsEnabled()
+        val channelImportance = if (Build.VERSION.SDK_INT >= 26) {
+            (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .getNotificationChannel(CHANNEL_ID)?.importance
+        } else {
+            null
+        }
+        return isNotificationsAndChannelHealthy(
+            sdkInt = Build.VERSION.SDK_INT,
+            hasPostPermission = hasPerm,
+            areNotificationsEnabled = appEnabled,
+            channelImportance = channelImportance,
+        )
+    }
+
+    /** 配对通知渠道是否已被用户/系统降级或关闭（importance < IMPORTANCE_HIGH）。 */
+    fun isPairingChannelDegraded(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return false
+        val manager = context.applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return false
+        return isChannelDegraded(Build.VERSION.SDK_INT, channel.importance)
+    }
+
+    internal fun isNotificationsAndChannelHealthy(
+        sdkInt: Int,
+        hasPostPermission: Boolean,
+        areNotificationsEnabled: Boolean,
+        channelImportance: Int?,
+    ): Boolean {
+        if (sdkInt >= 33 && !hasPostPermission) return false
+        if (!areNotificationsEnabled) return false
+        if (sdkInt >= 26 && channelImportance == NotificationManager.IMPORTANCE_NONE) return false
+        return true
+    }
+
+    internal fun isChannelDegraded(sdkInt: Int, channelImportance: Int?): Boolean =
+        sdkInt >= 26 && channelImportance != null && channelImportance < NotificationManager.IMPORTANCE_HIGH
+
     /** 六位纯数字才算有效码；带空格、不足 6 位、含字母的一律作废（不发配对请求）。 */
     fun normalizePairingCode(raw: CharSequence?): String? {
         val digits = raw?.toString()?.filter(Char::isDigit).orEmpty()
         return digits.takeIf { it.length == 6 }
     }
 
+    internal fun codeEntryPendingIntentFlags(sdkInt: Int = Build.VERSION.SDK_INT): Int {
+        val mutableFlag = if (sdkInt >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        return PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag
+    }
+
+    internal fun resolveInitialPairingPort(
+        hintedPort: Int?,
+        discoveredPort: Int? = AdbPairingState.discoveredPort,
+    ): Int? = hintedPort?.takeIf { it in 1..65535 } ?: discoveredPort?.takeIf { it in 1..65535 }
+
     private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val existing = manager.getNotificationChannel(CHANNEL_ID)
-        if (existing != null && existing.importance >= NotificationManager.IMPORTANCE_HIGH) return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "配对通知", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "无线调试配对时，在通知栏里输入六位配对码"
                 enableVibration(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+        )
+    }
+
+    private fun ensureStatusChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(STATUS_CHANNEL_ID) != null) return
+        manager.createNotificationChannel(
+            NotificationChannel(STATUS_CHANNEL_ID, "配对服务状态", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "等待无线调试配对页及后台配对进度提示"
+                setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
             }
         )
     }
@@ -107,16 +175,21 @@ object AdbPairingNotification {
 
     /**
      * 输码动作（RemoteInput）：端口已知就抄进 PendingIntent，未知传 -1——
-     * AdbPairingService 收到码后会自己再发现端口（pairWithCandidates）。
+     * 4100/4101 用不同 requestCode 防 EXTRA_PORT 互相覆盖；targetSdk 35 下 RemoteInput
+     * 必须配合显式 Intent + FLAG_MUTABLE 才能把用户输入写回 Intent。
      */
-    internal fun codeEntryAction(context: Context, pairingPort: Int): NotificationCompat.Action {
+    internal fun codeEntryAction(
+        context: Context,
+        pairingPort: Int,
+        requestCode: Int = NOTIFICATION_ID_ENTRY,
+    ): NotificationCompat.Action {
         val app = context.applicationContext
         val serviceIntent = Intent(app, AdbPairingService::class.java)
             .setAction(ACTION_SUBMIT_CODE)
             .putExtra(EXTRA_PORT, pairingPort)
         val submitPending = PendingIntent.getForegroundService(
-            app, NOTIFICATION_ID_ENTRY, serviceIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            app, requestCode, serviceIntent,
+            codeEntryPendingIntentFlags()
         )
         val remoteInput = RemoteInput.Builder(REMOTE_INPUT_KEY)
             .setLabel("六位配对码")
@@ -127,18 +200,24 @@ object AdbPairingNotification {
     }
 
     /**
-     * 配对输码通知：带 RemoteInput 的常驻通知。端口抄进 PendingIntent——服务被杀时
-     * 用户正在输码也不丢（Shizuku 同款做法）；服务收到码后若该端口已失效，会再发现一次。
+     * 配对输码通知：唯一高优常驻（Ongoing）输码通知。端口抄进 PendingIntent——服务被杀时
+     * 用户正在输码也不丢（Shizuku 同款做法）；未知端口时先传 -1，服务收到码后优先读
+     * AdbPairingState.discoveredPort 或再发现一次。
      */
     fun buildCodeEntryNotification(context: Context, pairingPort: Int): Notification {
         val app = context.applicationContext
         ensureChannel(app)
-        val submitAction = codeEntryAction(app, pairingPort)
+        val submitAction = codeEntryAction(app, pairingPort, requestCode = NOTIFICATION_ID_ENTRY)
+        val summary = if (pairingPort in 1..65535) {
+            "配对页（端口 $pairingPort）保持开着，下拉通知栏点「输入六位配对码」直接回复；没弹出可分屏回 Nestro 手输。"
+        } else {
+            "去无线调试点「使用配对码配对设备」并保持页面开着，下拉通知栏点「输入六位配对码」直接回复（或分屏回 Nestro 手输）。"
+        }
         return NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setContentTitle("在通知里输配对码")
-            .setContentText("配对页保持开着，下拉通知栏，在这条通知里输入六位码")
-            .setStyle(NotificationCompat.BigTextStyle().bigText("配对页保持开着别关，下拉通知栏，在这条通知里输入上面显示的六位码，不用切回 Nestro，配对在后台自己完成。"))
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setContentIntent(openAppPendingIntent(app))
             .addAction(submitAction)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -147,24 +226,32 @@ object AdbPairingNotification {
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setOngoing(true)
             .setAutoCancel(false)
-            // 第12轮：不许 onlyAlertOnce——端口更新重发时也要重新弹横幅，
+            // 第12轮：不许 onlyAlertOnce——端口更新或重按「打开配对页」时都要重新弹横幅，
             // Samsung One UI 上静默更新等于没弹。
             .setOnlyAlertOnce(false)
             .build()
     }
 
-    /** 发（或更新）配对输码通知；通知没权限时返回 false，页面改走开权限引导。 */
+    /** 发（或更新）配对输码通知；通知权限/总开关/渠道关闭时返回 false，页面改走引导。 */
     fun postCodeEntryNotification(context: Context, pairingPort: Int): Boolean {
+        val app = context.applicationContext
         // POST_NOTIFICATIONS 是 Android 13+ 的运行时权限；lint 只认同方法内的显式检查，
         // 跨方法的 notificationsEnabled() 守卫它看不到，故这里 inline 再查一次
         //（CalendarReminderScheduler 同款写法）。
         val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(
-                context.applicationContext, Manifest.permission.POST_NOTIFICATIONS
+                app, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
         if (!canNotify) return false
-        NotificationManagerCompat.from(context.applicationContext)
-            .notify(NOTIFICATION_ID_ENTRY, buildCodeEntryNotification(context, pairingPort))
+        if (!NotificationManagerCompat.from(app).areNotificationsEnabled()) return false
+        ensureChannel(app)
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = (app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .getNotificationChannel(CHANNEL_ID)
+            if (channel != null && channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        }
+        NotificationManagerCompat.from(app)
+            .notify(NOTIFICATION_ID_ENTRY, buildCodeEntryNotification(app, pairingPort))
         return true
     }
 
@@ -175,12 +262,12 @@ object AdbPairingNotification {
     /** 配对结果通知：成功/失败都说人话，不含错误码。 */
     fun postResultNotification(context: Context, success: Boolean, message: String) {
         // 同 postCodeEntryNotification：notify() 前同方法内显式查权限，lint 才认。
+        val app = context.applicationContext
         val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(
-                context.applicationContext, Manifest.permission.POST_NOTIFICATIONS
+                app, Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
         if (!canNotify) return
-        val app = context.applicationContext
         ensureChannel(app)
         val notification = NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
@@ -195,39 +282,37 @@ object AdbPairingNotification {
     }
 
     /**
-     * 第 10 轮：看门服务的前台通知——点「打开配对页」时先挂上，告诉用户去开配对页；
-     * 发现端口后服务再发带 RemoteInput 的输码通知（NOTIFICATION_ID_ENTRY）。
+     * 看门服务前台保活通知（4100）：走独立低打扰渠道 STATUS_CHANNEL_ID、非 ongoing、
+     * FOREGROUND_SERVICE_IMMEDIATE，避免与 4101 高优输码通知同渠道双 Ongoing 堆叠折叠。
      */
     fun buildSearchingNotification(context: Context, discoveryBusy: Boolean = false): Notification {
         val app = context.applicationContext
-        ensureChannel(app)
-        return NotificationCompat.Builder(app, CHANNEL_ID)
+        ensureStatusChannel(app)
+        val body = if (discoveryBusy) {
+            "发现服务忙，正在重试；配对页保持开着别关"
+        } else {
+            "正在后台守候配对页；也可以直接点下面按钮输入六位配对码"
+        }
+        return NotificationCompat.Builder(app, STATUS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
-            .setContentTitle("正在等配对页…")
-            .setContentText(
-                if (discoveryBusy) "发现服务忙，正在重试；配对页保持开着别关"
-                else "去无线调试点「使用配对码配对设备」，保持那个页面开着，输码通知马上就来"
-            )
-            .setStyle(NotificationCompat.BigTextStyle().bigText("去无线调试点「使用配对码配对设备」，保持那个页面开着别关；找到配对页后这里会发一条能输码的通知，下拉通知栏输六位码就行，不用切回 Nestro。"))
+            .setContentTitle("配对监听运行中")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(openAppPendingIntent(app))
-            // 第12轮命门：等待通知从点「打开配对页」那刻就带输码入口且高优先级弹横幅——
-            // 不等 NSD 发现成功才有处输码。发现慢/失败时用户下拉通知栏照样能输，
-            // 服务收到码后自己再发现端口。发现成功后另发一条输码通知重新提醒。
-            .addAction(codeEntryAction(app, -1))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .addAction(codeEntryAction(app, -1, requestCode = NOTIFICATION_ID_SEARCHING))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .setOngoing(true)
+            .setOngoing(false)
             .setAutoCancel(false)
-            .setOnlyAlertOnce(false)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
 
     internal fun buildProgressNotification(context: Context): Notification {
         val app = context.applicationContext
-        ensureChannel(app)
-        return NotificationCompat.Builder(app, CHANNEL_ID)
+        ensureStatusChannel(app)
+        return NotificationCompat.Builder(app, STATUS_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setContentTitle("正在配对…")
             .setContentText("配对码已收到，正在连接")
@@ -336,15 +421,16 @@ class AdbPairingService : Service() {
             }
         }
 
-        if (hintedPort != null) {
-            tryPort(hintedPort)?.let { return it }
+        val initialPort = AdbPairingNotification.resolveInitialPairingPort(hintedPort)
+        if (initialPort != null) {
+            tryPort(initialPort)?.let { return it }
             if ((lastFailure as? AdbPairingException)?.reason == AdbPairingException.Reason.WRONG_CODE) {
                 throw lastFailure!!
             }
         }
         val discovered = runCatching { controller.findPairingPorts(3_000L) }.getOrDefault(emptyList())
-        val candidates = discovered.filter { it != hintedPort }
-        if (hintedPort == null && candidates.isEmpty()) throw AdbPairingException(
+        val candidates = discovered.filter { it != initialPort }
+        if (initialPort == null && candidates.isEmpty()) throw AdbPairingException(
             AdbPairingException.Reason.CONNECT_FAILED, "no pairing port discovered"
         )
         for (port in candidates) {
