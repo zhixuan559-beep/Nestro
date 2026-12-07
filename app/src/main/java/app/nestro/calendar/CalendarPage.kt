@@ -348,7 +348,7 @@ fun CalendarPage(repository: CalendarRepository, activeProjectId: String, onBack
                     shape = RoundedCornerShape(10.dp),
                     color = when {
                         date == null -> Card
-                        date == selectedDate -> MintContainer
+                        date == selectedDate -> MaterialTheme.colorScheme.primaryContainer
                         date == LocalDate.now() -> MaterialTheme.colorScheme.secondaryContainer
                         else -> Card2
                     }
