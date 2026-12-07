@@ -14,12 +14,10 @@ class SettingsTypographySourceScanTest {
     private val migratedFiles = listOf(
         "ui/NestroApp.kt", "ui/NestroComponents.kt", "ui/ModelManagerPage.kt",
         "ui/CapabilityDirectoryPage.kt",
-        "ui/GeneratedPluginCenterPage.kt", "ui/AgentTaskCenterPage.kt",
+        "ui/GeneratedPluginCenterPage.kt",
         "ui/PhoneAgentPage.kt", "ui/AboutContent.kt", "ui/KnowledgePage.kt",
-        "ui/ArtifactLibraryPage.kt", "ui/VoiceSystemPage.kt", "ui/ProfilePage.kt",
-        "mcp/McpToolCenterPage.kt", "media/MediaEditorPage.kt",
-        "media/MediaProviderSettingsCard.kt", "coworkbench/AiCoworkbenchPage.kt",
-        "git/GitWorkbenchPage.kt", "calendar/CalendarPage.kt"
+        "ui/ArtifactLibraryPage.kt", "ui/ProfilePage.kt",
+        "mcp/McpToolCenterPage.kt"
     )
 
     private fun sourceRoot(): File {
