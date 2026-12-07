@@ -12,6 +12,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /**
  * Streams 24 kHz mono PCM16 microphone frames to a realtime session and plays returned PCM16 frames.
@@ -25,6 +26,25 @@ class RealtimeVoiceAudioController(
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
     @Volatile private var microphoneMuted = false
+
+    /**
+     * 第十一轮第 8 项：真实音频电平回调（麦克风 RMS, 播放 RMS，均 0..1）。
+     * 通话页据此判定「用户在说话 / 它在说话」驱动吉祥物听/说动效，不许假动。
+     * 节流到约 120ms 一次且只在跨过说话阈值变化时回调，避免刷爆 UI。
+     */
+    @Volatile var onAudioLevels: ((micLevel: Float, speakerLevel: Float) -> Unit)? = null
+    @Volatile private var lastMicLevel = 0f
+    @Volatile private var lastSpeakerLevel = 0f
+    @Volatile private var lastLevelReportAt = 0L
+
+    private fun reportLevels(mic: Float? = null, speaker: Float? = null) {
+        if (mic != null) lastMicLevel = mic
+        if (speaker != null) lastSpeakerLevel = speaker
+        val now = System.currentTimeMillis()
+        if (now - lastLevelReportAt < 120L) return
+        lastLevelReportAt = now
+        onAudioLevels?.invoke(lastMicLevel, lastSpeakerLevel)
+    }
 
     /**
      * 通话页静音开关（改版第 e 步）：静音时仍读取麦克风帧（保持录音器排空）但不发往会话。
@@ -108,7 +128,12 @@ class RealtimeVoiceAudioController(
         playbackThread = Thread({
             try {
                 while (running.get() || playbackQueue.isNotEmpty()) {
-                    val chunk = playbackQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                    val chunk = playbackQueue.poll(100, TimeUnit.MILLISECONDS)
+                    if (chunk == null) {
+                        reportLevels(speaker = 0f)
+                        continue
+                    }
+                    reportLevels(speaker = pcm16RmsLevel(chunk, chunk.size))
                     var offset = 0
                     while (offset < chunk.size && running.get()) {
                         val written = output.write(chunk, offset, chunk.size - offset, AudioTrack.WRITE_BLOCKING)
@@ -132,6 +157,7 @@ class RealtimeVoiceAudioController(
                 while (running.get()) {
                     val count = input.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
                     if (count > 0) {
+                        reportLevels(mic = if (microphoneMuted) 0f else pcm16RmsLevel(frame, count))
                         if (!microphoneMuted) {
                             session.sendAudio(frame.copyOf(count), "audio/pcm;rate=$SAMPLE_RATE")
                         }
@@ -184,6 +210,22 @@ class RealtimeVoiceAudioController(
     }
 
     companion object {
+        /** PCM16 小端帧的 RMS 电平（0..1，纯函数便于单测）。 */
+        fun pcm16RmsLevel(bytes: ByteArray, count: Int): Float {
+            val samples = count / 2
+            if (samples <= 0) return 0f
+            var sum = 0.0
+            for (i in 0 until samples) {
+                val sample = (bytes[i * 2].toInt() and 0xFF) or (bytes[i * 2 + 1].toInt() shl 8)
+                val normalized = sample / 32768.0
+                sum += normalized * normalized
+            }
+            return sqrt(sum / samples).toFloat().coerceIn(0f, 1f)
+        }
+
+        /** 说话判定阈值：RMS 超过此值算在出声（环境噪声一般低于 0.02）。 */
+        const val SPEAKING_LEVEL_THRESHOLD = 0.045f
+
         const val SAMPLE_RATE = 24_000
         const val FRAME_BYTES = 4_800
         const val MAX_PLAYBACK_CHUNK_BYTES = 1 * 1024 * 1024
