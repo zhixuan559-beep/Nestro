@@ -5,6 +5,7 @@ import app.nestro.ui.theme.NestroTypeScale
 
 import app.nestro.NestroApplication
 import app.nestro.phone.AdbPairingNotification
+import app.nestro.phone.AdbPairingState
 import app.nestro.phone.AdbPairingWatchdogService
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentGrantStore
@@ -105,6 +106,7 @@ internal fun PhoneAgentPage(
     var deviceState by remember { mutableStateOf<PairingDeviceState?>(null) }
     var detectionTick by remember { mutableStateOf(0) }
     var pairingCode by remember { mutableStateOf("") }
+    var manualPort by remember { mutableStateOf("") }
     var manualEntryExpanded by remember { mutableStateOf(false) }
     var notificationTick by remember { mutableStateOf(0) }
     var virtualSession by remember { mutableStateOf(displayController.currentSession()) }
@@ -226,7 +228,11 @@ internal fun PhoneAgentPage(
     }
 
     fun pairAndConnect() {
-        val port = pairingPorts.firstOrNull() ?: return
+        // 第12轮兜底：自动发现没找到端口时，用户手填配对页上显示的端口也能配。
+        val port = pairingPorts.firstOrNull()
+            ?: manualPort.toIntOrNull()?.takeIf { it in 1..65535 }
+            ?: AdbPairingState.discoveredPort
+            ?: return
         if (pairingCode.length != 6 || busy) return
         busy = true
         message = "正在配对…"
@@ -306,7 +312,7 @@ internal fun PhoneAgentPage(
                             description = "配对页保持开着别关，下拉通知栏，在「Nestro 配对」通知里输入六位码，不用切回这里；配对在后台自己完成。",
                         ) {
                             if (pairingPorts.isEmpty()) {
-                                Text("还没找到配对页：去无线调试里点「使用配对码配对设备」，保持那个页面开着。", color = Muted, style = NestroTypeScale.secondary)
+                                Text("去无线调试里点「使用配对码配对设备」，保持那个页面开着；下拉通知栏，Nestro 的通知里就能输六位码。通知没看到就用下面手动输码。", color = Muted, style = NestroTypeScale.secondary)
                                 Button(
                                     onClick = { openPairing() },
                                     modifier = Modifier.fillMaxWidth(),
@@ -325,23 +331,30 @@ internal fun PhoneAgentPage(
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("去开通知权限") }
-                                TextButton(
-                                    onClick = { manualEntryExpanded = !manualEntryExpanded },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("不想开通知？用分屏手动输入", color = Muted) }
                             } else {
                                 Text("配对页保持开着，下拉通知栏，在配对通知里输六位码就行。", color = Muted, style = NestroTypeScale.secondary)
                                 TextButton(
                                     onClick = { AdbPairingWatchdogService.stop(context) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text("不用了，取消配对", color = Muted) }
-                                TextButton(
-                                    onClick = { manualEntryExpanded = !manualEntryExpanded },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("通知没收到？用分屏手动输入", color = Muted) }
                             }
+                            // 第12轮兜底常驻：不管自动发现成没成、通知弹没弹，
+                            // 回到软件里永远有手动输码入口，不许对着配对码干等。
+                            TextButton(
+                                onClick = { manualEntryExpanded = !manualEntryExpanded },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("通知没看到？在这里手动输码", color = Muted) }
                             if (manualEntryExpanded) {
-                                Text("把设置和 Nestro 分屏并排，配对页保持开着，在这里输码。", color = Muted, style = NestroTypeScale.secondary)
+                                Text("把设置和 Nestro 分屏并排，配对页保持开着，在这里输码；端口填配对页上显示的那个。", color = Muted, style = NestroTypeScale.secondary)
+                                if (pairingPorts.isEmpty()) {
+                                    OutlinedTextField(
+                                        value = manualPort,
+                                        onValueChange = { manualPort = it.filter(Char::isDigit).take(5) },
+                                        label = { Text("配对端口") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 OutlinedTextField(
                                     value = pairingCode,
                                     onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
@@ -351,7 +364,7 @@ internal fun PhoneAgentPage(
                                 )
                                 Button(
                                     onClick = { pairAndConnect() },
-                                    enabled = !busy && pairingCode.length == 6 && pairingPorts.isNotEmpty(),
+                                    enabled = !busy && pairingCode.length == 6 && (pairingPorts.isNotEmpty() || (manualPort.toIntOrNull() ?: 0) in 1..65535),
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text(if (busy) "正在配对…" else "配对并连接") }
@@ -391,11 +404,17 @@ internal suspend fun detectPairingDeviceState(
     val wirelessDebugEnabled = runCatching {
         Settings.Global.getInt(resolver, "adb_wifi_enabled", 0) == 1
     }.getOrDefault(false)
+    // 第12轮命门：看门服务守着时页面绝不再跑 NSD——旧实现页面每 5 秒并发两路
+    // findPorts，与看门长驻发现抢 NSD 名额/解析锁，用户在设置页时页面协程仍在
+    // 后台跑，发现被挤失败、输码通知发不出来。看门在跑就只读它发布的端口。
+    val watchdogRunning = AdbPairingWatchdogService.isRunning
     val pairingPortsDeferred = async {
-        runCatching { displayController.findPairingPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
+        if (watchdogRunning) listOfNotNull(AdbPairingState.discoveredPort)
+        else runCatching { displayController.findPairingPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
     }
     val connectPortsDeferred = async {
-        runCatching { displayController.findConnectionPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
+        if (watchdogRunning) emptyList()
+        else runCatching { displayController.findConnectionPorts(DETECT_TIMEOUT_MS) }.getOrDefault(emptyList())
     }
     val pairingPorts = pairingPortsDeferred.await()
     val connectPorts = connectPortsDeferred.await()

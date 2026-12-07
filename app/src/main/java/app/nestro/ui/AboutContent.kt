@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import app.nestro.BuildConfig
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
@@ -63,6 +64,8 @@ fun AboutPage(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
         Text("关于", color = Ink, style = NestroTypeScale.rowTitle)
+        // 第12轮（Adrian 2026-12-07 定）：界面显示当前版本号，每改一版往上走。
+        Text("版本 ${BuildConfig.VERSION_NAME}", color = Muted, style = NestroTypeScale.secondary)
         SettingsGroupCard {
             Column(Modifier.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("一、免责声明", color = Ink, style = NestroTypeScale.rowTitle)
