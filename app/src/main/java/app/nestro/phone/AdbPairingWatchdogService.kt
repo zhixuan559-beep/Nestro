@@ -9,13 +9,16 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
 import app.nestro.NestroApplication
+import app.nestro.phone.virtualdisplay.mika.adb.nsdDiscoveryBackoffMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
 /**
@@ -68,48 +71,108 @@ class AdbPairingWatchdogService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * 第十一轮配对修复：长驻单次 NSD 发现守满整个窗口，不再每约 4 秒重启
+     * （旧节奏撞 FAILURE_MAX_LIMIT 且错误被吞，输码通知永远发不出来）。
+     * 发现启动失败：等待通知透一句「发现服务忙，正在重试」，指数退避后再启。
+     * 成功判定分层：AdbPairingState.paired（已配对）或 helperConnected（助手已连）任一成立即停。
+     */
     private suspend fun watchLoop() {
         val controller = (applicationContext as NestroApplication).mikaVirtualDisplayController
         val deadline = System.currentTimeMillis() + WATCH_TIMEOUT_MS
         var postedPort: Int? = null
-        while (serviceScope.isActive && System.currentTimeMillis() < deadline) {
-            if (controller.helperConnected) {
-                paired = true
-                break
+        var backoffAttempt = 0
+        AdbPairingState.paired = false
+
+        fun pairingDone(): Boolean = AdbPairingState.paired || controller.helperConnected
+
+        while (serviceScope.isActive && System.currentTimeMillis() < deadline && !pairingDone()) {
+            val events = Channel<WatchEvent>(Channel.UNLIMITED)
+            val discovery = runCatching {
+                testDiscoveryStarter?.invoke(
+                    { ports -> events.trySend(WatchEvent.Ports(ports)) },
+                    { errorCode -> events.trySend(WatchEvent.Error(errorCode)) }
+                ) ?: controller.watchPairingPorts(
+                    onPorts = { ports -> events.trySend(WatchEvent.Ports(ports)) },
+                    onError = { errorCode -> events.trySend(WatchEvent.Error(errorCode)) }
+                )
+            }.getOrElse { failure ->
+                events.trySend(WatchEvent.Error(-1))
+                null
             }
-            val ports = runCatching {
-                testPortFinder?.invoke() ?: controller.findPairingPorts(3_000L)
-            }.getOrDefault(emptyList())
-            val port = ports.firstOrNull()
-            if (port != null && port != postedPort) {
-                // 输码通知只由服务发（应用退后台也发得出来），端口变了同 id 覆盖重发。
-                if (AdbPairingNotification.postCodeEntryNotification(this, port)) {
-                    postedPort = port
+            var discoveryFailed = false
+            try {
+                while (serviceScope.isActive && System.currentTimeMillis() < deadline && !pairingDone()) {
+                    val event = withTimeoutOrNull(POLL_INTERVAL_MS) {
+                        events.receiveCatching().getOrNull()
+                    } ?: continue
+                    when (event) {
+                        is WatchEvent.Ports -> {
+                            backoffAttempt = 0
+                            val port = event.ports.firstOrNull()
+                            if (port != null && port != postedPort) {
+                                // 输码通知只由服务发（应用退后台也发得出来），端口变了同 id 覆盖重发。
+                                if (AdbPairingNotification.postCodeEntryNotification(this, port)) {
+                                    postedPort = port
+                                }
+                            }
+                        }
+                        is WatchEvent.Error -> {
+                            discoveryFailed = true
+                            break
+                        }
+                    }
                 }
+            } finally {
+                discovery?.close()
             }
-            if (controller.helperConnected) {
-                paired = true
-                break
+            if (discoveryFailed && !pairingDone() && System.currentTimeMillis() < deadline) {
+                // 错误不吞、不空转：通知透一句，退避后再启发现。
+                updateSearchingNotification(discoveryBusy = true)
+                delay(nsdDiscoveryBackoffMs(backoffAttempt))
+                backoffAttempt++
+                updateSearchingNotification(discoveryBusy = false)
             }
-            delay(SCAN_INTERVAL_MS)
         }
+        paired = pairingDone()
         // 未配对成功就撤掉输码通知，不留僵尸通知；配对成功由 AdbPairingService 撤。
         if (!paired) AdbPairingNotification.cancelCodeEntry(this)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    private fun updateSearchingNotification(discoveryBusy: Boolean) {
+        val searching = AdbPairingNotification.buildSearchingNotification(this, discoveryBusy)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                AdbPairingNotification.NOTIFICATION_ID_SEARCHING, searching,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            startForeground(AdbPairingNotification.NOTIFICATION_ID_SEARCHING, searching)
+        }
+    }
+
+    private sealed interface WatchEvent {
+        data class Ports(val ports: List<Int>) : WatchEvent
+        data class Error(val errorCode: Int) : WatchEvent
+    }
+
     companion object {
         private const val WATCH_TIMEOUT_MS = 5 * 60 * 1_000L
-        private const val SCAN_INTERVAL_MS = 1_000L
+        private const val POLL_INTERVAL_MS = 1_000L
 
         @Volatile
         var isRunning: Boolean = false
             private set
 
-        /** 测试钩子：非 null 时用它代替真实 mDNS 发现，喂假端口断言通知发出。 */
+        /**
+         * 测试钩子：非 null 时用它代替真实长驻发现。入参是 (onPorts, onError)，
+         * 返回句柄；测试可断言发现只启动一次、端口变化覆盖通知、错误退避不空转。
+         */
         @Volatile
-        var testPortFinder: (suspend () -> List<Int>)? = null
+        var testDiscoveryStarter: (((List<Int>) -> Unit, (Int) -> Unit) -> AutoCloseable)? = null
 
         /**
          * 在应用前台时启动看门服务。Android 12+ 后台启动前台服务会抛

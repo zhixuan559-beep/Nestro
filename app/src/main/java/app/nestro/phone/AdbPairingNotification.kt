@@ -40,6 +40,12 @@ import kotlinx.coroutines.launch
  * 本文件只负责「码在哪输、输完谁去配」；底层配对协议（TLS + SPAKE2）与端口发现
  * 沿用 MikaAdbManager / AdbPairing，不动。
  */
+/** 第十一轮配对修复：配对完成共享状态位——pair() 成功即「已配对」，与「助手已连」分开。 */
+object AdbPairingState {
+    @Volatile
+    var paired: Boolean = false
+}
+
 object AdbPairingNotification {
     const val CHANNEL_ID = "adb_pairing"
     const val ACTION_SUBMIT_CODE = "app.nestro.action.SUBMIT_PAIRING_CODE"
@@ -166,13 +172,16 @@ object AdbPairingNotification {
      * 第 10 轮：看门服务的前台通知——点「打开配对页」时先挂上，告诉用户去开配对页；
      * 发现端口后服务再发带 RemoteInput 的输码通知（NOTIFICATION_ID_ENTRY）。
      */
-    fun buildSearchingNotification(context: Context): Notification {
+    fun buildSearchingNotification(context: Context, discoveryBusy: Boolean = false): Notification {
         val app = context.applicationContext
         ensureChannel(app)
         return NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
             .setContentTitle("正在等配对页…")
-            .setContentText("去无线调试点「使用配对码配对设备」，保持那个页面开着，输码通知马上就来")
+            .setContentText(
+                if (discoveryBusy) "发现服务忙，正在重试；配对页保持开着别关"
+                else "去无线调试点「使用配对码配对设备」，保持那个页面开着，输码通知马上就来"
+            )
             .setStyle(NotificationCompat.BigTextStyle().bigText("去无线调试点「使用配对码配对设备」，保持那个页面开着别关；找到配对页后这里会发一条能输码的通知，下拉通知栏输六位码就行，不用切回 Nestro。"))
             .setContentIntent(openAppPendingIntent(app))
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -243,7 +252,12 @@ class AdbPairingService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE)
             if (outcome.isSuccess) {
                 AdbPairingNotification.cancelCodeEntry(this@AdbPairingService)
-                AdbPairingNotification.postResultNotification(this@AdbPairingService, true, "已配对，可以直接派活。")
+                val message = if (outcome.getOrThrow() == PairingOutcome.PAIRED_ONLY) {
+                    "已配对，助手没连上：回 Nestro 里点连接就行，不用再输码。"
+                } else {
+                    "已配对，助手已连，可以直接派活。"
+                }
+                AdbPairingNotification.postResultNotification(this@AdbPairingService, true, message)
             } else {
                 AdbPairingNotification.postResultNotification(
                     this@AdbPairingService, false, humanizePairingFailure(outcome.exceptionOrNull())
@@ -254,33 +268,55 @@ class AdbPairingService : Service() {
         return START_NOT_STICKY
     }
 
+    private enum class PairingOutcome { PAIRED_AND_CONNECTED, PAIRED_ONLY }
+
     /**
-     * 先试通知里抄进来的端口；连不上再重新发现一次挨个试。码错（WRONG_CODE）不再试
-     * 别的端口——码错与端口无关，试了也白试。
+     * 第十一轮配对修复：先用通知里抄的端口直接配（零额外发现，不与看门长驻发现并发）；
+     * 只有该端口连不上才再发现一次挨个试。码错（WRONG_CODE）不再试别的端口。
+     * pair() 成功即「已配对」：撤输码通知、置共享状态让看门服务停；之后连助手/建会话
+     * 失败单独报「已配对，助手没连上」，不再让用户重输已作废的码。
      */
-    private suspend fun pairWithCandidates(hintedPort: Int?, code: String) {
+    private suspend fun pairWithCandidates(hintedPort: Int?, code: String): PairingOutcome {
         val app = applicationContext as NestroApplication
         val controller = app.mikaVirtualDisplayController
-        val discovered = runCatching { controller.findPairingPorts(3_000L) }.getOrDefault(emptyList())
-        val candidates = (listOfNotNull(hintedPort) + discovered).distinct()
-        if (candidates.isEmpty()) throw AdbPairingException(
-            AdbPairingException.Reason.CONNECT_FAILED, "no pairing port discovered"
-        )
         var lastFailure: Throwable? = null
-        for (port in candidates) {
+
+        suspend fun tryPort(port: Int): PairingOutcome? {
             try {
                 controller.pair(port, code)
+            } catch (t: Throwable) {
+                lastFailure = t
+                return null
+            }
+            // 已配对：从这里起失败都不再是「配对失败」。
+            AdbPairingState.paired = true
+            AdbPairingNotification.cancelCodeEntry(this@AdbPairingService)
+            return try {
                 controller.connectHelper()
-                val session = controller.createSession(width = 540, height = 960, densityDpi = 420)
+                controller.createSession(width = 540, height = 960, densityDpi = 420)
                 controller.activatePhoneAgent()
                 val prefs = applicationContext.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
                 if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
-                return
+                PairingOutcome.PAIRED_AND_CONNECTED
             } catch (t: Throwable) {
-                lastFailure = t
-                // 码错与端口无关，不再试别的端口；连接失败才换端口再试。
-                if ((t as? AdbPairingException)?.reason == AdbPairingException.Reason.WRONG_CODE) break
+                PairingOutcome.PAIRED_ONLY
             }
+        }
+
+        if (hintedPort != null) {
+            tryPort(hintedPort)?.let { return it }
+            if ((lastFailure as? AdbPairingException)?.reason == AdbPairingException.Reason.WRONG_CODE) {
+                throw lastFailure!!
+            }
+        }
+        val discovered = runCatching { controller.findPairingPorts(3_000L) }.getOrDefault(emptyList())
+        val candidates = discovered.filter { it != hintedPort }
+        if (hintedPort == null && candidates.isEmpty()) throw AdbPairingException(
+            AdbPairingException.Reason.CONNECT_FAILED, "no pairing port discovered"
+        )
+        for (port in candidates) {
+            tryPort(port)?.let { return it }
+            if ((lastFailure as? AdbPairingException)?.reason == AdbPairingException.Reason.WRONG_CODE) break
         }
         throw lastFailure ?: AdbPairingException(
             AdbPairingException.Reason.CONNECT_FAILED, "pairing failed without a reported cause"
