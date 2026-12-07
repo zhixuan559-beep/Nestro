@@ -11,8 +11,12 @@ import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentGrantStore
 import app.nestro.phone.PairingDeviceState
 import app.nestro.phone.PairingStep
+import app.nestro.phone.StepTimeoutException
 import app.nestro.phone.openDeveloperOptions
 import app.nestro.phone.resolvePairingProgress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -98,12 +102,16 @@ internal fun PhoneAgentPage(
      */
     notificationsEnabledOverride: (() -> Boolean)? = null,
     channelDegradedOverride: (() -> Boolean)? = null,
+    onReconnectRetry: (suspend () -> Unit)? = null,
 ) {
     val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val app = remember { context.applicationContext as NestroApplication }
     val displayController = remember { app.mikaVirtualDisplayController }
+    val pairingSnapshot by AdbPairingState.snapshot.collectAsState()
     val helperBinder by displayController.helperState().collectAsState()
+    val controllerSession by displayController.sessionState.collectAsState()
+    val activeEnvironment by PhoneAgentExecutionEnvironmentProvider.activeState.collectAsState()
     val helperConnected = helperBinder != null
     var deviceState by remember { mutableStateOf<PairingDeviceState?>(null) }
     var detectionTick by remember { mutableStateOf(0) }
@@ -118,12 +126,17 @@ internal fun PhoneAgentPage(
     var rePairing by remember { mutableStateOf(false) }
     var silentReconnectTried by remember { mutableStateOf(false) }
 
-    // 从系统设置页返回应用时立即重新检测状态，再决定下一步。
+    LaunchedEffect(context) {
+        withContext(Dispatchers.IO) { AdbPairingState.ensureLoaded(context) }
+    }
+
+    // 从系统设置页返回应用时立即重新检测状态与已保存配对状态，再决定下一步。
     val lifecycleOwner = remember(context) { context as? LifecycleOwner }
     DisposableEffect(lifecycleOwner) {
         if (lifecycleOwner == null) return@DisposableEffect onDispose {}
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
+                AdbPairingState.ensureLoaded(context)
                 detectionTick++
                 notificationTick++
             }
@@ -133,12 +146,14 @@ internal fun PhoneAgentPage(
     }
 
     // 第 6 轮口径：配对与环境两项事实决定可派活；授权由配对成功时系统自动发。
-    val environmentActive = PhoneAgentExecutionEnvironmentProvider.active != null
+    val environmentActive = activeEnvironment != null
     val ready = helperConnected && environmentActive
+    val isPaired = pairingSnapshot.paired || helperConnected
     val pairingPorts = deviceState?.pairingPorts.orEmpty()
     val pairingProgress = deviceState?.let(::resolvePairingProgress)
-    val showFlow = !ready || rePairing
-    val discoveredPortCandidate = pairingPorts.lastOrNull() ?: AdbPairingState.discoveredPort
+    val showFlow = (!ready && !isPaired) || rePairing
+    val showReconnectCard = !ready && isPaired && !rePairing
+    val discoveredPortCandidate = pairingPorts.lastOrNull() ?: pairingSnapshot.discoveredPort
 
     LaunchedEffect(discoveredPortCandidate) {
         if (!manualPortEdited && discoveredPortCandidate != null && discoveredPortCandidate in 1..65535) {
@@ -147,22 +162,18 @@ internal fun PhoneAgentPage(
     }
 
     // 助手在：虚拟屏没建好就自动建好，授权过期就自动续一次；都不问用户。
-    LaunchedEffect(helperBinder) {
+    // 已配对但助手断连且尚无失败记录时：进页自动无感重连一次（不重输码）；若刚失败过则留给用户点「连接重试」。
+    LaunchedEffect(helperBinder, pairingSnapshot.inProgress, isPaired) {
         if (helperBinder == null) {
-            if (!silentReconnectTried) {
+            if (isPaired && !pairingSnapshot.inProgress && pairingSnapshot.lastError == null && !silentReconnectTried) {
                 silentReconnectTried = true
-                // 之前配对过的设备：无线调试还开着就能直接连回来，不用再输码。
-                runCatching { displayController.connectHelper() }
+                runCatching { displayController.connectAndActivate() }
             }
             return@LaunchedEffect
         }
-        if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
-        val session = displayController.currentSession()
-            ?: runCatching { displayController.createSession(width = 540, height = 960, densityDpi = 420) }.getOrNull()
-        if (session != null) {
-            virtualSession = session
-            if (PhoneAgentExecutionEnvironmentProvider.active == null) displayController.activatePhoneAgent()
-        }
+        if (pairingSnapshot.inProgress) return@LaunchedEffect
+        val session = runCatching { displayController.ensureSessionAndActivate() }.getOrNull()
+        if (session != null) virtualSession = session
     }
 
     // 第 10 轮：发输码通知的职责整体移到看门前台服务（AdbPairingWatchdogService）——
@@ -257,7 +268,35 @@ internal fun PhoneAgentPage(
     val statusText = when {
         ready -> "已就绪，可以直接派活"
         helperConnected -> "助手已连上，正在准备虚拟屏…"
+        isPaired && pairingSnapshot.inProgress ->
+            pairingSnapshot.stageMessage.ifBlank { "已配对，正在连接助手…" }
+        isPaired -> "已配对，助手尚未连接"
+        pairingSnapshot.inProgress ->
+            pairingSnapshot.stageMessage.ifBlank { "正在配对…" }
         else -> "还没配对——点一下授权，跟着引导输一次配对码就能用"
+    }
+    val statusDetailMessage = message.ifBlank { pairingSnapshot.lastError.orEmpty() }
+
+    fun retryConnection() {
+        if (busy || pairingSnapshot.inProgress) return
+        busy = true
+        message = "正在重连无线调试助手…"
+        scope.launch {
+            val failure = runCatching {
+                if (onReconnectRetry != null) {
+                    onReconnectRetry()
+                } else {
+                    virtualSession = displayController.connectAndActivate()
+                }
+            }.exceptionOrNull()
+            busy = false
+            message = if (failure == null) {
+                "已就绪，可以直接派活"
+            } else {
+                AdbPairingState.snapshot.value.lastError
+                    ?: "连接没成功，确认「无线调试」开着后再点「连接重试」"
+            }
+        }
     }
 
     fun pairAndConnect() {
@@ -269,24 +308,42 @@ internal fun PhoneAgentPage(
         busy = true
         message = "正在配对…"
         scope.launch {
-            val ok = runCatching {
-                displayController.pair(port, pairingCode)
-                AdbPairingState.paired = true
-                AdbPairingNotification.cancelCodeEntry(context)
-                displayController.connectHelper()
-                val session = displayController.createSession(width = 540, height = 960, densityDpi = 420)
-                virtualSession = session
-                displayController.activatePhoneAgent()
-            }.isSuccess
+            val pairFailure = runCatching {
+                AdbPairingState.markInProgress("正在与本机无线调试配对（端口 $port）…")
+                withTimeoutOrNull(12_000L) {
+                    displayController.pair(port, pairingCode)
+                    true
+                } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_PAIR)
+            }.exceptionOrNull()
+            if (pairFailure != null) {
+                val msg = AdbPairingNotification.humanizePairingFailure(
+                    AdbPairingNotification.STAGE_PAIR,
+                    pairFailure,
+                )
+                AdbPairingState.markPairingFailed(context, AdbPairingNotification.STAGE_PAIR, msg)
+                busy = false
+                pairingCode = ""
+                message = msg
+                return@launch
+            }
+            AdbPairingState.markPaired(context, port)
+            AdbPairingNotification.cancelCodeEntry(context)
+            AdbPairingWatchdogService.stop(context)
+            val connectFailure = runCatching {
+                virtualSession = displayController.connectAndActivate()
+            }.exceptionOrNull()
             busy = false
             pairingCode = ""
-            if (ok) {
+            if (connectFailure == null) {
                 message = "已就绪，可以直接派活"
                 rePairing = false
                 delay(900)
                 onBack()
             } else {
-                message = "没连上，再看一眼配对页是不是还开着，码有没有输错"
+                // 配对已成功但连接失败：保留已配对状态并切回连接重试卡片，不要求重输码。
+                rePairing = false
+                message = AdbPairingState.snapshot.value.lastError
+                    ?: "已配对，但助手没连上：点「连接重试」就行，不用再输码。"
             }
         }
     }
@@ -304,7 +361,32 @@ internal fun PhoneAgentPage(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("当前状态", color = Ink, style = NestroTypeScale.rowTitle)
                 Text(statusText, color = if (ready) Mint else Muted, style = NestroTypeScale.secondary)
-                if (message.isNotBlank()) Text(message, color = Mint, style = NestroTypeScale.secondary)
+                if (statusDetailMessage.isNotBlank()) Text(statusDetailMessage, color = Mint, style = NestroTypeScale.secondary)
+            }
+        }
+        if (showReconnectCard) {
+            Surface(color = Card, shape = RoundedCornerShape(12.dp), shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("连接无线调试助手", color = Ink, style = NestroTypeScale.rowTitle)
+                    Text(
+                        "已完成配对，不用再输配对码；确认「无线调试」开着后点下面重试连接。",
+                        color = Muted,
+                        style = NestroTypeScale.secondary,
+                    )
+                    Button(
+                        onClick = { retryConnection() },
+                        enabled = !busy && !pairingSnapshot.inProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg),
+                    ) { Text(if (busy || pairingSnapshot.inProgress) "正在连接…" else "连接重试") }
+                    TextButton(
+                        onClick = {
+                            rePairing = true
+                            message = ""
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("重新配对", color = Muted) }
+                }
             }
         }
         if (showFlow) {
@@ -432,7 +514,7 @@ internal fun PhoneAgentPage(
             ) { Text("重新配对", color = Muted) }
         }
     }
-    virtualSession?.let { PhoneAgentPreviewWindow(it) }
+    (controllerSession ?: virtualSession)?.let { PhoneAgentPreviewWindow(it) }
 }
 }
 

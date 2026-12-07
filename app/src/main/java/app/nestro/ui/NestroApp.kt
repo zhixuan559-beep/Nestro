@@ -38,10 +38,12 @@ import app.nestro.data.KnowledgeDocumentEntity
 import app.nestro.data.KnowledgeChunkEntity
 import app.nestro.data.ConversationRecallSource
 
-import app.nestro.phone.PhoneAgentPlanner
+import app.nestro.phone.AdbPairingState
+import app.nestro.phone.PhoneAgentBannerState
+import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentExecutor
 import app.nestro.phone.PhoneAgentNotifications
-import app.nestro.phone.PhoneAgentBannerState
+import app.nestro.phone.PhoneAgentPlanner
 import app.nestro.phone.resolvePhoneAgentBanner
 import app.nestro.data.PhoneAgentTaskEntity
 import app.nestro.data.PhoneAgentTaskLogEntity
@@ -173,6 +175,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
@@ -370,7 +375,26 @@ fun NestroApp(initialPage: String = "home") {
     var activeProjectId by projectSpaceUiState.activeProjectId
     // 步骤 b：对话里的小窗读当前隔离屏会话；回对话页时重读（会话在手机任务页创建）。
     val virtualDisplayController = remember { appRuntime.mikaVirtualDisplayController }
+    val pairingSnapshot by AdbPairingState.snapshot.collectAsState()
+    val helperBinder by virtualDisplayController.helperState().collectAsState()
+    val controllerVirtualSession by virtualDisplayController.sessionState.collectAsState()
+    val activePhoneEnvironment by PhoneAgentExecutionEnvironmentProvider.activeState.collectAsState()
     var conversationVirtualSession by remember { mutableStateOf(virtualDisplayController.currentSession()) }
+    LaunchedEffect(controllerVirtualSession) {
+        conversationVirtualSession = controllerVirtualSession
+    }
+    val appLifecycleOwner = remember(context) { context as? LifecycleOwner }
+    DisposableEffect(appLifecycleOwner) {
+        if (appLifecycleOwner == null) return@DisposableEffect onDispose {}
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                AdbPairingState.ensureLoaded(context)
+                conversationVirtualSession = virtualDisplayController.currentSession()
+            }
+        }
+        appLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { appLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     fun readableSourcesFor(targetProjectId: String): Set<String> {
         val eligible = projects.filter { it.archivedAt == 0L && it.id != targetProjectId }.map { it.id }.toSet()
         return ProjectAccessControlStore.grantedReadableSourceProjects(prefs, targetProjectId).intersect(eligible)
@@ -604,12 +628,14 @@ fun NestroApp(initialPage: String = "home") {
     val currentAgentName = selectedExpert.takeIf { it != "通用助手" && it in experts }
     val currentAgentProfile = currentAgentName?.let { expertProfiles[it] ?: ExpertProfile() } ?: mainAssistantProfile
     val mascotDisplaySize = MascotDisplaySize.fromStored(currentAgentProfile.mascotSize.ifBlank { null })
-    val customMascotBitmap = remember(currentAgentProfile.customMascotPath) {
-        loadCustomMascotBitmap(currentAgentProfile.customMascotPath.ifBlank { null })
-    }
-    val mainCustomMascotBitmap = remember(mainAssistantProfile.customMascotPath) {
-        loadCustomMascotBitmap(mainAssistantProfile.customMascotPath.ifBlank { null })
-    }
+    val customMascotBitmap = rememberCustomMascotBitmap(
+        currentAgentProfile.customMascotPath.ifBlank { null },
+        maxDimensionPx = 512,
+    )
+    val mainCustomMascotBitmap = rememberCustomMascotBitmap(
+        mainAssistantProfile.customMascotPath.ifBlank { null },
+        maxDimensionPx = 256,
+    )
     fun updateAgentProfile(agentName: String?, profile: ExpertProfile) {
         val error = ExpertProfileCodec.validate(profile, skills.keys)
         if (error != null) {
@@ -1186,7 +1212,7 @@ fun NestroApp(initialPage: String = "home") {
                 automaticMemoryEnabled = prefs.getBoolean("automatic_memory_enabled", false)
                 // Re-resolve below after the restored active project ID is applied.
                 reasoningEffort = prefs.getString("reasoning_effort_v1", "low") ?: "low"
-                modelUiState.initialize()
+                modelUiState.initializeAsync()
                 persistedConversationVersions.clear()
                 conversations = ConversationPreferencesStore.loadConversations(prefs)
                 projects = ProjectPreferencesStore.loadProjects(prefs)
@@ -1415,6 +1441,7 @@ fun NestroApp(initialPage: String = "home") {
                         file.delete()
                         error("这张图读不出来，换一张试试")
                     }
+                    invalidateCustomMascotCache(file.absolutePath)
                     file.absolutePath
                 }
             }
@@ -1543,7 +1570,7 @@ fun NestroApp(initialPage: String = "home") {
             status = "检测到未完成的备份恢复，自动回滚失败：" + (error.message ?: "未知错误")
             return@LaunchedEffect
         }
-        modelUiState.initialize()
+        modelUiState.initializeAsync()
         val startup = appRuntime.conversationStartupCoordinator.restore(prefs)
         // #2124：restore() 挂起后可能续在 IO 工作线程上置态，测试帧时钟会把重组也带到该线程，首次组合 LazyColumn 时 Choreographer 无 Looper 而崩；置态收敛到主线程（生产上本就主线程，无行为变化）。
         withContext(Dispatchers.Main.immediate) {
@@ -1623,6 +1650,16 @@ fun NestroApp(initialPage: String = "home") {
             // 第十一轮第 9 项：进软件不播报正常状态——模型配好了就静默，
         // 此前弹「模型已就绪」（Adrian 听到的「本地模型已链接」）删掉。
         if (config.apiKey.isNotBlank() && config.model.isNotBlank() && status == "尚未配置模型") status = ""
+        }
+        withContext(Dispatchers.IO) {
+            val snap = AdbPairingState.ensureLoaded(context)
+            if (snap.paired &&
+                !virtualDisplayController.helperConnected &&
+                !snap.inProgress &&
+                snap.lastError == null
+            ) {
+                runCatching { virtualDisplayController.connectAndActivate() }
+            }
         }
     }
 
@@ -2688,9 +2725,10 @@ fun NestroApp(initialPage: String = "home") {
                     // 真机回归第 6 项：顶栏吃系统 insets——targetSdk 35 下系统强制全面屏，
                     // 内容会画到状态栏/挖孔下面；statusBarsPadding 让整条顶栏按系统安全区下移，
                     // 吉祥物完整落在挖孔下方，不许靠目测硬编码偏移。
+                    val hasDraftInput by remember { derivedStateOf { draft.isNotBlank() } }
                     val mascotState = deriveMascotState(
                         // 第十一轮第 8 项：长按说话聆听中也进 Listening 动效，与打字同级。
-                        userTyping = draft.isNotBlank() || voiceStatus.contains("聆听"),
+                        userTyping = hasDraftInput || voiceStatus.contains("聆听"),
                         busy = busy,
                         hasPlan = activeProjectPlan != null && activeProjectPlanConversationId == activeConversationId,
                         idleSeconds = mascotIdleSeconds,
@@ -2837,9 +2875,10 @@ fun NestroApp(initialPage: String = "home") {
                                         name = mascotFullscreenTarget?.first ?: currentAgentName ?: assistantDisplayName,
                                         size = 240.dp,
                                         state = mascotState,
-                                        customImage = remember(fullscreenProfile.customMascotPath) {
-                                            loadCustomMascotBitmap(fullscreenProfile.customMascotPath.ifBlank { null })
-                                        },
+                                        customImage = rememberCustomMascotBitmap(
+                                            fullscreenProfile.customMascotPath.ifBlank { null },
+                                            maxDimensionPx = 1024,
+                                        ),
                                         elevated = true,
                                     )
                                     Spacer(Modifier.height(20.dp))
@@ -2851,43 +2890,69 @@ fun NestroApp(initialPage: String = "home") {
                         }
                     }
 
-                    // 第 6 轮：横幅只看配对与环境两项事实——无障碍整套已删除，
-                    // 助手未配对时亮配对横幅（否则首页看着正常、实际执行会失败）。
-                    val phoneAgentHelperConnected =
-                        (context.applicationContext as? app.nestro.NestroApplication)?.mikaVirtualDisplayController?.helperConnected == true
+                    // 第 6/13 轮：横幅读统一配对状态源（AdbPairingState + helperState + activeEnvironment）——
+                    // 后台配对/连接完成后立即同步，无需重启或切页；已配对但断连时给出「连接重试」而非「去配对」。
+                    val phoneAgentHelperConnected = helperBinder != null
+                    val phoneAgentPaired = pairingSnapshot.paired || phoneAgentHelperConnected
                     val phoneAgentBannerState = resolvePhoneAgentBanner(
                         page = page,
                         helperConnected = phoneAgentHelperConnected,
-                        environmentActive = app.nestro.phone.PhoneAgentExecutionEnvironmentProvider.active != null,
+                        environmentActive = activePhoneEnvironment != null,
+                        paired = phoneAgentPaired,
                     )
                     if (phoneAgentBannerState != PhoneAgentBannerState.HIDDEN) {
+                        val bannerTitle = when (phoneAgentBannerState) {
+                            PhoneAgentBannerState.MISSING_PAIRING -> "首次使用请先配对无线调试助手"
+                            PhoneAgentBannerState.PAIRED_DISCONNECTED ->
+                                if (pairingSnapshot.inProgress) "已配对，正在连接无线调试助手…" else "已配对，无线调试助手未连接"
+                            PhoneAgentBannerState.MISSING_ENVIRONMENT -> "虚拟屏未建立，点此前往 Phone Agent 页"
+                            PhoneAgentBannerState.HIDDEN -> ""
+                        }
+                        val bannerSubtitle = when (phoneAgentBannerState) {
+                            PhoneAgentBannerState.MISSING_PAIRING -> "点一下授权，跟着引导输一次配对码就能用"
+                            PhoneAgentBannerState.PAIRED_DISCONNECTED ->
+                                pairingSnapshot.lastError ?: "不用再输配对码，点「连接重试」或去手机控制页重连"
+                            PhoneAgentBannerState.MISSING_ENVIRONMENT -> "回手机控制页看一眼，虚拟屏会自动建好"
+                            PhoneAgentBannerState.HIDDEN -> ""
+                        }
+                        val bannerActionText = when (phoneAgentBannerState) {
+                            PhoneAgentBannerState.MISSING_PAIRING -> "去配对"
+                            PhoneAgentBannerState.PAIRED_DISCONNECTED ->
+                                if (pairingSnapshot.inProgress) "查看" else "连接重试"
+                            PhoneAgentBannerState.MISSING_ENVIRONMENT -> "前往手机控制"
+                            PhoneAgentBannerState.HIDDEN -> ""
+                        }
                         Surface(
                             color = Card2,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = adaptiveContentPadding, vertical = 4.dp),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { page = "phone-agent" }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(
-                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "首次使用请先配对无线调试助手" else "虚拟屏未建立，点此前往 Phone Agent 页",
-                                        color = Ink, style = NestroTypeScale.rowTitle
-                                    )
-                                    Text(
-                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "点一下授权，跟着引导输一次配对码就能用" else "回手机控制页看一眼，虚拟屏会自动建好",
-                                        color = Muted, style = NestroTypeScale.secondary
-                                    )
+                                    Text(bannerTitle, color = Ink, style = NestroTypeScale.rowTitle)
+                                    Text(bannerSubtitle, color = Muted, style = NestroTypeScale.secondary)
                                 }
-                                TextButton(onClick = {
-                                    page = "phone-agent"
-                                }) {
-                                    Text(
-                                        if (phoneAgentBannerState == PhoneAgentBannerState.MISSING_PAIRING) "去配对" else "前往手机控制",
-                                        color = Mint, style = NestroTypeScale.value
-                                    )
+                                TextButton(
+                                    onClick = {
+                                        if (phoneAgentBannerState == PhoneAgentBannerState.PAIRED_DISCONNECTED &&
+                                            !pairingSnapshot.inProgress
+                                        ) {
+                                            scope.launch {
+                                                runCatching { virtualDisplayController.connectAndActivate() }
+                                            }
+                                        } else {
+                                            page = "phone-agent"
+                                        }
+                                    }
+                                ) {
+                                    Text(bannerActionText, color = Mint, style = NestroTypeScale.value)
                                 }
                             }
                         }
@@ -2923,8 +2988,11 @@ fun NestroApp(initialPage: String = "home") {
                                 ) {
                                     // 设计图 01：对话顶部一条居中日期分隔（消息本身不带时间戳，只标今天）。
                                     item {
+                                        val todayHeader = remember {
+                                            SimpleDateFormat("今天 M月d日", Locale.CHINA).format(Date())
+                                        }
                                         Text(
-                                            SimpleDateFormat("今天 M月d日", Locale.CHINA).format(Date()),
+                                            todayHeader,
                                             color = Muted,
                                             style = NestroTypeScale.groupLabel,
                                             modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp),
@@ -3289,9 +3357,10 @@ fun NestroApp(initialPage: String = "home") {
                                         )
                                 },
                                 disabledSkills = disabledSkills,
-                                customImage = remember(targetProfile.customMascotPath) {
-                                    loadCustomMascotBitmap(targetProfile.customMascotPath.ifBlank { null })
-                                },
+                                customImage = rememberCustomMascotBitmap(
+                                    targetProfile.customMascotPath.ifBlank { null },
+                                    maxDimensionPx = 512,
+                                ),
                                 onRename = { newName ->
                                     if (targetName == null) {
                                         val clean = newName.trim()
@@ -3346,13 +3415,6 @@ fun NestroApp(initialPage: String = "home") {
                                 onOpenSettings = { settingsDetail = null; page = "settings" }
                             )
                         }
-                        "comparison" -> ModelComparisonPage(
-                            registry = modelRegistry,
-                            repository = modelRepository,
-                            reasoningEffort = reasoningEffort,
-                            onBack = { page = "home" },
-                            onManageModels = { page = "models" }
-                        )
                         "models" -> ModelManager(
                             profiles = modelProfiles,
                             activeProfileId = activeModelProfileId,
@@ -4322,12 +4384,6 @@ fun NestroApp(initialPage: String = "home") {
                                                     else -> config.model
                                                 }
                                             ) { page = "models" }
-                                            SettingsGroupDivider()
-                                            SettingsGroupRow(
-                                                Icons.Outlined.Tune,
-                                                "双模型比较",
-                                                null
-                                            ) { page = "comparison" }
                                         }
                                         SettingsGroupLabel("连接与扩展")
                                         SettingsGroupCard {
@@ -4412,7 +4468,11 @@ fun NestroApp(initialPage: String = "home") {
                                             SettingsGroupRow(
                                                 Icons.Outlined.Computer,
                                                 "手机控制",
-                                                if ((context.applicationContext as? app.nestro.NestroApplication)?.mikaVirtualDisplayController?.helperConnected == true) "已配对" else "未配对"
+                                                when {
+                                                    helperBinder != null -> "已配对"
+                                                    pairingSnapshot.paired -> "已配对（未连接）"
+                                                    else -> "未配对"
+                                                }
                                             ) { settingsDetail = "phone" }
                                             SettingsGroupDivider()
                                             SettingsGroupRow(
@@ -5119,9 +5179,16 @@ fun NestroApp(initialPage: String = "home") {
                                     }, modifier = Modifier.weight(1f)) { Text("导入项目包") }
                                 }
                                 if (projectPackageStatus.isNotBlank()) Text(projectPackageStatus, color = Muted, style = NestroTypeScale.secondary)
+                                val activeProjects = remember(projects, activeProjectId) {
+                                    projects.filter { it.archivedAt == 0L }
+                                        .sortedByDescending { prefs.getLong("project_last_opened_${it.id}", it.createdAt) }
+                                }
+                                val conversationCountByProject = remember(conversations) {
+                                    conversations.groupingBy { it.projectId }.eachCount()
+                                }
                                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(projects.filter { it.archivedAt == 0L }.sortedByDescending { prefs.getLong("project_last_opened_${it.id}", it.createdAt) }, key = { it.id }) { project ->
-                                        val count = conversations.count { it.projectId == project.id }
+                                    items(activeProjects, key = { it.id }) { project ->
+                                        val count = conversationCountByProject[project.id] ?: 0
                                         Surface(color = if (project.id == activeProjectId) Card2 else Card, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 Row(verticalAlignment = Alignment.CenterVertically) {

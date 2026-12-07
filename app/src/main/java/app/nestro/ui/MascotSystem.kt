@@ -2,6 +2,7 @@ package app.nestro.ui
 
 import android.content.SharedPreferences
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -13,29 +14,34 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.nestro.R
 import app.nestro.data.ExpertProfile
 import app.nestro.data.ExpertProfileCodec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -129,10 +135,59 @@ fun saveMainAssistantProfile(prefs: SharedPreferences, profile: ExpertProfile) {
     saveCustomMascotPath(prefs, profile.customMascotPath.ifBlank { null })
 }
 
-/** 读用户上传的造型图（内部存储文件）；读不到返回 null，调用方回落到内置卡皮巴拉。 */
-fun loadCustomMascotBitmap(path: String?): ImageBitmap? {
+private val customMascotBitmapCache = LruCache<String, ImageBitmap>(8)
+
+private fun customMascotCacheKey(path: String, maxDimensionPx: Int): String {
+    val modified = runCatching { File(path).lastModified() }.getOrDefault(0L)
+    return "$path@$modified@$maxDimensionPx"
+}
+
+internal fun invalidateCustomMascotCache(path: String) {
+    val prefix = "$path@"
+    customMascotBitmapCache.snapshot().keys
+        .filter { it.startsWith(prefix) }
+        .forEach { customMascotBitmapCache.remove(it) }
+}
+
+/** 读用户上传的造型图（内部存储文件），按目标尺寸下采样并缓存；读不到返回 null，调用方回落到内置卡皮巴拉。 */
+fun loadCustomMascotBitmap(path: String?, maxDimensionPx: Int = 512): ImageBitmap? {
     if (path.isNullOrBlank()) return null
-    return runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
+    val key = customMascotCacheKey(path, maxDimensionPx)
+    customMascotBitmapCache.get(key)?.let { return it }
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sampleSize = 1
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        while (maxSide / sampleSize > maxDimensionPx * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        BitmapFactory.decodeFile(path, decodeOpts)?.asImageBitmap()?.also { bmp ->
+            customMascotBitmapCache.put(key, bmp)
+        }
+    }.getOrNull()
+}
+
+/** 异步加载并缓存自定义造型图：命中内存缓存立即返回，未命中切到 Dispatchers.IO 解码，避免主线程卡顿。 */
+@Composable
+internal fun rememberCustomMascotBitmap(path: String?, maxDimensionPx: Int = 512): ImageBitmap? {
+    val normalized = path?.takeIf { it.isNotBlank() }
+    val cached = remember(normalized, maxDimensionPx) {
+        normalized?.let { customMascotBitmapCache.get(customMascotCacheKey(it, maxDimensionPx)) }
+    }
+    return produceState(initialValue = cached, key1 = normalized, key2 = maxDimensionPx) {
+        if (normalized == null) {
+            value = null
+            return@produceState
+        }
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                loadCustomMascotBitmap(normalized, maxDimensionPx)
+            }
+        }
+    }.value
 }
 
 /**
@@ -273,51 +328,62 @@ private const val MOUTH_CLOSED_HEIGHT_FRAC = 0.006f
 private val EYELID_COLOR = Color(0xFFC89A63)
 private val MOUTH_COLOR = Color(0xFF4A2C20)
 
-/** 状态驱动的整体动作参数：呼吸缩放、倾斜、透明度；三处（顶栏/小窗/全屏）共用同一套。 */
-internal data class MascotMotion(
-    val scale: Float,
-    val rotation: Float,
-    val alpha: Float,
-    /** 上下浮动（像素，呼吸同频）：常态看得见的起伏，animated=false 时为 0；
-     * 干活态另叠加敲键盘的短促下压（见 rememberMascotMotion）。 */
-    val translationY: Float = 0f,
-    /** 常态慢摇头（度）：只在 Idle 启用，animated=false 或非 Idle 时为 0。 */
-    val sway: Float = 0f,
+/**
+ * 延迟到 graphicsLayer 绘制阶段才读取的动作状态句柄。
+ * 这样无限动画 tick 不在组合阶段读 .value，动画期间 0 次重组、0 次布局测量；
+ * 且 animated=false（如抽屉列表）不创建任何动画过渡。
+ */
+@Immutable
+internal class MascotMotionState(
+    val breathScale: State<Float>,
+    val bobPhase: State<Float>,
+    val swayPhase: State<Float>,
+    val typingFast: State<Float>,
+    val typingSlow: State<Float>,
+    val rotation: State<Float>,
+    val stateScale: State<Float>,
+    val alpha: State<Float>,
+    val gesturePhase: State<Float>,
+)
+
+private val ZERO_STATE: State<Float> = mutableFloatStateOf(0f)
+private val ONE_STATE: State<Float> = mutableFloatStateOf(1f)
+private val STATIC_MASCOT_MOTION_STATE = MascotMotionState(
+    breathScale = ONE_STATE,
+    bobPhase = ZERO_STATE,
+    swayPhase = ZERO_STATE,
+    typingFast = ZERO_STATE,
+    typingSlow = ZERO_STATE,
+    rotation = ZERO_STATE,
+    stateScale = ONE_STATE,
+    alpha = ONE_STATE,
+    gesturePhase = ZERO_STATE,
 )
 
 @Composable
-internal fun rememberMascotMotion(state: MascotState, animated: Boolean): MascotMotion {
-    // 呼吸：常态 2.4 秒一呼，打盹放慢到 4 秒；说话嘴动改走分层脸部动画
-    // （MascotFaceOverlays 的嘴部椭圆），不再用整图快速脉冲冒充嘴动。
-    // （2026-11-30 第三轮：呼吸幅度 1.03→1.07 并加上下浮动与常态慢摇头——
-    // 真机根因：动画一直在跑，但 3% 缩放（56dp 头像上约 1.7dp）在真机上肉眼不可见，
-    // 常态除呼吸外没有任何可见动作；幅度与浮动必须做到一眼看得出在动。）
-    val density = LocalDensity.current
-    val bobPx = with(density) { 2.dp.toPx() }
+internal fun rememberMascotMotionState(state: MascotState, animated: Boolean): MascotMotionState {
+    if (!animated) return STATIC_MASCOT_MOTION_STATE
     val breathTransition = rememberInfiniteTransition(label = "mascot-breath")
-    val breathScale by breathTransition.animateFloat(
+    val breathDuration = if (state == MascotState.Dozing) 4000 else 2400
+    val breathScale = breathTransition.animateFloat(
         initialValue = 1f,
         targetValue = 1.07f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (state == MascotState.Dozing) 4000 else 2400, easing = FastOutSlowInEasing),
+            animation = tween(breathDuration, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "mascot-breath-scale",
     )
-    // 上下浮动与呼吸同频同相：吸气时整体上浮 2dp。
-    val bobPhase by breathTransition.animateFloat(
+    val bobPhase = breathTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (state == MascotState.Dozing) 4000 else 2400, easing = FastOutSlowInEasing),
+            animation = tween(breathDuration, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "mascot-breath-bob",
     )
-    // 常态慢摇头：约 5.2 秒左右一摆，只在 Idle 幅度最大（±3°）；
-    // （第五轮第 8 项：头部细微跟随——聆听/思考/说话/开心态也带 ±1.5° 的慢摆，
-    // 让头跟着呼吸走，不只待机态有动作；干活态由敲键盘节奏接管，打盹态不动。）
-    val swayPhase by breathTransition.animateFloat(
+    val swayPhase = breathTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -326,10 +392,7 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         ),
         label = "mascot-idle-sway",
     )
-    // 敲键盘节奏（第五轮第 8 项）：只在干活态启用——两路不同频率的短促起伏叠加
-    // （170ms 快敲＋260ms 慢敲），避免节拍器式均匀感；下压约 1.5dp，模拟按键的顿挫。
-    val typingPx = with(density) { 1.5.dp.toPx() }
-    val typingFast by breathTransition.animateFloat(
+    val typingFast = breathTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -338,7 +401,7 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         ),
         label = "mascot-typing-fast",
     )
-    val typingSlow by breathTransition.animateFloat(
+    val typingSlow = breathTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -347,34 +410,7 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         ),
         label = "mascot-typing-slow",
     )
-    // 状态切换改弹簧缓动（第五轮第 8 项）：tween 到目标值就停看着像跳变；
-    // 弹簧带一点过冲再回稳，倾斜/弹跳/变暗的切换才像活物转身，不僵硬。
-    val motionSpring = spring<Float>(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)
-    val rotation by animateFloatAsState(
-        targetValue = when (state) {
-            MascotState.Thinking -> -8f
-            MascotState.Listening -> 6f
-            else -> 0f
-        },
-        animationSpec = motionSpring,
-        label = "mascot-tilt",
-    )
-    val stateScale by animateFloatAsState(
-        targetValue = if (state == MascotState.Happy) 1.08f else 1f,
-        animationSpec = motionSpring,
-        label = "mascot-bounce",
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (state == MascotState.Dozing) 0.72f else 1f,
-        animationSpec = motionSpring,
-        label = "mascot-doze",
-    )
-    // （第九轮第 3 项：常态待机静止不动——呼吸缩放、上下浮动、慢摇头、敲键盘、
-    // 眨眼都只在非待机态跑；Idle 时不读无限过渡的值（不读就不触发重组），
-    // 画面逐帧完全相同。状态切换的弹簧（倾斜/弹跳/变暗）仍保留，
-    // Idle 的目标值本就是静止值（0/1/1），不会因此动起来。）
-    // 第十一轮第 8 项：手势相位（900ms 一循环）；still 时不读，保证待机逐帧静止。
-    val gesturePhaseState = breathTransition.animateFloat(
+    val gesturePhase = breathTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -383,41 +419,97 @@ internal fun rememberMascotMotion(state: MascotState, animated: Boolean): Mascot
         ),
         label = "mascot-gesture-phase",
     )
-    val still = !animated || state == MascotState.Idle
-    val gesturePhase = if (still) 0f else gesturePhaseState.value
-    val scale = (if (still) 1f else breathScale) *
-        (if (animated) stateScale else 1f)
+    val motionSpring = spring<Float>(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow)
+    val rotation = animateFloatAsState(
+        targetValue = when (state) {
+            MascotState.Thinking -> -8f
+            MascotState.Listening -> 6f
+            else -> 0f
+        },
+        animationSpec = motionSpring,
+        label = "mascot-tilt",
+    )
+    val stateScale = animateFloatAsState(
+        targetValue = if (state == MascotState.Happy) 1.08f else 1f,
+        animationSpec = motionSpring,
+        label = "mascot-bounce",
+    )
+    val alpha = animateFloatAsState(
+        targetValue = if (state == MascotState.Dozing) 0.72f else 1f,
+        animationSpec = motionSpring,
+        label = "mascot-doze",
+    )
+    return remember(breathTransition, rotation, stateScale, alpha) {
+        MascotMotionState(
+            breathScale = breathScale,
+            bobPhase = bobPhase,
+            swayPhase = swayPhase,
+            typingFast = typingFast,
+            typingSlow = typingSlow,
+            rotation = rotation,
+            stateScale = stateScale,
+            alpha = alpha,
+            gesturePhase = gesturePhase,
+        )
+    }
+}
+
+/**
+ * 在 Layer 阶段读取动画 State，只触发 GPU 图层变换，不触发组合与测量。
+ * 待机态（still=true）不读无限过渡 State，保证逐帧完全静止且 0 图层失效。
+ */
+internal fun Modifier.applyMascotMotion(
+    motion: MascotMotionState,
+    state: MascotState,
+    animated: Boolean,
+): Modifier {
+    if (!animated) return this
+    val still = state == MascotState.Idle
     val swayAmplitude = when (state) {
         MascotState.Idle -> 3f
         MascotState.Listening, MascotState.Thinking, MascotState.Speaking, MascotState.Happy -> 1.5f
         else -> 0f
     }
-    return MascotMotion(
-        scale = scale,
-        rotation = if (animated) rotation + mascotGestureRotation(state, gesturePhase) else 0f,
-        alpha = if (animated) alpha else 1f,
-        translationY = if (still) 0f else {
-            -bobPhase * bobPx +
-                mascotGestureBobDp(state, gesturePhase) * with(density) { 1.dp.toPx() } +
-                if (state == MascotState.Working) (0.65f * typingFast + 0.35f * typingSlow) * typingPx else 0f
-        },
-        sway = if (still) 0f else (swayPhase * 2f - 1f) * swayAmplitude,
-    )
+    return this.graphicsLayer {
+        val rot = motion.rotation.value
+        val sScale = motion.stateScale.value
+        val a = motion.alpha.value
+        if (still) {
+            scaleX = sScale
+            scaleY = sScale
+            rotationZ = rot
+            translationY = 0f
+            alpha = a
+        } else {
+            val gPhase = motion.gesturePhase.value
+            val bScale = motion.breathScale.value
+            val bob = motion.bobPhase.value
+            val sway = if (swayAmplitude != 0f) (motion.swayPhase.value * 2f - 1f) * swayAmplitude else 0f
+            val bobPx = 2.dp.toPx()
+            val typingOffset = if (state == MascotState.Working) {
+                val typingPx = 1.5.dp.toPx()
+                (0.65f * motion.typingFast.value + 0.35f * motion.typingSlow.value) * typingPx
+            } else {
+                0f
+            }
+            scaleX = bScale * sScale
+            scaleY = bScale * sScale
+            rotationZ = rot + mascotGestureRotation(state, gPhase) + sway
+            translationY = -bob * bobPx +
+                mascotGestureBobDp(state, gPhase) * 1.dp.toPx() +
+                typingOffset
+            alpha = a
+        }
+    }
 }
 
 /**
- * 眨眼/嘴动的时间相位（0f–1f 一个周期）：走 rememberInfiniteTransition，
- * 不再用逐帧写 state 的时钟。逐帧时钟（LaunchedEffect + withFrameNanos 每帧
- * 改 state）会让组合永不空闲，仪器测试的 Compose 空闲等待全部超时
- * （#1849：27 项 ComposeNotIdleException / IdlingResourceTimeoutException，
- * 日志称“most likely infinite re-compositions”）。无限过渡动画是 Compose
- * 测试空闲判定豁免的长效动画，与呼吸过渡同款——#1846 全绿时呼吸过渡已在
- * 顶栏跑着，27 项失败全是第 ③ 步新加逐帧时钟之后才出现的。
- * 过渡无条件创建；animated=false 时不读它的值、不触发重组，相位固定为 0
- * （全睁、嘴闭），抽屉小头像等静态处不花帧开销。
+ * 眨眼/嘴动的时间相位（0f–1f 一个周期）：走 rememberInfiniteTransition。
+ * 返回 State 句柄，不在组合阶段读取 .value；animated=false 时不创建过渡。
  */
 @Composable
-private fun rememberMascotFacePhase(animated: Boolean): Pair<Float, Float> {
+private fun rememberMascotFacePhaseStates(animated: Boolean): Pair<State<Float>, State<Float>> {
+    if (!animated) return ZERO_STATE to ZERO_STATE
     val transition = rememberInfiniteTransition(label = "mascot-face")
     val blinkState = transition.animateFloat(
         initialValue = 0f,
@@ -437,14 +529,12 @@ private fun rememberMascotFacePhase(animated: Boolean): Pair<Float, Float> {
         ),
         label = "mascot-mouth-phase",
     )
-    return if (animated) blinkState.value to mouthState.value else 0f to 0f
+    return blinkState to mouthState
 }
 
 /**
  * 分层脸部动画：眨眼（眼皮盖住眼睛）＋说话嘴动（嘴部椭圆张合）。
- * 放在与图片同一整体动作容器内，随呼吸/倾斜一起动；打盹时眼睛几乎闭合（留一条缝）。
- * 位置按正方形原图比例换算：ContentScale.Crop 下显示边取盒子较长边，
- * 居中裁剪的偏移据此算出，方形头像与视频大窗都适用。
+ * 改用单 Canvas 仅在 Draw 阶段读取相位 State，消除每帧 BoxWithConstraints 重组与布局分配。
  */
 @Composable
 internal fun MascotFaceOverlays(
@@ -454,43 +544,65 @@ internal fun MascotFaceOverlays(
     modifier: Modifier = Modifier,
 ) {
     if (!faceOverlaysVisible(state, hasCustomImage)) return
-    // （第九轮第 3 项：待机态不眨眼。animated=false 时 rememberMascotFacePhase
-    // 不读过渡值、相位恒为 0（眼睛全睁），这里把 Idle 也当作不读——
-    // 眨眼周期 3.4s 内画面逐帧相同，待机才算真的静止。）
-    val (blinkPhase, mouthPhase) = rememberMascotFacePhase(animated && state != MascotState.Idle)
-    val openness = if (state == MascotState.Dozing) 0.12f else
-        blinkOpenness((blinkPhase * BLINK_CYCLE_MILLIS).toLong())
-    val mouth = if (state == MascotState.Speaking) mouthOpenness((mouthPhase * MOUTH_CYCLE_MILLIS).toLong()) else 0f
-    BoxWithConstraints(modifier) {
-        val shown = maxOf(maxWidth, maxHeight)
-        val offsetX = (maxWidth - shown) / 2
-        val offsetY = (maxHeight - shown) / 2
-        // 眼皮：从眼顶向下盖，睁眼时高度为 0 不可见。
-        listOf(LEFT_EYE, RIGHT_EYE).forEach { eye ->
-            val lidHeight = shown * eye.heightFrac * (1f - openness)
-            if (lidHeight > 0.5.dp) {
-                Box(
-                    Modifier
-                        .offset(
-                            x = offsetX + shown * (eye.centerXFrac - eye.widthFrac / 2),
-                            y = offsetY + shown * eye.topYFrac,
-                        )
-                        .size(width = shown * eye.widthFrac, height = lidHeight)
-                        .background(EYELID_COLOR, RoundedCornerShape(50)),
+    val (blinkState, mouthState) = rememberMascotFacePhaseStates(animated)
+    val activeFaceAnimation = animated && state != MascotState.Idle
+    Canvas(modifier) {
+        val shown = maxOf(size.width, size.height)
+        val offsetX = (size.width - shown) / 2f
+        val offsetY = (size.height - shown) / 2f
+        val openness = when {
+            state == MascotState.Dozing -> 0.12f
+            activeFaceAnimation -> blinkOpenness((blinkState.value * BLINK_CYCLE_MILLIS).toLong())
+            else -> 1f
+        }
+        val minVisibleLidPx = 0.5.dp.toPx()
+        if (openness < 1f) {
+            val leftLidH = shown * LEFT_EYE.heightFrac * (1f - openness)
+            if (leftLidH > minVisibleLidPx) {
+                val w = shown * LEFT_EYE.widthFrac
+                val r = minOf(w, leftLidH) / 2f
+                drawRoundRect(
+                    color = EYELID_COLOR,
+                    topLeft = Offset(
+                        offsetX + shown * (LEFT_EYE.centerXFrac - LEFT_EYE.widthFrac / 2f),
+                        offsetY + shown * LEFT_EYE.topYFrac,
+                    ),
+                    size = Size(w, leftLidH),
+                    cornerRadius = CornerRadius(r, r),
+                )
+            }
+            val rightLidH = shown * RIGHT_EYE.heightFrac * (1f - openness)
+            if (rightLidH > minVisibleLidPx) {
+                val w = shown * RIGHT_EYE.widthFrac
+                val r = minOf(w, rightLidH) / 2f
+                drawRoundRect(
+                    color = EYELID_COLOR,
+                    topLeft = Offset(
+                        offsetX + shown * (RIGHT_EYE.centerXFrac - RIGHT_EYE.widthFrac / 2f),
+                        offsetY + shown * RIGHT_EYE.topYFrac,
+                    ),
+                    size = Size(w, rightLidH),
+                    cornerRadius = CornerRadius(r, r),
                 )
             }
         }
-        // 嘴：只在说话时画张合椭圆；其余状态用原图的嘴。
         if (state == MascotState.Speaking) {
+            val mouth = if (activeFaceAnimation) {
+                mouthOpenness((mouthState.value * MOUTH_CYCLE_MILLIS).toLong())
+            } else {
+                0f
+            }
+            val mouthWidth = shown * MOUTH.widthFrac
             val mouthHeight = shown * (MOUTH_CLOSED_HEIGHT_FRAC + (MOUTH.heightFrac - MOUTH_CLOSED_HEIGHT_FRAC) * mouth)
-            Box(
-                Modifier
-                    .offset(
-                        x = offsetX + shown * (MOUTH.centerXFrac - MOUTH.widthFrac / 2),
-                        y = offsetY + shown * (MOUTH.topYFrac + MOUTH.heightFrac / 2) - mouthHeight / 2,
-                    )
-                    .size(width = shown * MOUTH.widthFrac, height = mouthHeight)
-                    .background(MOUTH_COLOR, RoundedCornerShape(50)),
+            val r = minOf(mouthWidth, mouthHeight) / 2f
+            drawRoundRect(
+                color = MOUTH_COLOR,
+                topLeft = Offset(
+                    offsetX + shown * (MOUTH.centerXFrac - MOUTH.widthFrac / 2f),
+                    offsetY + shown * (MOUTH.topYFrac + MOUTH.heightFrac / 2f) - mouthHeight / 2f,
+                ),
+                size = Size(mouthWidth, mouthHeight),
+                cornerRadius = CornerRadius(r, r),
             )
         }
     }
@@ -508,19 +620,9 @@ internal fun MascotFullscreenImage(
     contentDescription: String? = "虚拟形象",
     contentScale: ContentScale = ContentScale.Crop,
 ) {
-    val motion = rememberMascotMotion(state, animated = true)
+    val motion = rememberMascotMotionState(state, animated = true)
     // 图片与分层脸部动画同在一个整体动作容器里，随呼吸/倾斜一起动。
-    Box(
-        modifier.then(
-            Modifier.graphicsLayer(
-                scaleX = motion.scale,
-                scaleY = motion.scale,
-                rotationZ = motion.rotation + motion.sway,
-                translationY = motion.translationY,
-                alpha = motion.alpha,
-            )
-        )
-    ) {
+    Box(modifier.applyMascotMotion(motion, state, animated = true)) {
         if (customImage != null) {
             Image(
                 customImage,

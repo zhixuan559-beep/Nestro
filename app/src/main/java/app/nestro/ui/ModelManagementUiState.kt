@@ -11,6 +11,16 @@ import app.nestro.data.ModelUsageStats
 import app.nestro.data.ModelUsageStatsCodec
 import app.nestro.model.ModelConfigurationRepository
 import app.nestro.model.ModelRequestConfigurationSelector
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class ModelInitializationResult(
+    val config: ModelConfig,
+    val profiles: List<ModelProfileMetadata>,
+    val registry: app.nestro.model.ModelRegistry,
+    val activeProfileId: String,
+    val activeRegistryId: String,
+)
 
 /**
  * Owns the model-management UI state shared by the model settings and chat
@@ -46,6 +56,25 @@ internal class ModelManagementUiState(
 
     /** Restores the active model selection and migrates the legacy single-profile config. */
     fun initialize() {
+        val result = computeInitialization()
+        applyInitialization(result)
+    }
+
+    /** 异步恢复模型配置与加密 Key 校验：IO/KeyStore 操作在 Dispatchers.IO 执行，避免冷启动阻塞主线程。 */
+    suspend fun initializeAsync() {
+        val result = withContext(Dispatchers.IO) { computeInitialization() }
+        withContext(Dispatchers.Main.immediate) { applyInitialization(result) }
+    }
+
+    private fun applyInitialization(result: ModelInitializationResult) {
+        config.value = result.config
+        modelProfiles.value = result.profiles
+        modelRegistry.value = result.registry
+        activeModelProfileId.value = result.activeProfileId
+        activeRegistryModelId.value = result.activeRegistryId
+    }
+
+    private fun computeInitialization(): ModelInitializationResult {
         var loadedConfig = repository.readActiveConfig()
         var profiles = ModelProfileCatalogCodec.decode(
             preferences.getString("model_profiles_v1", "[]") ?: "[]"
@@ -115,11 +144,13 @@ internal class ModelManagementUiState(
             }
         }
 
-        config.value = loadedConfig
-        modelProfiles.value = profiles
-        modelRegistry.value = registry
-        activeModelProfileId.value = activeProfileId
-        activeRegistryModelId.value = activeRegistryId
+        return ModelInitializationResult(
+            config = loadedConfig,
+            profiles = profiles,
+            registry = registry,
+            activeProfileId = activeProfileId,
+            activeRegistryId = activeRegistryId,
+        )
     }
 
     val modelUsage: MutableState<Map<String, ModelUsageStats>> =

@@ -30,7 +30,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -70,69 +69,76 @@ internal fun Suggestion(label: String, onClick: () -> Unit) {
     }
 }
 
+private val VIDEO_MARKER_REGEX = Regex("""\[NESTRO_VIDEO_ASSET:([A-Fa-f0-9-]{36})\]""")
+private const val SETUP_MARKER = "[NESTRO_MEDIA_PROVIDER_SETUP]"
+
 @Composable
 internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, onRetry: (() -> Unit)? = null, onOpenVideo: ((String) -> Unit)? = null, onOpenMediaSetup: (() -> Unit)? = null, onPlayVoice: ((String) -> Unit)? = null, onPlayVoiceMessage: ((ChatMessage) -> Unit)? = null, onRetryVoice: ((String) -> Unit)? = null, playingVoiceMessageId: String? = null, translatedContent: String? = null, onTranslate: ((String) -> Unit)? = null, isTranslating: Boolean = false, modifier: Modifier = Modifier) {
     val user = message.role == "user"
-    val videoMarker = Regex("""\[NESTRO_VIDEO_ASSET:([A-Fa-f0-9-]{36})\]""")
-    val setupMarker = "[NESTRO_MEDIA_PROVIDER_SETUP]"
-    val videoAssetId = videoMarker.find(message.content)?.groupValues?.getOrNull(1)
-    val visibleContent = message.content.replace(videoMarker, "").replace(setupMarker, "").trim()
+    val videoAssetId = remember(message.content) {
+        VIDEO_MARKER_REGEX.find(message.content)?.groupValues?.getOrNull(1)
+    }
+    val visibleContent = remember(message.content) {
+        message.content.replace(VIDEO_MARKER_REGEX, "").replace(SETUP_MARKER, "").trim()
+    }
     // 第五轮第 6 项：已翻译时气泡显示译文，再点切回原文；朗读读当前显示的文本。
     val displayContent = translatedContent ?: visibleContent
     // 改版新 a 步：语音消息（内容带 [NESTRO_VOICE:毫秒] 前缀）画成设计图 01 的蓝色波形气泡；
     // 点气泡朗读转写文本（原始录音未保留，TTS 回放是目前唯一能播的形态）。
-    val voice = VoiceMessageMarker.parse(message.content)
+    val voice = remember(message.content) { VoiceMessageMarker.parse(message.content) }
     Row(modifier.fillMaxWidth(), horizontalArrangement = if (user) Arrangement.End else Arrangement.Start) {
         Column(horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
             if (voice != null && user) {
                 // 第十一轮第 3 项定式：蓝色气泡，左侧圆形播放键 + 波形 + 右侧时长；
                 // 气泡下转写文本（done）/「正在听…」（pending）/人话失败+重试（failed），再下「已读」。
-                Surface(
-                    onClick = {
-                        if (onPlayVoiceMessage != null) onPlayVoiceMessage(message)
-                        else onPlayVoice?.invoke(voice.transcript)
-                    },
-                    color = VoiceBubbleBlue,
-                    shape = RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomEnd = 6.dp, bottomStart = 19.dp),
-                    modifier = Modifier.width(250.dp)
-                        .semantics { contentDescription = "语音消息 ${formatVoiceDuration(voice.durationMs)}" }
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(11.dp)
-                    ) {
-                        Box(
-                            Modifier.size(34.dp).background(Color.White, CircleShape),
-                            contentAlignment = Alignment.Center
+                        val waveHeights = remember(message.id) { voiceWaveHeights(message.id) }
+                        val durationText = remember(voice.durationMs) { formatVoiceDuration(voice.durationMs) }
+                        Surface(
+                            onClick = {
+                                if (onPlayVoiceMessage != null) onPlayVoiceMessage(message)
+                                else onPlayVoice?.invoke(voice.transcript)
+                            },
+                            color = VoiceBubbleBlue,
+                            shape = RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp, bottomEnd = 6.dp, bottomStart = 19.dp),
+                            modifier = Modifier.width(250.dp)
+                                .semantics { contentDescription = "语音消息 $durationText" }
                         ) {
-                            Icon(
-                                if (playingVoiceMessageId == message.id) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (playingVoiceMessageId == message.id) "暂停语音" else "播放语音",
-                                tint = VoiceBubbleBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Row(
-                            Modifier.weight(1f).height(23.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // 波形种子用 message.id：pending 时转写为空，种子不能用转写文本。
-                            voiceWaveHeights(message.id).forEach { barHeight ->
+                            Row(
+                                Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                            ) {
                                 Box(
-                                    Modifier.width(3.dp).height(barHeight.dp)
-                                        .background(Color.White, RoundedCornerShape(2.dp))
+                                    Modifier.size(34.dp).background(Color.White, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        if (playingVoiceMessageId == message.id) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                        contentDescription = if (playingVoiceMessageId == message.id) "暂停语音" else "播放语音",
+                                        tint = VoiceBubbleBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Row(
+                                    Modifier.weight(1f).height(23.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    // 波形种子用 message.id：pending 时转写为空，种子不能用转写文本。
+                                    waveHeights.forEach { barHeight ->
+                                        Box(
+                                            Modifier.width(3.dp).height(barHeight.dp)
+                                                .background(Color.White, RoundedCornerShape(2.dp))
+                                        )
+                                    }
+                                }
+                                Text(
+                                    durationText,
+                                    color = Color.White,
+                                    style = NestroTypeScale.value
                                 )
                             }
                         }
-                        Text(
-                            formatVoiceDuration(voice.durationMs),
-                            color = Color.White,
-                            style = NestroTypeScale.value
-                        )
-                    }
-                }
                 when (voice.state) {
                     VoiceMessageState.PENDING -> Text(
                         "正在听…",
@@ -191,11 +197,12 @@ internal fun MessageBubble(message: ChatMessage, onEdit: (() -> Unit)? = null, o
                     if (user) {
                         Text(displayContent, color = Bg, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
                     } else {
-                        Text(renderMarkdownLite(displayContent), color = Ink, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
+                        val renderedMarkdown = remember(displayContent) { renderMarkdownLite(displayContent) }
+                        Text(renderedMarkdown, color = Ink, modifier = Modifier.padding(13.dp), style = NestroTypeScale.body)
                     }
                 }
             }
-            if (!user && setupMarker in message.content && onOpenMediaSetup != null) {
+            if (!user && SETUP_MARKER in message.content && onOpenMediaSetup != null) {
                 TextButton(
                     onClick = onOpenMediaSetup,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
@@ -350,7 +357,7 @@ internal fun MascotAvatar(
     elevated: Boolean = false,
 ) {
     val mark = if (avatar.isNotBlank() && avatar != "✦") avatar else name.firstOrNull()?.toString() ?: "✦"
-    val motion = rememberMascotMotion(state, animated)
+    val motion = rememberMascotMotionState(state, animated)
     Box(
         Modifier.size(size)
             .shadow(if (elevated) 6.dp else 0.dp, CircleShape)
@@ -363,13 +370,7 @@ internal fun MascotAvatar(
                 customImage,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = motion.scale,
-                        scaleY = motion.scale,
-                        rotationZ = motion.rotation + motion.sway,
-                        translationY = motion.translationY,
-                        alpha = motion.alpha,
-                    )
+                    .applyMascotMotion(motion, state, animated)
                     .clip(CircleShape),
                 contentScale = ContentScale.Crop
             )
@@ -377,13 +378,7 @@ internal fun MascotAvatar(
             // 分层脸部动画（眨眼/嘴动）与图片同在一个整体动作容器里，随呼吸/倾斜一起动。
             Box(
                 Modifier.fillMaxSize()
-                    .graphicsLayer(
-                        scaleX = motion.scale,
-                        scaleY = motion.scale,
-                        rotationZ = motion.rotation + motion.sway,
-                        translationY = motion.translationY,
-                        alpha = motion.alpha,
-                    )
+                    .applyMascotMotion(motion, state, animated)
                     .clip(CircleShape),
             ) {
                 // 状态换姿态图时淡入淡出（第五轮第 8 项）：直接换图会跳变；
@@ -564,7 +559,7 @@ internal fun NavigationDrawerContent(
             shownExperts.forEach { name ->
                 val profile = expertProfiles[name]
                 DrawerChatRow(
-                    avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp, animated = false, customImage = remember(profile?.customMascotPath) { loadCustomMascotBitmap(profile?.customMascotPath) }) },
+                    avatar = { MascotAvatar(mascot = profile?.mascot ?: "capybara", avatar = profile?.avatar ?: "✦", name = name, size = 40.dp, animated = false, customImage = rememberCustomMascotBitmap(profile?.customMascotPath, maxDimensionPx = 256)) },
                     label = name,
                     onClick = { onOpenExpertChat(name) }
                 )

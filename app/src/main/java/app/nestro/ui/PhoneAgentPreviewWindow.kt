@@ -138,8 +138,9 @@ internal fun PhoneAgentPreviewWindow(
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     val bitmap = virtualFrame
                     if (bitmap != null) {
+                        val previewImage = remember(bitmap) { bitmap.asImageBitmap() }
                         Image(
-                            bitmap = bitmap.asImageBitmap(),
+                            bitmap = previewImage,
                             contentDescription = "隔离虚拟屏实时画面",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
