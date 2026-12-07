@@ -63,8 +63,7 @@ class AdbPairingWatchdogServiceTest {
         // stop 是异步的：等服务真停了再放行下一用例，不许带着半死服务进下一轮 start
         // （CI #2180：上一轮服务未停净又 startForegroundService，义务未满足崩进程）。
         waitUntil("看门服务应已停止") { !AdbPairingWatchdogService.isRunning }
-        AdbPairingState.paired = false
-        AdbPairingState.discoveredPort = null
+        AdbPairingState.reset(context)
         AdbPairingNotification.cancelCodeEntry(context)
     }
 
@@ -350,10 +349,10 @@ class AdbPairingWatchdogServiceTest {
         composeRule.onNodeWithText("23456").performScrollTo().assertIsDisplayed()
     }
 
-    /** 第12轮：版本号规则——本轮 1.1，关于页显示当前版本号。 */
+    /** 第13轮：版本号规则——本轮 1.2，关于页显示当前版本号。 */
     @Test(timeout = 120_000)
     fun aboutPageShowsCurrentVersion() {
-        assertTrue(app.nestro.BuildConfig.VERSION_NAME == "1.1")
+        assertTrue(app.nestro.BuildConfig.VERSION_NAME == "1.2")
         composeRule.setContent { AboutPage({}, {}) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("版本 ${app.nestro.BuildConfig.VERSION_NAME}")

@@ -45,9 +45,9 @@ class SettingsStructureTest {
         }
         composeRule.onAllNodesWithText("外观", substring = false).assertCountEquals(2)
         composeRule.onAllNodesWithText("关于", substring = false).assertCountEquals(2)
-        // 每组代表行都在位（原工具目录 15 条 + 资料页搬出项全部收进设置）。
+        // 每组代表行都在位（保留的管理入口与资料页搬出项全部收进设置）。
         listOf(
-            "双模型比较", "MCP", "插件", "能力与授权",
+            "MCP", "插件", "能力与授权",
             "Agent 与群聊", "技能", "自动化", "任务中心",
             "记忆与备份", "知识库", "生成的文件", "项目空间", "最近对话",
             "手机控制", "电脑（虚拟屏）", "电话与语音",

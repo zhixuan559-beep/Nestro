@@ -155,10 +155,9 @@ class NestroAppSmokeTest {
 
     @Test
     fun settingsListsEveryManagementDestination() {
-        // 第十轮第 3 项：原工具目录 15 条 + 资料页搬出项全部收进设置八组。
+        // 第十轮第 3 项：全部管理入口收进设置八组。
         openSettings()
         listOf(
-            "双模型比较",
             "MCP",
             "插件",
             "能力与授权",
