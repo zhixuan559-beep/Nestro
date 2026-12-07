@@ -522,7 +522,7 @@ internal object OpenAiClient {
 
     fun complete(config: ModelConfig, history: List<ChatMessage>, systemPrompt: String, connectTimeoutMillis:Int=20000, readTimeoutMillis:Int=90000, temperature:Double?=null, maxTokens:Int?=null, onProviderUsage: (ProviderTokenUsage?) -> Unit = {}): String {
         if (config.protocol != app.nestro.model.ModelApiProtocol.OPENAI_CHAT_COMPLETIONS) {
-            return completeNative(config, history, systemPrompt, connectTimeoutMillis, readTimeoutMillis, maxTokens, onProviderUsage)
+            return completeNative(config, history, systemPrompt, connectTimeoutMillis, readTimeoutMillis, temperature, maxTokens, onProviderUsage)
         }
         val connection = ChatHttpTransport.open(config.baseUrl).also {
             ChatHttpTransport.configure(it, config.apiKey, connectTimeoutMillis, readTimeoutMillis, streaming = false)
@@ -562,7 +562,7 @@ internal object OpenAiClient {
 
     suspend fun stream(config: ModelConfig, history: List<ChatMessage>, systemPrompt: String, temperature: Double? = null, maxTokens: Int? = null, requestId: String = UUID.randomUUID().toString(), onProviderUsage: (ProviderTokenUsage?) -> Unit = {}, onChunk: suspend (String) -> Unit): String = withContext(Dispatchers.IO) {
         if (config.protocol != app.nestro.model.ModelApiProtocol.OPENAI_CHAT_COMPLETIONS) {
-            return@withContext streamNative(config, history, systemPrompt, maxTokens, requestId, onProviderUsage, onChunk)
+            return@withContext streamNative(config, history, systemPrompt, temperature, maxTokens, requestId, onProviderUsage, onChunk)
         }
         val connection = ChatHttpTransport.open(config.baseUrl).also {
             ChatHttpTransport.configure(it, config.apiKey, 20_000, 90_000, streaming = true)
@@ -642,16 +642,21 @@ internal object OpenAiClient {
         return java.net.URL(base + path)
     }
 
-    private fun nativeBody(
+    // 第十一轮第 7 项：原生协议（Anthropic/Gemini）与 OpenAI 兼容路径同等带上
+    // 资料页的 Temperature 与最大输出 Token——此前 nativeBody 只带 maxTokens，
+    // 用户在资料页调的 Temperature 对这两类模型是摆设。
+    internal fun nativeBody(
         config: ModelConfig,
         history: List<ChatMessage>,
         systemPrompt: String,
+        temperature: Double?,
         maxTokens: Int?
     ): JSONObject {
         val messages = boundedRequestHistory(history, systemPrompt, maxTokens ?: 2048)
         return when (config.protocol) {
             app.nestro.model.ModelApiProtocol.ANTHROPIC_MESSAGES -> JSONObject().apply {
                 put("model", config.model)
+                if (temperature != null) put("temperature", temperature.coerceIn(0.0, 1.0))
                 put("max_tokens", (maxTokens ?: 2048).coerceIn(1, 32768))
                 if (systemPrompt.isNotBlank()) put("system", systemPrompt)
                 put("messages", JSONArray().apply {
@@ -670,7 +675,9 @@ internal object OpenAiClient {
                         put(ChatMessageContentSerializer.geminiContent(message))
                     }
                 })
-                put("generationConfig", JSONObject().put("maxOutputTokens", (maxTokens ?: 2048).coerceIn(1, 32768)))
+                put("generationConfig", JSONObject().put("maxOutputTokens", (maxTokens ?: 2048).coerceIn(1, 32768)).apply {
+                    if (temperature != null) put("temperature", temperature.coerceIn(0.0, 2.0))
+                })
             }
             else -> error("不支持的原生协议")
         }
@@ -706,6 +713,7 @@ internal object OpenAiClient {
         systemPrompt: String,
         connectTimeoutMillis: Int,
         readTimeoutMillis: Int,
+        temperature: Double?,
         maxTokens: Int?,
         onProviderUsage: (ProviderTokenUsage?) -> Unit
     ): String {
@@ -714,7 +722,7 @@ internal object OpenAiClient {
         activeConnections.add(connection)
         try {
             connection.outputStream.use {
-                it.write(nativeBody(config, history, systemPrompt, maxTokens).toString().toByteArray(Charsets.UTF_8))
+                it.write(nativeBody(config, history, systemPrompt, temperature, maxTokens).toString().toByteArray(Charsets.UTF_8))
             }
             val code = connection.responseCode
             val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
@@ -762,6 +770,7 @@ internal object OpenAiClient {
         config: ModelConfig,
         history: List<ChatMessage>,
         systemPrompt: String,
+        temperature: Double?,
         maxTokens: Int?,
         requestId: String,
         onProviderUsage: (ProviderTokenUsage?) -> Unit,
@@ -773,7 +782,7 @@ internal object OpenAiClient {
         requestConnections[requestId] = connection
         val answer = StringBuilder()
         try {
-            val body = nativeBody(config, history, systemPrompt, maxTokens)
+            val body = nativeBody(config, history, systemPrompt, temperature, maxTokens)
             if (config.protocol == app.nestro.model.ModelApiProtocol.ANTHROPIC_MESSAGES) {
                 body.put("stream", true)
             }

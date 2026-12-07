@@ -445,7 +445,8 @@ ${prompt.take(8_000)}
                 tools = visibleRows.map { (spec, definition) ->
                     NativeToolDefinition(spec.id, definition, nativeToolSchema(spec.id, definition), parallelSafe = spec.parallelSafe)
                 },
-                temperature = temperature ?: 0.0,
+                // 第十一轮第 7 项：资料页留空=模型默认，不许擅自改成 0.0。
+                temperature = temperature,
                 maxTokens = maxTokens,
                 onUsage = onUsage,
                 onProviderUsage = onProviderUsage,
@@ -683,7 +684,8 @@ ${prompt.take(8_000)}
                     outputReserveTokens = decisionTokenBudget
                 ),
                 systemPrompt = roundSystem,
-                temperature = temperature ?: 0.0,
+                // 第十一轮第 7 项：资料页留空=模型默认，不许擅自改成 0.0。
+                temperature = temperature,
                 maxTokens = decisionTokenBudget,
                 onUsage = onUsage,
                 onProviderUsage = onProviderUsage,
@@ -724,14 +726,14 @@ ${prompt.take(8_000)}
             val decision = ModelToolDecisionParser.parse(raw) ?: run {
                 // 第 7 轮：解析失败的原文也可能带着 DIRECT/TOOL 行首标记，剥掉再进聊天区；
                 // 剥完为空说明模型只吐了个头，用人话兜底。
-                val clean = stripInternalModeHeader(raw).ifBlank { "模型没有返回正文。" }
+                val clean = cleanAssistantReplyText(raw).ifBlank { "模型没有返回正文。" }
                 val finalRaw = attachGeneratedVideo(clean)
                 markTerminal(AgentTaskStatus.COMPLETED, resultSummary = finalRaw)
                 onDirectAnswer(finalRaw)
                 return ModelToolDispatchResult(directReply = finalRaw)
             }
             if (decision.action == "reply") {
-                val answer = stripInternalModeHeader(
+                val answer = cleanAssistantReplyText(
                     decision.text.ifBlank { if (directMode) "模型没有返回正文。" else raw }
                 ).ifBlank { "模型没有返回正文。" }.take(24_000)
                 val finalAnswer = attachGeneratedVideo(answer)
@@ -745,7 +747,7 @@ ${prompt.take(8_000)}
             }
             if (decision.action != "tool") {
                 // 第 7 轮：未知动作的原文同样先剥内部模式头再进聊天区。
-                val clean = stripInternalModeHeader(raw).ifBlank { "模型没有返回正文。" }
+                val clean = cleanAssistantReplyText(raw).ifBlank { "模型没有返回正文。" }
                 markTerminal(AgentTaskStatus.COMPLETED, resultSummary = clean)
                 return ModelToolDispatchResult(directReply = clean)
             }

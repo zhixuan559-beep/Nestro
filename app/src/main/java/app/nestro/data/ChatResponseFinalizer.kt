@@ -31,9 +31,9 @@ internal object ChatResponseFinalizer {
             result.exceptionOrNull() is kotlinx.coroutines.TimeoutCancellationException -> "请求失败：本次请求超时，请重试或缩短内容。"
             else -> "请求失败：${result.exceptionOrNull()?.message ?: "请检查网络、地址和 Key"}"
         }
-        // 第 7 轮：最后防线——无论哪条上游路径漏了内部模式头，到聊天回复区之前都在这里剥掉；
+        // 第 7 轮 + 第十一轮第 10 项：最后防线——内部模式头与机械词到聊天回复区之前都在这里剥掉；
         // 剥完为空说明模型只吐了个头，用人话兜底。
-        val finalText = stripInternalModeHeader(rawFinalText).ifBlank { "模型没有返回正文。" }
+        val finalText = cleanAssistantReplyText(rawFinalText).ifBlank { "模型没有返回正文。" }
         val priorVersions = previousAssistant?.allVersions().orEmpty()
         val nextVersions = (priorVersions + finalText).filter(String::isNotBlank).distinct().takeLast(20)
         val history = requestHistory + ChatMessage(assistantId, "assistant", finalText, nextVersions, nextVersions.lastIndex)
