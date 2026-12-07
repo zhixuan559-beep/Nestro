@@ -5,6 +5,13 @@ import org.json.JSONObject
 
 /** Provider-native serialization for ephemeral media parts resolved from project assets. */
 internal object ChatMessageContentSerializer {
+    /**
+     * 第十一轮第 3 项：pending/failed 语音剥后为空，不进模型上下文
+     * （boundedHistory 已跳过，此为序列化层守卫与单测锚点）。
+     */
+    fun hasModelContent(message: ChatMessage): Boolean =
+        VoiceMessageMarker.strip(message.content).isNotBlank() || message.mediaParts.isNotEmpty()
+
     private fun images(message: ChatMessage): List<ChatMessageMediaPart> =
         message.mediaParts.filter {
             it.kind == "IMAGE" && it.mimeType.startsWith("image/") && it.dataBase64.isNotBlank()

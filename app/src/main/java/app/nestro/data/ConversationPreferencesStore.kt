@@ -161,7 +161,8 @@ fun saveConversationMessages(
     }
     val record = existing.firstOrNull { it.id == activeId }
         ?: ConversationRecord(activeId.ifBlank { UUID.randomUUID().toString() }, "新对话", System.currentTimeMillis(), emptyList(), projectId)
-    val firstPrompt = messages.firstOrNull { it.role == "user" }?.content?.take(32)?.ifBlank { "新对话" } ?: record.title
+    val firstPrompt = messages.firstOrNull { it.role == "user" }?.content
+        ?.let { VoiceMessageMarker.strip(it) }?.take(32)?.ifBlank { "语音消息" } ?: record.title
     val updated = record.copy(title = if (record.title == "新对话" || record.title == "旧对话") firstPrompt else record.title,
         updatedAt = System.currentTimeMillis(), messages = messages, messagesLoaded = true)
     val next = listOf(updated) + existing.filterNot { it.id == updated.id }
