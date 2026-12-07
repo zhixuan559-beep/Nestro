@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.CopyOnWriteArrayList
 
 class MikaHelperHandoffProvider : ContentProvider() {
     override fun onCreate() = true
@@ -53,8 +54,16 @@ class MikaHelperHandoffProvider : ContentProvider() {
             val expected = prefs.getString(KEY_NONCE_STORE, null) ?: return reject("no_pending_nonce")
             if (!constantTimeEquals(expected, nonce ?: "")) return reject("bad_nonce")
             val deathRecipient = IBinder.DeathRecipient {
-                synchronized(lock) {
-                    if (_shell.value?.asBinder() === binder) _shell.value = null
+                val cleared = synchronized(lock) {
+                    if (_shell.value?.asBinder() === binder) {
+                        _shell.value = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (cleared) {
+                    shellDropListeners.forEach { listener -> runCatching { listener() } }
                 }
             }
             val linked = runCatching { binder.linkToDeath(deathRecipient, 0); true }.getOrDefault(false)
@@ -64,6 +73,7 @@ class MikaHelperHandoffProvider : ContentProvider() {
                 runCatching { binder.unlinkToDeath(deathRecipient, 0) }
                 return reject("nonce_rotation_persist_failed")
             }
+            lastRejectionReason = null
             _shell.value = shell
             return Bundle().apply {
                 putBoolean(KEY_ACCEPTED, true)
@@ -75,6 +85,7 @@ class MikaHelperHandoffProvider : ContentProvider() {
 
     private fun reject(reason: String) = Bundle().apply {
         Log.w(TAG, "helper handoff rejected: " + reason)
+        lastRejectionReason = reason
         putBoolean(KEY_ACCEPTED, false)
         putString(KEY_REASON, reason)
     }
@@ -117,8 +128,26 @@ class MikaHelperHandoffProvider : ContentProvider() {
         private val appProcessToken = Binder()
         private val _shell = MutableStateFlow<IMikaShell?>(null)
         val shell: StateFlow<IMikaShell?> = _shell.asStateFlow()
+        private val shellDropListeners = CopyOnWriteArrayList<() -> Unit>()
+
+        @Volatile
+        var lastRejectionReason: String? = null
+            private set
+
+        fun registerShellDropListener(listener: () -> Unit) {
+            shellDropListeners += listener
+        }
+
+        fun forceClearStaleBinder(expected: IMikaShell? = null) {
+            synchronized(lock) {
+                if (expected == null || _shell.value === expected) {
+                    _shell.value = null
+                }
+            }
+        }
 
         fun issueLaunchNonce(context: android.content.Context): String {
+            lastRejectionReason = null
             val nonce = randomNonce()
             check(
                 context.applicationContext.getSharedPreferences(PREFS, 0).edit()

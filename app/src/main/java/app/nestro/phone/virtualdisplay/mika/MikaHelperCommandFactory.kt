@@ -23,10 +23,11 @@ object MikaHelperCommandFactory {
         val nonce = MikaHelperHandoffProvider.issueLaunchNonce(app)
         val helperClass = "app.nestro.phone.virtualdisplay.mika.MikaHelperMain"
         val processName = packageName + ":helper"
-        val command = "read n; (echo \"\$n\" | CLASSPATH=" + quote(apkPath) +
-            " setsid app_process /system/bin --nice-name=" + quote(processName) + " " +
-            helperClass + " " + quote(packageName) + " " + uid + " " + quote(certPin) + " " + quote(apkPath) +
-            " >/dev/null 2>&1 &); read _"
+        val helperArgs = "app_process /system/bin --nice-name=" + quote(processName) + " " +
+            helperClass + " " + quote(packageName) + " " + uid + " " + quote(certPin) + " " + quote(apkPath)
+        val command = "read n; export CLASSPATH=" + quote(apkPath) +
+            "; (echo \"\$n\" | (if command -v setsid >/dev/null 2>&1; then setsid " + helperArgs +
+            "; else nohup " + helperArgs + "; fi) >/dev/null 2>&1 &); read _"
         return MikaHelperLaunchRequest(command, (nonce + "\n").toByteArray(Charsets.UTF_8))
     }
 

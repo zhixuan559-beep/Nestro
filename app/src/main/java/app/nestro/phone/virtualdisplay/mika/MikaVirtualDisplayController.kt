@@ -10,13 +10,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.hardware.display.DisplayManager
 import android.net.Uri
+import android.os.IBinder
 import android.view.Display
 import android.view.KeyEvent
-import app.nestro.phone.AdbPairingNotification
 import app.nestro.phone.AdbPairingState
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
 import app.nestro.phone.PhoneAgentGrantStore
-import app.nestro.phone.StepTimeoutException
+import app.nestro.phone.virtualdisplay.mika.adb.AdbServiceEndpoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,9 +35,21 @@ class MikaVirtualDisplayController(context: Context) {
     private val displayManager = app.getSystemService(DisplayManager::class.java)
     private val connectMutex = Mutex()
     @Volatile private var activeSession: Session? = null
+    @Volatile private var activeSessionBinder: IBinder? = null
     private val _sessionState = MutableStateFlow<Session?>(null)
     val sessionState: StateFlow<Session?> = _sessionState.asStateFlow()
     @Volatile private var activeEnvironment: MikaPhoneAgentExecutionEnvironment? = null
+
+    init {
+        MikaHelperHandoffProvider.registerShellDropListener {
+            val stale = activeSession
+            activeSessionBinder = null
+            if (stale != null) {
+                runCatching { stale.close() }
+            }
+            detachPhoneAgentEnvironment()
+        }
+    }
 
     val helperConnected get() = adb.shell.value != null
     val virtualExecutionPreferred get() = app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
@@ -47,90 +59,277 @@ class MikaVirtualDisplayController(context: Context) {
     suspend fun pair(pairingPort: Int, pairingCode: String) = adb.pair(pairingPort, pairingCode)
     suspend fun findPairingPorts(timeoutMs: Long = 3_000L) = adb.findPairingPorts(timeoutMs)
     suspend fun findConnectionPorts(timeoutMs: Long = 3_000L) = adb.findConnectionPorts(timeoutMs)
+    suspend fun findConnectionEndpoints(timeoutMs: Long = 3_000L, forceGlobalFallback: Boolean = false): List<AdbServiceEndpoint> =
+        adb.findConnectionEndpoints(timeoutMs, forceGlobalFallback)
     fun watchPairingPorts(onPorts: (List<Int>) -> Unit, onError: (Int) -> Unit): AutoCloseable =
         adb.watchPairingPorts(onPorts, onError)
     /** 第 8 轮：对已发现的连接端口做一次真实建连探测，只问 ADB 通不通。 */
     suspend fun probeAdbConnect(port: Int): Boolean = adb.probeConnectPort(port)
     suspend fun connectHelper() = adb.launchHelper()
+    suspend fun connectHelperResult(
+        manualPort: Int? = null,
+        forceRestartHelper: Boolean = false,
+        forceGlobalDiscovery: Boolean = false,
+        onProgress: ((ConnectStage, String) -> Unit)? = null,
+        timeoutMs: Long = 20_000L,
+    ): ConnectOutcome = adb.launchHelperResult(
+        manualPort = manualPort,
+        forceRestartHelper = forceRestartHelper,
+        forceGlobalDiscovery = forceGlobalDiscovery,
+        onProgress = onProgress,
+        timeoutMs = timeoutMs,
+    )
+
+    sealed interface SessionCreateOutcome {
+        data class Created(val session: Session) : SessionCreateOutcome
+        data class Failed(val failure: ConnectFailure) : SessionCreateOutcome
+    }
+
+    sealed interface ControllerConnectResult {
+        data class Connected(val session: Session) : ControllerConnectResult
+        data class Failed(val failure: ConnectFailure) : ControllerConnectResult
+    }
 
     /** 第 6 轮：经已配对的无线调试连接执行 shell 命令（屏幕读取等走这里）。 */
     suspend fun shellExec(command: String): String = adb.execShellCommand(command)
 
-    suspend fun createSession(width: Int, height: Int, densityDpi: Int): Session = withContext(Dispatchers.IO) {
-        require(width > 0 && height > 0 && densityDpi > 0)
-        val remote = adb.adapterOrNull() ?: throw IllegalStateException("无线调试助手尚未连接")
-        activeSession?.close()
-        val viewport = phoneViewport(width, height, densityDpi)
-        val display = MikaAgentDisplay(remote, viewport.width, viewport.height, viewport.dpi, displayManager)
-        val session = Session(remote, display)
-        activeSession = session
-        _sessionState.value = session
-        // 会话（重）建后立即重挂：此前已选虚拟执行时才挂；不碰主屏，绝不自动接管主屏。
-        if (virtualExecutionPreferred) {
-            activatePhoneAgent()
+    suspend fun createSession(width: Int, height: Int, densityDpi: Int): Session =
+        when (val outcome = createSessionResult(width, height, densityDpi)) {
+            is SessionCreateOutcome.Created -> outcome.session
+            is SessionCreateOutcome.Failed -> throw ConnectFailureException(outcome.failure)
         }
-        session
-    }
+
+    suspend fun createSessionResult(width: Int, height: Int, densityDpi: Int): SessionCreateOutcome =
+        withContext(Dispatchers.IO) {
+            require(width > 0 && height > 0 && densityDpi > 0)
+            val binder = adb.shell.value?.asBinder()
+            val remote = adb.adapterOrNull()
+            if (remote == null || binder == null || !binder.isBinderAlive) {
+                return@withContext SessionCreateOutcome.Failed(
+                    ConnectFailure(
+                        stage = ConnectStage.CREATE_SESSION,
+                        reason = ConnectFailureReason.SESSION_NO_HELPER,
+                    )
+                )
+            }
+            activeSession?.close()
+            val viewport = phoneViewport(width, height, densityDpi)
+            val display = try {
+                MikaAgentDisplay(remote, viewport.width, viewport.height, viewport.dpi, displayManager)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                return@withContext SessionCreateOutcome.Failed(
+                    ConnectFailure(
+                        stage = ConnectStage.CREATE_SESSION,
+                        reason = ConnectFailureReason.SESSION_DISPLAY_FAILED,
+                        detail = t.message,
+                        cause = t,
+                    )
+                )
+            }
+            val session = Session(remote, display)
+            activeSession = session
+            activeSessionBinder = binder
+            _sessionState.value = session
+            // 会话（重）建后立即重挂：此前已选虚拟执行时才挂；不碰主屏，绝不自动接管主屏。
+            if (virtualExecutionPreferred) {
+                activatePhoneAgent()
+            }
+            SessionCreateOutcome.Created(session)
+        }
 
     fun currentSession(): Session? = activeSession
 
     /**
-     * 已配对设备的重连与激活入口（只用已保存密钥重新发现连接端口并重连，不重输配对码）。
-     * 每一步都有明确超时，失败时保留「已配对」状态并写入可读失败原因。
+     * 已配对设备的重连与激活入口（内部多策略自动重试：重启 NSD 发现、切换本机 host 接口、
+     * 按需重启助手进程、递增退避）。每步与整链都有阶段+原因结构化失败诊断，不丢已配对状态。
      */
     suspend fun connectAndActivate(
         width: Int = 540,
         height: Int = 960,
         densityDpi: Int = 420,
-        connectTimeoutMs: Long = 18_000L,
+        connectTimeoutMs: Long = 20_000L,
         sessionTimeoutMs: Long = 10_000L,
         activateTimeoutMs: Long = 5_000L,
-    ): Session = connectMutex.withLock {
+    ): Session = when (
+        val result = connectAndActivateWithRetry(
+            manualPort = null,
+            width = width,
+            height = height,
+            densityDpi = densityDpi,
+            connectTimeoutMs = connectTimeoutMs,
+            sessionTimeoutMs = sessionTimeoutMs,
+            activateTimeoutMs = activateTimeoutMs,
+        )
+    ) {
+        is ControllerConnectResult.Connected -> result.session
+        is ControllerConnectResult.Failed -> throw ConnectFailureException(result.failure)
+    }
+
+    suspend fun connectAndActivateWithRetry(
+        manualPort: Int? = null,
+        width: Int = 540,
+        height: Int = 960,
+        densityDpi: Int = 420,
+        maxAttempts: Int = ConnectRetryPolicy.DEFAULT_MAX_ATTEMPTS,
+        connectTimeoutMs: Long = 20_000L,
+        sessionTimeoutMs: Long = 10_000L,
+        activateTimeoutMs: Long = 5_000L,
+    ): ControllerConnectResult = connectMutex.withLock {
         AdbPairingState.ensureLoaded(app)
-        AdbPairingState.markInProgress("正在连接无线调试助手…")
-        var stage = AdbPairingNotification.STAGE_CONNECT_HELPER
+        var currentStage = ConnectStage.DISCOVER_PORT
         try {
-            if (!helperConnected) {
-                val connected = withTimeoutOrNull(connectTimeoutMs) {
-                    connectHelper()
-                } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_CONNECT_HELPER)
-                if (!connected) throw IllegalStateException("未能连接到无线调试助手")
+            val retryResult = ConnectRetryPolicy.execute<Session>(
+                maxAttempts = maxAttempts,
+                onRetryWaiting = { nextAttempt, totalAttempts, lastFailure ->
+                    AdbPairingState.markInProgress(
+                        stageMessage = "第 $nextAttempt/$totalAttempts 次自动重试（上次卡在「${lastFailure.stage.label}」），正在切换网络与重连…",
+                        attempt = nextAttempt,
+                        maxAttempts = totalAttempts,
+                    )
+                },
+            ) { plan ->
+                if (plan.forceRestartHelper) {
+                    activeSession?.close()
+                    activeSessionBinder = null
+                    detachPhoneAgentEnvironment()
+                }
+                val currentBinder = adb.shell.value?.asBinder()
+                val helperNeedsConnect = plan.forceRestartHelper ||
+                    currentBinder == null ||
+                    !currentBinder.isBinderAlive ||
+                    !currentBinder.pingBinder()
+                if (helperNeedsConnect) {
+                    currentStage = ConnectStage.DISCOVER_PORT
+                    AdbPairingState.markInProgress(
+                        stageMessage = "正在连接无线调试助手（第 ${plan.attemptNumber}/${plan.totalAttempts} 次）…",
+                        attempt = plan.attemptNumber,
+                        maxAttempts = plan.totalAttempts,
+                    )
+                    val helperOutcome = connectHelperResult(
+                        manualPort = manualPort,
+                        forceRestartHelper = plan.forceRestartHelper,
+                        forceGlobalDiscovery = plan.forceGlobalDiscovery,
+                        onProgress = { stage, text ->
+                            currentStage = stage
+                            AdbPairingState.markInProgress(
+                                stageMessage = "第 ${plan.attemptNumber}/${plan.totalAttempts} 次：$text",
+                                attempt = plan.attemptNumber,
+                                maxAttempts = plan.totalAttempts,
+                            )
+                        },
+                        timeoutMs = connectTimeoutMs,
+                    )
+                    if (helperOutcome is ConnectOutcome.Failure) {
+                        currentStage = helperOutcome.failure.stage
+                        return@execute null to helperOutcome.failure
+                    }
+                }
+
+                currentStage = ConnectStage.CREATE_SESSION
+                val attachedBinder = adb.shell.value?.asBinder()
+                val reusableSession = activeSession?.takeIf {
+                    attachedBinder != null &&
+                        activeSessionBinder === attachedBinder &&
+                        attachedBinder.isBinderAlive
+                }
+                val session = if (reusableSession != null) {
+                    reusableSession
+                } else {
+                    activeSession?.close()
+                    activeSessionBinder = null
+                    AdbPairingState.markInProgress(
+                        stageMessage = "第 ${plan.attemptNumber}/${plan.totalAttempts} 次：助手已连上，正在创建虚拟屏…",
+                        attempt = plan.attemptNumber,
+                        maxAttempts = plan.totalAttempts,
+                    )
+                    val sessionOutcome = withTimeoutOrNull(sessionTimeoutMs) {
+                        createSessionResult(width, height, densityDpi)
+                    }
+                    when (sessionOutcome) {
+                        null -> return@execute null to ConnectFailure(
+                            stage = ConnectStage.CREATE_SESSION,
+                            reason = ConnectFailureReason.SESSION_TIMEOUT,
+                        )
+                        is SessionCreateOutcome.Failed -> return@execute null to sessionOutcome.failure
+                        is SessionCreateOutcome.Created -> sessionOutcome.session
+                    }
+                }
+
+                currentStage = ConnectStage.ACTIVATE
+                if (PhoneAgentExecutionEnvironmentProvider.active == null) {
+                    AdbPairingState.markInProgress(
+                        stageMessage = "第 ${plan.attemptNumber}/${plan.totalAttempts} 次：正在激活手机控制环境…",
+                        attempt = plan.attemptNumber,
+                        maxAttempts = plan.totalAttempts,
+                    )
+                    val activateOutcome = withTimeoutOrNull(activateTimeoutMs) {
+                        activatePhoneAgentResult()
+                    }
+                    when (activateOutcome) {
+                        null -> return@execute null to ConnectFailure(
+                            stage = ConnectStage.ACTIVATE,
+                            reason = ConnectFailureReason.ACTIVATE_TIMEOUT,
+                        )
+                        is ConnectOutcome.Failure -> return@execute null to activateOutcome.failure
+                        ConnectOutcome.Success -> Unit
+                    }
+                }
+
+                val prefs = app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
+                if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
+                AdbPairingState.markConnected(app)
+                session to null
             }
-            stage = AdbPairingNotification.STAGE_CREATE_SESSION
-            AdbPairingState.markInProgress("助手已连上，正在创建虚拟屏…")
-            val session = activeSession ?: withTimeoutOrNull(sessionTimeoutMs) {
-                createSession(width, height, densityDpi)
-            } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_CREATE_SESSION)
-            stage = AdbPairingNotification.STAGE_ACTIVATE
-            if (PhoneAgentExecutionEnvironmentProvider.active == null) {
-                AdbPairingState.markInProgress("正在激活手机控制环境…")
-                val activated = withTimeoutOrNull(activateTimeoutMs) {
-                    activatePhoneAgent()
-                } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_ACTIVATE)
-                if (!activated) throw IllegalStateException("激活虚拟屏执行环境失败")
+
+            if (retryResult.value != null) {
+                return@withLock ControllerConnectResult.Connected(retryResult.value)
             }
-            val prefs = app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
-            if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
-            AdbPairingState.markConnected(app)
-            session
-        } catch (cancelled: CancellationException) {
+            val finalFailure = retryResult.failure ?: ConnectFailure(
+                stage = currentStage,
+                reason = ConnectFailureReason.UNEXPECTED,
+            )
             if (AdbPairingState.isPaired(app)) {
                 AdbPairingState.markConnectionFailed(
                     app,
-                    stage,
-                    AdbPairingNotification.humanizeConnectionFailure(stage, cancelled),
+                    finalFailure.stage.id,
+                    finalFailure.toUserMessage(),
+                    finalFailure.reason.name,
+                )
+            }
+            ControllerConnectResult.Failed(finalFailure)
+        } catch (cancelled: CancellationException) {
+            if (AdbPairingState.isPaired(app)) {
+                val failure = ConnectFailure(
+                    stage = currentStage,
+                    reason = ConnectFailureReason.TIMED_OUT,
+                    cause = cancelled,
+                )
+                AdbPairingState.markConnectionFailed(
+                    app,
+                    failure.stage.id,
+                    failure.toUserMessage(),
+                    failure.reason.name,
                 )
             }
             throw cancelled
         } catch (t: Throwable) {
+            val failure = (t as? ConnectFailureException)?.failure ?: ConnectFailure(
+                stage = currentStage,
+                reason = ConnectFailureReason.UNEXPECTED,
+                detail = t.message,
+                cause = t,
+            )
             if (AdbPairingState.isPaired(app)) {
                 AdbPairingState.markConnectionFailed(
                     app,
-                    stage,
-                    AdbPairingNotification.humanizeConnectionFailure(stage, t),
+                    failure.stage.id,
+                    failure.toUserMessage(),
+                    failure.reason.name,
                 )
             }
-            throw t
+            ControllerConnectResult.Failed(failure)
         }
     }
 
@@ -142,12 +341,68 @@ class MikaVirtualDisplayController(context: Context) {
         sessionTimeoutMs: Long = 10_000L,
         activateTimeoutMs: Long = 5_000L,
     ): Session? = connectMutex.withLock {
-        if (!helperConnected) return@withLock null
-        val session = activeSession ?: withTimeoutOrNull(sessionTimeoutMs) {
-            createSession(width, height, densityDpi)
-        } ?: return@withLock null
+        val currentBinder = adb.shell.value?.asBinder()
+        if (currentBinder == null || !currentBinder.isBinderAlive) return@withLock null
+        val reusable = activeSession?.takeIf { activeSessionBinder === currentBinder }
+        val session = if (reusable != null) {
+            reusable
+        } else {
+            activeSession?.close()
+            activeSessionBinder = null
+            val outcome = withTimeoutOrNull(sessionTimeoutMs) {
+                createSessionResult(width, height, densityDpi)
+            }
+            when (outcome) {
+                is SessionCreateOutcome.Created -> outcome.session
+                is SessionCreateOutcome.Failed -> {
+                    if (AdbPairingState.isPaired(app)) {
+                        AdbPairingState.markConnectionFailed(
+                            app,
+                            outcome.failure.stage.id,
+                            outcome.failure.toUserMessage(),
+                            outcome.failure.reason.name,
+                        )
+                    }
+                    return@withLock null
+                }
+                null -> {
+                    if (AdbPairingState.isPaired(app)) {
+                        val failure = ConnectFailure(
+                            stage = ConnectStage.CREATE_SESSION,
+                            reason = ConnectFailureReason.SESSION_TIMEOUT,
+                        )
+                        AdbPairingState.markConnectionFailed(
+                            app,
+                            failure.stage.id,
+                            failure.toUserMessage(),
+                            failure.reason.name,
+                        )
+                    }
+                    return@withLock null
+                }
+            }
+        }
         if (PhoneAgentExecutionEnvironmentProvider.active == null) {
-            withTimeoutOrNull(activateTimeoutMs) { activatePhoneAgent() }
+            val actOutcome = withTimeoutOrNull(activateTimeoutMs) { activatePhoneAgentResult() }
+            if (actOutcome is ConnectOutcome.Failure && AdbPairingState.isPaired(app)) {
+                AdbPairingState.markConnectionFailed(
+                    app,
+                    actOutcome.failure.stage.id,
+                    actOutcome.failure.toUserMessage(),
+                    actOutcome.failure.reason.name,
+                )
+            } else if (actOutcome == null && AdbPairingState.isPaired(app)) {
+                val failure = ConnectFailure(
+                    stage = ConnectStage.ACTIVATE,
+                    reason = ConnectFailureReason.ACTIVATE_TIMEOUT,
+                )
+                AdbPairingState.markConnectionFailed(
+                    app,
+                    failure.stage.id,
+                    failure.toUserMessage(),
+                    failure.reason.name,
+                )
+            }
         }
         val prefs = app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
         if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
@@ -159,13 +414,25 @@ class MikaVirtualDisplayController(context: Context) {
 
     /**
      * 第 6 轮：执行环境只从当前虚拟会话挂载，不再依赖无障碍桥接服务。
-     * 无会话时返回 false；会话就绪后由 createSession 在偏好已选时重挂。
+     * 无会话时返回带原因的 [ConnectOutcome.Failure]。
      */
-    fun activatePhoneAgent(): Boolean {
-        val session = activeSession ?: return false
+    fun activatePhoneAgentResult(): ConnectOutcome {
+        val session = activeSession ?: return ConnectOutcome.Failure(
+            ConnectFailure(
+                stage = ConnectStage.ACTIVATE,
+                reason = ConnectFailureReason.ACTIVATE_NO_SESSION,
+            )
+        )
         val preferenceSaved = app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE).edit()
             .putBoolean("phone_virtual_execution_preferred", true).commit()
-        if (!preferenceSaved) return false
+        if (!preferenceSaved) {
+            return ConnectOutcome.Failure(
+                ConnectFailure(
+                    stage = ConnectStage.ACTIVATE,
+                    reason = ConnectFailureReason.ACTIVATE_PREFS_FAILED,
+                )
+            )
+        }
         val environment = MikaPhoneAgentExecutionEnvironment(app, session)
         activeEnvironment = environment
         PhoneAgentExecutionEnvironmentProvider.attach(environment)
@@ -174,8 +441,10 @@ class MikaVirtualDisplayController(context: Context) {
         PhoneAgentGrantStore.grantSession(
             app.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
         )
-        return true
+        return ConnectOutcome.Success
     }
+
+    fun activatePhoneAgent(): Boolean = activatePhoneAgentResult() is ConnectOutcome.Success
 
 
     fun detachPhoneAgentEnvironment() {
@@ -313,6 +582,7 @@ class MikaVirtualDisplayController(context: Context) {
             val isCurrentSession = activeSession === this
             if (isCurrentSession) {
                 activeSession = null
+                activeSessionBinder = null
                 _sessionState.value = null
                 activeEnvironment?.let(PhoneAgentExecutionEnvironmentProvider::detach)
                 activeEnvironment = null
