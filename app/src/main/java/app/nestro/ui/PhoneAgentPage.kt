@@ -28,6 +28,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -96,6 +97,7 @@ internal fun PhoneAgentPage(
      * 测试靠注入 false 才能在低版本模拟器上断言「未授权先申请」。
      */
     notificationsEnabledOverride: (() -> Boolean)? = null,
+    channelDegradedOverride: (() -> Boolean)? = null,
 ) {
     val prefs = remember { context.getSharedPreferences("nestro_local", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -107,6 +109,7 @@ internal fun PhoneAgentPage(
     var detectionTick by remember { mutableStateOf(0) }
     var pairingCode by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("") }
+    var manualPortEdited by remember { mutableStateOf(false) }
     var manualEntryExpanded by remember { mutableStateOf(false) }
     var notificationTick by remember { mutableStateOf(0) }
     var virtualSession by remember { mutableStateOf(displayController.currentSession()) }
@@ -135,6 +138,13 @@ internal fun PhoneAgentPage(
     val pairingPorts = deviceState?.pairingPorts.orEmpty()
     val pairingProgress = deviceState?.let(::resolvePairingProgress)
     val showFlow = !ready || rePairing
+    val discoveredPortCandidate = pairingPorts.lastOrNull() ?: AdbPairingState.discoveredPort
+
+    LaunchedEffect(discoveredPortCandidate) {
+        if (!manualPortEdited && discoveredPortCandidate != null && discoveredPortCandidate in 1..65535) {
+            manualPort = discoveredPortCandidate.toString()
+        }
+    }
 
     // 助手在：虚拟屏没建好就自动建好，授权过期就自动续一次；都不问用户。
     LaunchedEffect(helperBinder) {
@@ -157,11 +167,20 @@ internal fun PhoneAgentPage(
 
     // 第 10 轮：发输码通知的职责整体移到看门前台服务（AdbPairingWatchdogService）——
     // 配对端口只在系统设置配对弹窗开着时广播，那时应用已退后台，UI 层发不出通知。
-    // 页面只读状态显示；服务在点「打开配对页」那一刻（应用在前台）启动。
+    // 页面只读状态显示；服务在点「打开配对页」那一刻（应用在前台）主动发/更新高优 4101 通知。
     val notificationsAllowed = remember(notificationTick) {
         notificationsEnabledOverride?.invoke()
             ?: AdbPairingNotification.notificationsEnabled(context)
     }
+    val channelDegraded = remember(notificationTick) {
+        channelDegradedOverride?.invoke()
+            ?: AdbPairingNotification.isPairingChannelDegraded(context)
+    }
+    val needAppNotificationSettings = !notificationsAllowed && (
+        notificationsEnabledOverride != null ||
+            !AdbPairingNotification.hasNotificationPermission(context) ||
+            !NotificationManagerCompat.from(context).areNotificationsEnabled()
+        )
     // 已直达输码步（无线调试早已开着）且页面在前台时，也把看门服务起来守着。
     LaunchedEffect(pairingProgress?.currentStep, notificationsAllowed) {
         if (pairingProgress?.currentStep == PairingStep.ENTER_CODE &&
@@ -171,35 +190,49 @@ internal fun PhoneAgentPage(
         }
     }
 
-    // 跳转前先要通知权限：没授权先在应用内申请，给了才启动看门服务并跳设置；
-    // 不给就人话说明，不静默跳走（跳走了通知也发不出来）。
+    // 跳转前先要通知权限：没授权先在应用内申请，给了才启动看门服务+发高优输码通知并跳设置；
+    // 不给或被系统开关/渠道屏蔽就人话说明，不静默跳走（跳走了通知也发不出来）。
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationTick++
-        if (granted) {
-            AdbPairingWatchdogService.start(context)
+        val nowAllowed = notificationsEnabledOverride?.invoke()
+            ?: AdbPairingNotification.notificationsEnabled(context)
+        val channelOk = !(channelDegradedOverride?.invoke()
+            ?: AdbPairingNotification.isPairingChannelDegraded(context))
+        if (granted && nowAllowed && channelOk) {
+            AdbPairingWatchdogService.start(context, promptCodeEntry = true)
             (openPairingPage ?: { openDeveloperOptions(context) })()
         } else {
-            message = "通知没开就收不到输码通知：开一下通知，再点「打开配对页」。"
+            message = "通知没开或配对渠道被关闭就收不到输码通知：请先开启通知/配对通知渠道，再点「打开配对页」。"
         }
     }
     fun openPairing() {
         val allowed = notificationsEnabledOverride?.invoke()
             ?: AdbPairingNotification.notificationsEnabled(context)
-        if (allowed) {
-            AdbPairingWatchdogService.start(context)
+        val channelDegradedNow = channelDegradedOverride?.invoke()
+            ?: AdbPairingNotification.isPairingChannelDegraded(context)
+        if (allowed && channelDegradedNow) {
+            // 渠道被降级时 4101 发了也不会弹横幅：不静默跳走，先引导开渠道（婉儿审毛毛稿补）。
+            notificationTick++
+            message = "「配对通知」渠道被降级或关闭，输码通知弹不出来：点下面「去开配对通知渠道」开启后再试。"
+        } else if (allowed) {
+            AdbPairingWatchdogService.start(context, promptCodeEntry = true)
             (openPairingPage ?: { openDeveloperOptions(context) })()
         } else if (requestNotificationPermission != null) {
             requestNotificationPermission { granted ->
                 notificationTick++
                 if (granted) {
-                    AdbPairingWatchdogService.start(context)
+                    AdbPairingWatchdogService.start(context, promptCodeEntry = true)
                     (openPairingPage ?: { openDeveloperOptions(context) })()
                 } else {
                     message = "通知没开就收不到输码通知：开一下通知，再点「打开配对页」。"
                 }
             }
+        } else if (notificationsEnabledOverride == null && AdbPairingNotification.hasNotificationPermission(context)) {
+            // 运行时权限已给，说明是系统总开关或配对通知渠道被关闭：引导点下面的设置按钮。
+            notificationTick++
+            message = "系统通知开关或「配对通知」渠道被关闭：点下面按钮开启后再试。"
         } else {
             permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -228,10 +261,9 @@ internal fun PhoneAgentPage(
     }
 
     fun pairAndConnect() {
-        // 第12轮兜底：自动发现没找到端口时，用户手填配对页上显示的端口也能配。
-        val port = pairingPorts.firstOrNull()
-            ?: manualPort.toIntOrNull()?.takeIf { it in 1..65535 }
-            ?: AdbPairingState.discoveredPort
+        // 第12轮兜底：手动端口常驻可改（预填发现到的端口），优先按输入框端口配对。
+        val port = manualPort.toIntOrNull()?.takeIf { it in 1..65535 }
+            ?: discoveredPortCandidate
             ?: return
         if (pairingCode.length != 6 || busy) return
         busy = true
@@ -239,6 +271,8 @@ internal fun PhoneAgentPage(
         scope.launch {
             val ok = runCatching {
                 displayController.pair(port, pairingCode)
+                AdbPairingState.paired = true
+                AdbPairingNotification.cancelCodeEntry(context)
                 displayController.connectHelper()
                 val session = displayController.createSession(width = 540, height = 960, densityDpi = 420)
                 virtualSession = session
@@ -312,14 +346,21 @@ internal fun PhoneAgentPage(
                             description = "配对页保持开着别关，下拉通知栏，在「Nestro 配对」通知里输入六位码，不用切回这里；配对在后台自己完成。",
                         ) {
                             if (pairingPorts.isEmpty()) {
-                                Text("去无线调试里点「使用配对码配对设备」，保持那个页面开着；下拉通知栏，Nestro 的通知里就能输六位码。通知没看到就用下面手动输码。", color = Muted, style = NestroTypeScale.secondary)
+                                Text("去无线调试里点「使用配对码配对设备」，保持那个页面开着；下拉通知栏，Nestro 的通知里就能输六位码。通知没看到可点通知直接回复或用下面分屏手动输码。", color = Muted, style = NestroTypeScale.secondary)
                                 Button(
                                     onClick = { openPairing() },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("打开配对页") }
-                            } else if (!notificationsAllowed) {
-                                Text("通知没开，收不到配对通知：点一下去开，回来这里会自动发一条配对通知。", color = Muted, style = NestroTypeScale.secondary)
+                            } else if (notificationsAllowed && !channelDegraded) {
+                                Text("配对页保持开着，下拉通知栏，在配对通知里输六位码就行。", color = Muted, style = NestroTypeScale.secondary)
+                                TextButton(
+                                    onClick = { AdbPairingWatchdogService.stop(context) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("不用了，取消配对", color = Muted) }
+                            }
+                            if (needAppNotificationSettings) {
+                                Text("通知没开，收不到配对通知：点一下去开，回来这里会自动发配对通知。", color = Muted, style = NestroTypeScale.secondary)
                                 Button(
                                     onClick = {
                                         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -331,30 +372,40 @@ internal fun PhoneAgentPage(
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text("去开通知权限") }
-                            } else {
-                                Text("配对页保持开着，下拉通知栏，在配对通知里输六位码就行。", color = Muted, style = NestroTypeScale.secondary)
-                                TextButton(
-                                    onClick = { AdbPairingWatchdogService.stop(context) },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("不用了，取消配对", color = Muted) }
+                            }
+                            if (channelDegraded) {
+                                Text("「配对通知」渠道被降级或关闭，横幅弹不出来：点下面开启高优弹出。", color = Muted, style = NestroTypeScale.secondary)
+                                Button(
+                                    onClick = {
+                                        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            putExtra(Settings.EXTRA_CHANNEL_ID, AdbPairingNotification.CHANNEL_ID)
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
+                                ) { Text("去开配对通知渠道") }
                             }
                             // 第12轮兜底常驻：不管自动发现成没成、通知弹没弹，
-                            // 回到软件里永远有手动输码入口，不许对着配对码干等。
+                            // 回到软件里永远有手动输码入口，且端口框常驻可改（预填发现端口）。
                             TextButton(
                                 onClick = { manualEntryExpanded = !manualEntryExpanded },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("通知没看到？在这里手动输码", color = Muted) }
                             if (manualEntryExpanded) {
-                                Text("把设置和 Nestro 分屏并排，配对页保持开着，在这里输码；端口填配对页上显示的那个。", color = Muted, style = NestroTypeScale.secondary)
-                                if (pairingPorts.isEmpty()) {
-                                    OutlinedTextField(
-                                        value = manualPort,
-                                        onValueChange = { manualPort = it.filter(Char::isDigit).take(5) },
-                                        label = { Text("配对端口") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
+                                Text("把设置和 Nestro 分屏并排，配对页保持开着，在这里输码；端口已尽量预填，可直接修改。", color = Muted, style = NestroTypeScale.secondary)
+                                OutlinedTextField(
+                                    value = manualPort,
+                                    onValueChange = {
+                                        manualPortEdited = true
+                                        manualPort = it.filter(Char::isDigit).take(5)
+                                    },
+                                    label = { Text("配对端口") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 OutlinedTextField(
                                     value = pairingCode,
                                     onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
@@ -364,7 +415,7 @@ internal fun PhoneAgentPage(
                                 )
                                 Button(
                                     onClick = { pairAndConnect() },
-                                    enabled = !busy && pairingCode.length == 6 && (pairingPorts.isNotEmpty() || (manualPort.toIntOrNull() ?: 0) in 1..65535),
+                                    enabled = !busy && pairingCode.length == 6 && ((manualPort.toIntOrNull() ?: 0) in 1..65535),
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Bg)
                                 ) { Text(if (busy) "正在配对…" else "配对并连接") }
