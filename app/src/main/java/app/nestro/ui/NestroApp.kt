@@ -356,15 +356,35 @@ fun NestroApp(initialPage: String = "home") {
     // 第五轮第 6 项：每条回复的中英译文缓存（消息 id → 译文）与正在翻译中的消息 id。
     var translatedMessages by remember { mutableStateOf(mapOf<String, String>()) }
     var translatingMessageIds by remember { mutableStateOf(setOf<String>()) }
+    // 第十一轮第 4 项：逐层返回——前进一层压一层来路，返回手势/系统返回键只弹一层。
+    // 以前除设置详情与自动调度外，任何页返回都直跳主界面（Adrian 真机点名）。
+    var backStack by remember { mutableStateOf<List<String>>(emptyList()) }
+    var lastPage by remember { mutableStateOf(page) }
+    var suppressNextBackPush by remember { mutableStateOf(false) }
+    LaunchedEffect(page) {
+        if (page != lastPage) {
+            if (suppressNextBackPush) {
+                suppressNextBackPush = false
+            } else {
+                backStack = NavigationBackStack.record(backStack, lastPage, page)
+            }
+            lastPage = page
+        }
+    }
     BackHandler(enabled = showDrawer || page !in setOf("home", "chat")) {
         if (showDrawer) {
             showDrawer = false
         } else if (page == "settings" && settingsDetail != null) {
             settingsDetail = null
-        } else if (page == "workflow-schedule") {
-            page = "workflows"
         } else {
-            page = "home"
+            val popped = NavigationBackStack.pop(backStack)
+            suppressNextBackPush = true
+            if (popped != null) {
+                backStack = popped.second
+                page = popped.first
+            } else {
+                page = "home"
+            }
         }
     }
     LaunchedEffect(showDrawer) {

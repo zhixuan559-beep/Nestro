@@ -131,8 +131,9 @@ internal fun ModelManager(
     // "provider:<id>" = 语言服务商 Key 页；"voice-preset:<id>" / "video-preset:<id>" / "image-preset:<id>" = 预置 Key 页；
     // "voice" / "video" = 语音/视频手动配置页（高级入口，不占主路径）。
     var keyPage by remember { mutableStateOf<String?>(null) }
+    // 第十一轮第 4 项：模型配置三层逐层退（预置/Key 页→分类页→第一层），不跳层。
     BackHandler(enabled = showAdvanced || keyPage != null) {
-        if (showAdvanced) showAdvanced = false else keyPage = null
+        if (showAdvanced) showAdvanced = false else keyPage = modelKeyPageParent(keyPage)
     }
 
     if (!showAdvanced) {
