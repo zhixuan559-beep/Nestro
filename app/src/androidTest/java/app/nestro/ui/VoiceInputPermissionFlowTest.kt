@@ -10,7 +10,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiSelector
-import app.nestro.speech.AndroidSpeechRecognitionController
+import app.nestro.speech.VoiceRecorder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -57,48 +57,41 @@ class VoiceInputPermissionFlowTest {
         )
     }
 
-    /** 只记调用、不跑真引擎的假控制器；resultText 非空时在 start 里立即交付结果。 */
-    private class FakeSpeechController(
-        private val resultText: String? = null
-    ) : AndroidSpeechRecognitionController(
-        InstrumentationRegistry.getInstrumentation().targetContext
-    ) {
+    /** 只记调用、喂假 WAV 的假录音器（第十一轮直发：按钮只录音不识别）。 */
+    private class FakeVoiceRecorder : VoiceRecorder {
         val startCount = AtomicInteger(0)
         val cancelCount = AtomicInteger(0)
+        @Volatile private var closed = false
 
-        // 假控制器自认可用：按钮侧 startRecognition 查 controller.isAvailable()，
-        // 真控制器查系统服务；假的不重写此方法就永远启动不了（#1943 教训）。
-        override fun isAvailable(): Boolean = true
-
-        override fun start(languageTag: String, listener: Listener) {
+        override fun start() {
             startCount.incrementAndGet()
-            listener.onListening()
-            resultText?.let {
-                listener.onPartialResult(it)
-                listener.onResult(it)
-            }
-            listener.onIdle()
         }
 
-        override fun stopListening() = Unit
+        override fun stopAndGetWav(): ByteArray {
+            // 44 字节头 + 1 秒 16kHz 单声道 PCM16，时长应算出 1000ms。
+            return ByteArray(44 + 32_000)
+        }
 
-        override fun cancel() {
-            cancelCount.incrementAndGet()
+        override fun close() {
+            if (!closed) {
+                closed = true
+                cancelCount.incrementAndGet()
+            }
         }
     }
 
     @Test
     fun grantedPermission_longPress_deliversRecognizedText() {
         grantRecordAudio()
-        val received = AtomicReference<String?>(null)
+        val receivedDuration = AtomicReference<Long?>(null)
         val focusCalled = AtomicBoolean(false)
-        val fake = FakeSpeechController(resultText = "你好")
+        val fake = FakeVoiceRecorder()
         composeRule.setContent {
             VoiceInputButton(
                 enabled = true,
-                onResult = { received.set(it) },
+                onVoiceRecorded = { _, durationMs -> receivedDuration.set(durationMs) },
                 onTapToFocusInput = { focusCalled.set(true) },
-                controllerFactory = { fake }
+                recorderFactory = { fake }
             )
         }
 
@@ -117,7 +110,9 @@ class VoiceInputPermissionFlowTest {
         }
         composeRule.waitForIdle()
 
-        assertEquals("你好", received.get())
+        // 松手直发：立刻回调录音（不等转写），时长只算录音本身。
+        composeRule.waitUntil(timeoutMillis = 10_000) { receivedDuration.get() != null }
+        assertEquals(1000L, receivedDuration.get())
         assertEquals(1, fake.startCount.get())
         assertTrue("长按 600ms 不应触发轻触聚焦", !focusCalled.get())
     }
@@ -125,15 +120,15 @@ class VoiceInputPermissionFlowTest {
     @Test
     fun tapMic_cancelsRecognitionAndFocusesInput() {
         grantRecordAudio()
-        val received = AtomicReference<String?>(null)
+        val received = AtomicReference<Long?>(null)
         val focusCalled = AtomicBoolean(false)
-        val fake = FakeSpeechController(resultText = null)
+        val fake = FakeVoiceRecorder()
         composeRule.setContent {
             VoiceInputButton(
                 enabled = true,
-                onResult = { received.set(it) },
+                onVoiceRecorded = { _, durationMs -> received.set(durationMs) },
                 onTapToFocusInput = { focusCalled.set(true) },
-                controllerFactory = { fake }
+                recorderFactory = { fake }
             )
         }
 
@@ -147,32 +142,38 @@ class VoiceInputPermissionFlowTest {
 
         assertNull(received.get())
         assertTrue(focusCalled.get())
-        assertEquals(1, fake.cancelCount.get())
+        assertTrue(fake.cancelCount.get() >= 1)
     }
 
     @Test
     fun noRecognitionService_pressMic_reportsVisibleStatus() {
-        // CI 模拟器是 API 30 default 镜像（无 Google 应用、无识别服务），
-        // 用真控制器：点按必须出现可见提示，绝不允许回到「什么都没发生」。
+        // 第十一轮直发：录音不依赖系统识别服务。用真录音器点按，
+        // 必须出现可见状态（正在聆听或录音错误人话），绝不允许「什么都没发生」。
         grantRecordAudio()
         val lastStatus = AtomicReference<String?>(null)
         composeRule.setContent {
             VoiceInputButton(
                 enabled = true,
-                onResult = {},
+                onVoiceRecorded = { _, _ -> },
                 onStatus = { lastStatus.set(it) }
             )
         }
 
         composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
             down(center)
-            advanceEventTime(600)
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000) { !lastStatus.get().isNullOrBlank() }
+        Thread.sleep(600)
+        composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
             up()
         }
         composeRule.waitForIdle()
 
         assertTrue(
-            lastStatus.get()?.contains("没有可用的语音识别服务") == true
+            "点按必须有可见状态，实际=${lastStatus.get()}",
+            lastStatus.get()?.let {
+                it.contains("正在聆听") || it.contains("录音") || it.contains("麦克风")
+            } == true
         )
     }
 
@@ -185,7 +186,7 @@ class VoiceInputPermissionFlowTest {
         composeRule.setContent {
             VoiceInputButton(
                 enabled = true,
-                onResult = {},
+                onVoiceRecorded = { _, _ -> },
                 onStatus = { lastStatus.set(it) }
             )
         }
@@ -200,7 +201,7 @@ class VoiceInputPermissionFlowTest {
         clickAllowOnPermissionDialog(
             device,
             isAutoStarted = {
-                lastStatus.get()?.contains("没有可用的语音识别服务") == true
+                lastStatus.get()?.let { it.contains("正在聆听") || it.contains("录音") || it.contains("麦克风") } == true
             }
         ) {
             composeRule.onNodeWithContentDescription("按住说话").performTouchInput {
@@ -224,7 +225,7 @@ class VoiceInputPermissionFlowTest {
         // 下次一眼分清是「授权丢了」还是「回调来得慢」。
         val statusDeadline = SystemClock.uptimeMillis() + 30_000
         while (SystemClock.uptimeMillis() < statusDeadline &&
-            lastStatus.get()?.contains("没有可用的语音识别服务") != true
+            lastStatus.get()?.let { it.contains("正在聆听") || it.contains("录音") || it.contains("麦克风") } != true
         ) {
             Thread.sleep(250)
         }
@@ -232,8 +233,8 @@ class VoiceInputPermissionFlowTest {
         val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         assertTrue(
-            "授权后自动开始识别应提示无识别服务，实际状态=${lastStatus.get()}，已授权=$granted",
-            lastStatus.get()?.contains("没有可用的语音识别服务") == true
+            "授权后应自动开始录音并有可见状态，实际状态=${lastStatus.get()}，已授权=$granted",
+            lastStatus.get()?.let { it.contains("正在聆听") || it.contains("录音") || it.contains("麦克风") } == true
         )
     }
 

@@ -235,6 +235,49 @@ class ModelManagerThreeLayerTest {
         }
     }
 
+    /** 第十一轮第 1 项：语音配置页音色可选可存；无官方清单的火山不设下拉。 */
+    @Test(timeout = 120_000)
+    fun voicePresetKeyPageSelectsAndPersistsVoice() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SpeechProviderConfigStore(context)
+        try {
+            store.saveSlot(
+                SpeechPresetKind.TTS,
+                SpeechProviderConfig(
+                    providerId = "deepseek-native",
+                    baseUrl = "https://api.deepseek.com",
+                    apiKey = "test-key",
+                    model = "",
+                    voice = "stella",
+                    inputModel = "deepseek-tts",
+                    outputModel = "deepseek-tts",
+                    presetId = "deepseek-tts"
+                )
+            )
+            setContent()
+            composeRule.onNodeWithText("语音模型").performClick()
+            composeRule.waitForIdle()
+            // DeepSeek 在识别/合成两组各一行，第二行是合成（TTS）。
+            composeRule.onAllNodesWithText("DeepSeek")[1].performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("选择音色").performScrollTo().assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("tide（男声）").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            // 已配置时换音色立即落盘。
+            assertEquals("tide", store.readSlot(SpeechPresetKind.TTS)?.voice)
+            composeRule.onNodeWithText("音色已保存", substring = true).performScrollTo().assertIsDisplayed()
+            // 火山 Ark 无官方音色清单：不显示选择器。
+            composeRule.onNodeWithText("‹ 返回语音模型").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onAllNodesWithText("火山引擎 Ark")[1].performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onAllNodesWithText("选择音色").assertCountEquals(0)
+        } finally {
+            runCatching { store.deleteSlot(SpeechPresetKind.TTS) }
+        }
+    }
+
     @Test(timeout = 120_000)
     fun videoFlowShowsPresetsWithTestEntry() {
         val context = ApplicationProvider.getApplicationContext<Context>()

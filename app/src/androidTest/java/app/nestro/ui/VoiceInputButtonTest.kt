@@ -17,7 +17,7 @@ class VoiceInputButtonTest {
     @Test
     fun exposesButtonRoleAndDisabledAccessibilityState() {
         composeRule.setContent {
-            VoiceInputButton(enabled = false, onResult = {})
+            VoiceInputButton(enabled = false, onVoiceRecorded = { _, _ -> })
         }
 
         composeRule.onNode(
@@ -29,7 +29,7 @@ class VoiceInputButtonTest {
     @Test
     fun exposesEnabledAccessibilityStateWhenVoiceInputIsAvailable() {
         composeRule.setContent {
-            VoiceInputButton(enabled = true, onResult = {})
+            VoiceInputButton(enabled = true, onVoiceRecorded = { _, _ -> })
         }
 
         composeRule.onNode(

@@ -53,7 +53,7 @@ class AdbPairingWatchdogServiceTest {
 
     @After
     fun tearDown() {
-        AdbPairingWatchdogService.testPortFinder = null
+        AdbPairingWatchdogService.testDiscoveryStarter = null
         AdbPairingWatchdogService.stop(context)
         AdbPairingNotification.cancelCodeEntry(context)
     }
@@ -62,7 +62,13 @@ class AdbPairingWatchdogServiceTest {
     fun watchdogDiscoversPortInBackgroundAndPostsCodeEntryNotification() {
         grantNotificationsIfSupported()
         // 喂一个假配对端口，模拟用户在系统设置里开着配对弹窗（应用已退后台的场景）。
-        AdbPairingWatchdogService.testPortFinder = { listOf(23456) }
+        // 第十一轮：长驻单次发现——启动次数必须恒为 1，不许每约 4 秒重启撞限流。
+        val discoveryStarts = java.util.concurrent.atomic.AtomicInteger(0)
+        AdbPairingWatchdogService.testDiscoveryStarter = { onPorts, _ ->
+            discoveryStarts.incrementAndGet()
+            onPorts(listOf(23456))
+            AutoCloseable { }
+        }
 
         AdbPairingWatchdogService.start(context)
 
@@ -76,6 +82,12 @@ class AdbPairingWatchdogServiceTest {
         // 正在等配对页的前台通知也在（id=4100）。
         assertTrue(
             manager.activeNotifications.any { it.id == AdbPairingNotification.NOTIFICATION_ID_SEARCHING }
+        )
+        // 等超过旧实现的重启周期，发现仍只启动过一次。
+        Thread.sleep(5_000)
+        assertTrue(
+            "长驻发现只应启动一次，实际 ${discoveryStarts.get()} 次",
+            discoveryStarts.get() == 1
         )
     }
 
