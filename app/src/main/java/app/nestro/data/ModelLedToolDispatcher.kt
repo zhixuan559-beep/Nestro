@@ -23,6 +23,26 @@ import org.json.JSONArray
 import java.util.UUID
 import java.security.MessageDigest
 
+/**
+ * 第十一轮第 2 项：只有用户真的发起视频生成（或明确谈视频模型配置）时，
+ * 才允许在回复下挂「配置视频模型」入口。日常聊天里模型顺手查了
+ * media.provider.list，不许因此催配——没用到视频模型时全程静默。图片类同理：
+ * 本文件从不为图片未配置挂任何催配标记，提示词里也写死不许主动催。
+ */
+internal fun isVideoGenerationRequest(prompt: String): Boolean {
+    val text = prompt.lowercase()
+    if ("文生视频" in text || "图生视频" in text || "text-to-video" in text || "image-to-video" in text) {
+        return true
+    }
+    val mentionsVideo = "视频" in text || "video" in text || "短片" in text || "动画片" in text
+    if (!mentionsVideo) return false
+    val creationVerbs = listOf(
+        "生成", "制作", "做一", "做个", "做段", "做条", "拍", "剪", "渲染", "导出",
+        "配置", "设置", "generate", "create", "make", "render", "produce"
+    )
+    return creationVerbs.any { it in text }
+}
+
 internal data class ModelToolDecision(
     val action: String,
     val text: String,
@@ -400,6 +420,7 @@ ${prompt.take(8_000)}
 - 对需要较长时间的设备执行、媒体分析和视频生成，优先创建后台任务并拿到 task_id；随后继续执行与其依赖无关的 Agent 创作/资料整理/其他任务，让 Phone Agent、Media AI Worker 和 Agent DAG 在后台穿插运行；在需要使用其结果之前，再调用 phone_agent.wait、media.ai.status 或 media.video.status 查询真实完成状态。不得因为任务已创建就声称任务完成；若没有其他独立工作可并行，立即轮询对应 status 工具直到完成或达到本轮工具上限，仍在执行时如实向用户报告 task_id。
 - 若后续步骤依赖某个后台任务产物（例如 Agent 必须读取刚下载的素材、视频生成后再做场景分析），必须先查询任务终态并确认素材已进入当前项目，再交接给下游；依赖关系未满足时不得抢跑。
 - 当用户要求理解当前项目中的图片、音频或视频素材时，先调用 media.project.assets 获取真实 asset_id，再调用 media.provider.list 检查实际配置能力，最后按素材类型调用 media.ai.run：image 用于图片理解，transcribe 用于音频/视频语音转写，scenes 用于视频场景分段与描述，audio-clean 用于音频降噪并生成新素材。分析视频时，优先对同一 asset_id 分别执行 transcribe 与 scenes，再结合语音文本和画面场景综合回答；若未配置场景分析接口，只能说明已分析语音，不能声称理解了画面。scenes 不是通用视频问答；不得夸大能力。任务超出等待窗口时使用 media.ai.status 查询 task_id，不得声称尚未完成的任务已完成。媒体分析会把文件发送给第三方服务商，必须遵守工具确认要求。当前聊天消息传输仍是纯文本，只能直接处理已导入当前项目素材库的媒体文件；不能声称已理解未导入的聊天附件。
+- 视频/图片模型没配置时全程静默：用户没有明确要求生成视频或图片时，不许主动提议、提醒或催促去配置视频模型或图片模型，日常聊天更不许提；只有用户真的发起视频/图片生成任务，才在该场景提示一次配置。
 - 当用户要求生成视频时，先用 media.provider.list 检查已配置的媒体服务商及视频模型能力；若存在多个可用视频模型，按任务要求选择并把 provider_id 传给 media.video.generate。将用户需求整理为完整、可执行的 prompt；视频任务异步执行，工具返回完成后应向用户交付结果信息，若仍在后台执行则明确返回任务 ID 和进度，不得声称已完成。若用户要求修改上一版，先用 media.video.status 查询最近任务并将其 task_id 作为 previous_task_id 传入，保留版本关联；不要覆盖或删除旧视频。若没有视频模型配置，不要调用文本模型假装生成视频；默认给出适配用户目标的可复制视频提示词。若用户明确要求使用手机上已安装的生成应用，且本轮工具目录实际包含 phone_agent.execute，则可通过 Phone Agent 尝试执行；不得假设应用已安装、登录或允许自动化，也不得声称文件已下载，除非收到实际执行结果。
 - 调用 expert_team.run 时，arguments 必须包含 member_names（从本轮项目 Agent 目录精确选择 2–4 个名称）、team_name、team_description，以及 plan JSON 字符串。plan 包含 project_goal、final_acceptance_criteria、packages 数组；每个 package 包含 id、member_name、instruction、depends_on（工作包 ID 数组）、acceptance_criteria。独立工作包使用空 depends_on；前置成果依赖必须明确写入。
 - Agent 工作包全部 success 仅代表执行成功，不等于验收通过。主模型必须逐包核对 acceptance_criteria 与 final_acceptance_criteria，记录通过依据和未通过项。需要返工时，再次调用 expert_team.run：rework_round 使用 1 或 2，review_feedback 使用 JSON 字符串对象，键必须是本次返工 plan 中的 package id，值为该包的具体未通过项和修改要求；返工 plan 只包含未通过的工作包及必须联动返工的下游包，必须把已完成的上游成果写入 instruction，避免重复执行已验收工作包。返工包之间的 depends_on 只允许引用本次返工 plan 内的包。最多两轮，仍未通过必须明确列出未解决项，不能伪报验收通过。工具结果中附带的【程序化验收校验】是硬性事实，不可推翻；其中标为不通过的工作包必须返工。
@@ -595,7 +616,7 @@ ${prompt.take(8_000)}
                     val output = result.output.take(8_000)
                     if (spec.id == "media.provider.list") {
                         val providerRows = output.lineSequence().filter { it.startsWith("provider_id=") }.toList()
-                        needsMediaProviderSetup = providerRows.isEmpty() || providerRows.all { it.contains("video_model=未配置") }
+                        needsMediaProviderSetup = isVideoGenerationRequest(prompt) && (providerRows.isEmpty() || providerRows.all { it.contains("video_model=未配置") })
                     }
                     if (spec.id == "media.video.generate" || spec.id == "media.video.status") {
                         generatedVideoAssetId = Regex("素材 ID：([A-Fa-f0-9-]{36})")
@@ -822,7 +843,7 @@ ${prompt.take(8_000)}
             } else {
                 if (spec.id == "media.provider.list") {
                     val providerRows = result.output.lineSequence().filter { it.startsWith("provider_id=") }.toList()
-                    needsMediaProviderSetup = providerRows.isEmpty() || providerRows.all { it.contains("video_model=未配置") }
+                    needsMediaProviderSetup = isVideoGenerationRequest(prompt) && (providerRows.isEmpty() || providerRows.all { it.contains("video_model=未配置") })
                 }
                 if (spec.id == "media.video.generate" || spec.id == "media.video.status") {
                     generatedVideoAssetId = Regex("素材 ID：([A-Fa-f0-9-]{36})")
