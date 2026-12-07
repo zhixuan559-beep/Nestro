@@ -294,7 +294,7 @@ object MediaProjectStore {
             MediaAssetKind.AUDIO -> setOf("mp3", "m4a", "wav", "aac", "ogg", "flac")
             MediaAssetKind.IMAGE -> setOf("jpg", "jpeg", "png", "webp", "heic")
             MediaAssetKind.FILE -> setOf(
-                "txt", "md", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+                "txt", "md", "html", "htm", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
                 "csv", "json", "xml", "zip", "rar", "7z", "log", "rtf", "odt"
             )
         }
@@ -320,6 +320,7 @@ object MediaProjectStore {
         "webp" -> "image/webp"
         "heic" -> "image/heic"
         "txt", "md", "log" -> "text/plain"
+        "html", "htm" -> "text/html"
         "pdf" -> "application/pdf"
         "csv" -> "text/csv"
         "json" -> "application/json"
