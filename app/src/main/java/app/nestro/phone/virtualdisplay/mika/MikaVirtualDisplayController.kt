@@ -34,6 +34,8 @@ class MikaVirtualDisplayController(context: Context) {
     suspend fun pair(pairingPort: Int, pairingCode: String) = adb.pair(pairingPort, pairingCode)
     suspend fun findPairingPorts(timeoutMs: Long = 3_000L) = adb.findPairingPorts(timeoutMs)
     suspend fun findConnectionPorts(timeoutMs: Long = 3_000L) = adb.findConnectionPorts(timeoutMs)
+    fun watchPairingPorts(onPorts: (List<Int>) -> Unit, onError: (Int) -> Unit): AutoCloseable =
+        adb.watchPairingPorts(onPorts, onError)
     /** 第 8 轮：对已发现的连接端口做一次真实建连探测，只问 ADB 通不通。 */
     suspend fun probeAdbConnect(port: Int): Boolean = adb.probeConnectPort(port)
     suspend fun connectHelper() = adb.launchHelper()

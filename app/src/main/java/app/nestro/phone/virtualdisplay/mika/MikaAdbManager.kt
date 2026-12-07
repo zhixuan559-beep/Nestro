@@ -31,6 +31,12 @@ class MikaAdbManager(context: Context) {
     suspend fun findConnectionPorts(timeoutMs: Long = 3_000L): List<Int> =
         finder.findPorts(AdbServiceTypes.CONNECT, timeoutMs)
 
+    /** 第十一轮配对修复：配对等待长驻单次发现，不再每约 4 秒重启撞 FAILURE_MAX_LIMIT。 */
+    fun watchPairingPorts(
+        onPorts: (List<Int>) -> Unit,
+        onError: (Int) -> Unit
+    ): AutoCloseable = finder.watchPorts(AdbServiceTypes.PAIRING, onPorts, onError)
+
     /**
      * 第 8 轮：对已发现的连接端口做一次真实建连探测（TLS + ADB 握手），只问通不通。
      * 未配对的设备握手会失败，探测返回 false——正好说明 ADB 还没连通，不当作已满足。
@@ -122,7 +128,8 @@ class MikaAdbManager(context: Context) {
 
     /** NSD 发现的连接端口 + 系统 TLS 端口（与 launchHelper 共用同一候选集）。 */
     private suspend fun connectPortCandidates(): List<Int> {
-        val discovered = finder.findPorts(AdbServiceTypes.CONNECT, 3_000L)
+        // 发现失败不吞给配对链，但连接候选还有系统 TLS 端口兜底，这里降级为空集继续试。
+        val discovered = runCatching { finder.findPorts(AdbServiceTypes.CONNECT, 3_000L) }.getOrDefault(emptyList())
         return (discovered + (systemTlsPort()?.let(::listOf) ?: emptyList())).distinct()
     }
 
