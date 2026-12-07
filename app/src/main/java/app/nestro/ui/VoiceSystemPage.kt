@@ -354,7 +354,7 @@ fun VoiceSystemPage() {
         Text("第三方语音服务（可选）")
         Text(
             "只有你主动启动远程录音、远程朗读或实时语音时，音频/文本才会发送到下方配置的 HTTPS 服务商。API Key 使用 Android Keystore 加密保存。",
-            style = androidx.compose.material3.NestroTypeScale.secondary
+            style = NestroTypeScale.secondary
         )
         OutlinedTextField(
             value = providerBaseUrl,
@@ -516,7 +516,7 @@ fun VoiceSystemPage() {
         Text("实时双向语音")
         Text(
             "通过加密保存的服务配置建立实时连接；音频将直接发送到你选择的服务商。麦克风权限仅在启动时请求。",
-            style = androidx.compose.material3.NestroTypeScale.secondary
+            style = NestroTypeScale.secondary
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
@@ -554,8 +554,8 @@ fun VoiceSystemPage() {
             }
         ) { Text("向实时语音发送文本") }
         if (realtimeTranscript.isNotBlank()) {
-            Text("实时转写记录", style = androidx.compose.material3.NestroTypeScale.rowTitle)
-            Text(realtimeTranscript, style = androidx.compose.material3.NestroTypeScale.secondary)
+            Text("实时转写记录", style = NestroTypeScale.rowTitle)
+            Text(realtimeTranscript, style = NestroTypeScale.secondary)
         }
         Text(status)
     }
