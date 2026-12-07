@@ -133,6 +133,31 @@ class MascotSystemTest {
     }
 
     @Test
+    fun callMascotStateBindsToRealAudioLevels() {
+        // 第十一轮第 8 项：通话三状态与真实电平绑定，不许接通恒说话。
+        assertEquals(MascotState.Thinking, deriveCallMascotState(false, true, false, false, false))
+        assertEquals(MascotState.Idle, deriveCallMascotState(false, false, true, true, false))
+        assertEquals(MascotState.Speaking, deriveCallMascotState(true, false, true, true, false))
+        assertEquals(MascotState.Listening, deriveCallMascotState(true, false, true, false, false))
+        assertEquals(MascotState.Listening, deriveCallMascotState(true, false, false, false, false))
+        // 静音时用户侧不算说话。
+        assertEquals(MascotState.Listening, deriveCallMascotState(true, false, true, false, true))
+    }
+
+    @Test
+    fun gestureMotionOnlyInActiveStates() {
+        // 说话/聆听/干活有手势，待机与打盹零手势（静止定版）。
+        assertTrue(kotlin.math.abs(mascotGestureRotation(MascotState.Speaking, 0.25f)) > 2f)
+        assertTrue(mascotGestureBobDp(MascotState.Listening, 0.25f) > 0f)
+        assertTrue(kotlin.math.abs(mascotGestureRotation(MascotState.Working, 0.25f)) > 1f)
+        assertTrue(kotlin.math.abs(mascotGestureRotation(MascotState.Thinking, 0.25f)) > 1f)
+        listOf(MascotState.Idle, MascotState.Dozing, MascotState.Happy).forEach { state ->
+            assertEquals(0f, mascotGestureRotation(state, 0.25f), 0.001f)
+            assertEquals(0f, mascotGestureBobDp(state, 0.25f), 0.001f)
+        }
+    }
+
+    @Test
     fun imageResPicksPoseVariantsOnlyForListeningAndWorking() {
         assertEquals(R.drawable.mascot_capybara_listen, mascotImageRes(MascotState.Listening))
         assertEquals(R.drawable.mascot_capybara_work, mascotImageRes(MascotState.Working))
