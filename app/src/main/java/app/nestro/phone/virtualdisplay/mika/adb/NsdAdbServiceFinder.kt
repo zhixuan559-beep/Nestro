@@ -30,10 +30,16 @@ class NsdDiscoveryException(val errorCode: Int) :
     IllegalStateException("NSD discovery failed: $errorCode")
 
 internal sealed interface ResolveOutcome {
-    data class Resolved(val port: Int) : ResolveOutcome
+    data class Resolved(val port: Int, val hosts: List<InetAddress> = emptyList()) : ResolveOutcome
     data object RejectedNonLocal : ResolveOutcome
     data class Failed(val errorCode: Int = NsdManager.FAILURE_INTERNAL_ERROR) : ResolveOutcome
 }
+
+data class AdbServiceEndpoint(
+    val port: Int,
+    val hosts: List<InetAddress> = emptyList(),
+    val hasConfirmedLocalInterface: Boolean = false,
+)
 
 internal suspend fun resolveWithRetries(
     attempts: Int = NsdAdbServiceFinder.DEFAULT_RESOLVE_ATTEMPTS,
@@ -232,14 +238,11 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
         acquireMulticast()
-        usingWifiNetwork.set(
-            runCatching {
-                startDiscovery(serviceType, listener)
-            }.getOrElse {
-                coordinator.reportError(NsdManager.FAILURE_INTERNAL_ERROR)
-                false
-            }
-        )
+        runCatching {
+            startDiscovery(serviceType, listener, usingWifiNetwork, forceGlobalFallback = false)
+        }.onFailure {
+            coordinator.reportError(NsdManager.FAILURE_INTERNAL_ERROR)
+        }
         return AutoCloseable {
             closed.set(true)
             coordinator.close()
@@ -249,7 +252,19 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
         }
     }
 
-    override suspend fun findPorts(serviceType: String, timeoutMs: Long): List<Int> {
+    override suspend fun findPorts(serviceType: String, timeoutMs: Long): List<Int> =
+        findEndpoints(serviceType, timeoutMs).map { it.port }
+
+    /**
+     * 发现本机 adbd 公布的服务端点（保留解析出的本机 host 地址供多接口建连）。
+     * - [forceGlobalFallback] 为 true 时跳过单网口 Wi-Fi 绑定，走全局 NSD 发现（绕过部分 VPN/多接口静默丢包）。
+     * - 启动失败抛 [NsdDiscoveryException]，不吞错误。
+     */
+    suspend fun findEndpoints(
+        serviceType: String,
+        timeoutMs: Long,
+        forceGlobalFallback: Boolean = false,
+    ): List<AdbServiceEndpoint> {
         val services = Channel<NsdServiceInfo>(Channel.UNLIMITED)
         var startError: Int? = null
         val usingWifiNetwork = AtomicBoolean(false)
@@ -272,27 +287,47 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
         }
         acquireMulticast()
-        usingWifiNetwork.set(
-            runCatching {
-                startDiscovery(serviceType, listener)
-            }.getOrElse {
-                startError = NsdManager.FAILURE_INTERNAL_ERROR
-                services.close()
-                false
-            }
-        )
-        val ports = LinkedHashSet<Int>()
+        runCatching {
+            startDiscovery(serviceType, listener, usingWifiNetwork, forceGlobalFallback)
+        }.onFailure {
+            startError = NsdManager.FAILURE_INTERNAL_ERROR
+            services.close()
+        }
+        val localAddrs = localInterfaceAddresses()
+        val endpointsByPort = LinkedHashMap<Int, Pair<LinkedHashSet<InetAddress>, Boolean>>()
         try {
             withTimeoutOrNull(timeoutMs) {
                 var settleUntil = Long.MAX_VALUE
                 while (System.currentTimeMillis() < settleUntil) {
-                    val info = withTimeoutOrNull((settleUntil - System.currentTimeMillis()).coerceAtMost(timeoutMs)) {
+                    val remaining = (settleUntil - System.currentTimeMillis()).coerceAtMost(timeoutMs)
+                    if (remaining <= 0L) break
+                    val info = withTimeoutOrNull(remaining) {
                         services.receiveCatching().getOrNull()
                     } ?: break
-                    val outcome = resolveMutex.withLock { resolve(info) }
+                    val outcome = resolveWithRetries(
+                        attempts = FIND_RESOLVE_ATTEMPTS,
+                        retryDelayMs = FIND_RESOLVE_RETRY_MS,
+                    ) {
+                        resolveMutex.withLock { resolve(info) }
+                    }
                     if (outcome is ResolveOutcome.Resolved) {
-                        ports += outcome.port
-                        if (settleUntil == Long.MAX_VALUE) settleUntil = System.currentTimeMillis() + SETTLE_MS
+                        val confirmed = outcome.hosts.any { host ->
+                            host.isLoopbackAddress || localAddrs.any { local -> local.address.contentEquals(host.address) }
+                        }
+                        val existing = endpointsByPort[outcome.port]
+                        if (existing == null) {
+                            endpointsByPort[outcome.port] = LinkedHashSet(outcome.hosts) to confirmed
+                        } else {
+                            existing.first.addAll(outcome.hosts)
+                            if (confirmed && !existing.second) {
+                                endpointsByPort[outcome.port] = existing.first to true
+                            }
+                        }
+                        val window = if (confirmed) SETTLE_MS else UNCONFIRMED_SETTLE_MS
+                        val nextSettle = System.currentTimeMillis() + window
+                        if (settleUntil == Long.MAX_VALUE || confirmed) {
+                            settleUntil = minOf(settleUntil, nextSettle)
+                        }
                     }
                 }
             }
@@ -303,17 +338,33 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
         }
         // 错误不吞：启动失败与「没发现」必须分得清，调用方才能退避。
         startError?.let { throw NsdDiscoveryException(it) }
-        return ports.toList()
+        val all = endpointsByPort.entries.map { (port, pair) ->
+            AdbServiceEndpoint(
+                port = port,
+                hosts = pair.first.toList(),
+                hasConfirmedLocalInterface = pair.second,
+            )
+        }
+        // 已确认命中本机网卡的端点优先，新发现的在同组内排前（覆盖旧的 mDNS 残留端口）。
+        val confirmed = all.filter { it.hasConfirmedLocalInterface }.reversed()
+        val unconfirmed = all.filterNot { it.hasConfirmedLocalInterface }.reversed()
+        return confirmed + unconfirmed
     }
 
     /**
      * API 33+ 优先把发现绑定到非 VPN 的物理 Wi-Fi Network（绕过 tun0 对 mDNS 的干扰）；
-     * 无 Wi-Fi Network、低版本或绑定失败时回退全局 discoverServices。
+     * 无 Wi-Fi Network、低版本、显式要求全局兜底或绑定失败时回退全局 discoverServices。
      */
-    private fun startDiscovery(serviceType: String, listener: NsdManager.DiscoveryListener): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    private fun startDiscovery(
+        serviceType: String,
+        listener: NsdManager.DiscoveryListener,
+        usingWifiNetwork: AtomicBoolean,
+        forceGlobalFallback: Boolean,
+    ) {
+        if (!forceGlobalFallback && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val wifiNetwork = findWifiNetwork()
             if (wifiNetwork != null) {
+                usingWifiNetwork.set(true)
                 val boundStarted = runCatching {
                     nsd.discoverServices(
                         serviceType,
@@ -323,11 +374,12 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
                         listener
                     )
                 }.isSuccess
-                if (boundStarted) return true
+                if (boundStarted) return
+                usingWifiNetwork.set(false)
             }
         }
+        usingWifiNetwork.set(false)
         nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
-        return false
     }
 
     private fun findWifiNetwork(): Network? {
@@ -372,8 +424,9 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
                 val port = serviceInfo.port
                 val hosts = serviceInfo.hostAddresses
-                if (port in 1..65535 && hosts.any(::isLocal)) {
-                    done.trySend(ResolveOutcome.Resolved(port))
+                val accepted = hosts.filter(::isLocal)
+                if (port in 1..65535 && accepted.isNotEmpty()) {
+                    done.trySend(ResolveOutcome.Resolved(port, accepted))
                 } else if (hosts.isNotEmpty()) {
                     sawNonLocalHost.set(true)
                 }
@@ -425,7 +478,7 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
                 val port = info.port
                 val outcome = when {
                     port !in 1..65535 -> ResolveOutcome.Failed()
-                    isLocal(host) -> ResolveOutcome.Resolved(port)
+                    isLocal(host) -> ResolveOutcome.Resolved(port, listOfNotNull(host))
                     host != null -> ResolveOutcome.RejectedNonLocal
                     else -> ResolveOutcome.Failed()
                 }
@@ -437,17 +490,20 @@ class NsdAdbServiceFinder(context: Context) : AdbServiceFinder {
             ?: ResolveOutcome.Failed()
     }
 
-    private fun isLocal(host: InetAddress?): Boolean = isAcceptablePairingHost(host) {
-        runCatching {
-            NetworkInterface.getNetworkInterfaces().asSequence()
-                .flatMap { nic -> nic.inetAddresses.asSequence() }.toList()
-        }.getOrDefault(emptyList())
-    }
+    private fun localInterfaceAddresses(): List<InetAddress> = runCatching {
+        NetworkInterface.getNetworkInterfaces().asSequence()
+            .flatMap { nic -> nic.inetAddresses.asSequence() }.toList()
+    }.getOrDefault(emptyList())
+
+    private fun isLocal(host: InetAddress?): Boolean = isAcceptablePairingHost(host, ::localInterfaceAddresses)
 
     internal companion object {
         const val DEFAULT_RESOLVE_ATTEMPTS = 4
         const val DEFAULT_RESOLVE_RETRY_MS = 800L
-        const val SETTLE_MS = 400L
+        const val FIND_RESOLVE_ATTEMPTS = 2
+        const val FIND_RESOLVE_RETRY_MS = 250L
+        const val SETTLE_MS = 600L
+        const val UNCONFIRMED_SETTLE_MS = 1_200L
         const val RESOLVE_MS = 1_500L
         const val RESOLVE_SETTLE_MS = 2_000L
     }
