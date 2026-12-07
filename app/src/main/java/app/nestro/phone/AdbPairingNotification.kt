@@ -18,12 +18,28 @@ import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import app.nestro.MainActivity
 import app.nestro.NestroApplication
+import app.nestro.phone.virtualdisplay.mika.MikaVirtualDisplayController
+import app.nestro.phone.virtualdisplay.mika.adb.AdbConnectionException
+import app.nestro.phone.virtualdisplay.mika.adb.AdbKeyUnreadableException
 import app.nestro.phone.virtualdisplay.mika.adb.AdbPairingException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 第 9 轮：配对码输码不离开系统配对页（2026-12-06 真机回归第 8 轮问题 1，命门）。
@@ -40,17 +56,229 @@ import kotlinx.coroutines.launch
  * 本文件只负责「码在哪输、输完谁去配」；底层配对协议（TLS + SPAKE2）与端口发现
  * 沿用 MikaAdbManager / AdbPairing，不动。
  */
-/** 第十一轮配对修复：配对完成共享状态位——pair() 成功即「已配对」，与「助手已连」分开。 */
+/** 配对与连接链路的单一实时状态快照（UI、看门服务与持久化共用）。 */
+data class AdbPairingSnapshot(
+    val paired: Boolean = false,
+    val discoveredPort: Int? = null,
+    val inProgress: Boolean = false,
+    val stageMessage: String = "",
+    val lastError: String? = null,
+    val failedStage: String? = null,
+    val lastPairedAtMillis: Long = 0L,
+)
+
+internal class StepTimeoutException(val stage: String) :
+    RuntimeException("step '$stage' timed out")
+
+/**
+ * 第十一轮/第十三轮配对修复：配对完成共享状态与持久化源——
+ * `pair()` 成功即立刻持久化「已配对」（哪怕随后连接助手/建屏失败也保留，重启不丢）；
+ * 主界面横幅、设置页、手机控制页统一读这个状态源。
+ */
 object AdbPairingState {
+    private const val PREFS_NAME = "nestro_local"
+    private const val KEY_PAIRED = "adb_pairing_paired"
+    private const val KEY_PAIRED_PORT = "adb_pairing_last_port"
+    private const val KEY_LAST_ERROR = "adb_pairing_last_error"
+    private const val KEY_FAILED_STAGE = "adb_pairing_failed_stage"
+    private const val KEY_PAIRED_AT = "adb_pairing_paired_at"
+
+    private val lock = Any()
+    private val _snapshot = MutableStateFlow(AdbPairingSnapshot())
+    val snapshot: StateFlow<AdbPairingSnapshot> = _snapshot.asStateFlow()
+
     @Volatile
-    var paired: Boolean = false
+    private var loadedFromPrefs = false
+
+    @Volatile
+    private var appContext: Context? = null
+
+    private val _pairingSeq = AtomicLong(0L)
+    val pairingSeq: Long get() = _pairingSeq.get()
+
+    var paired: Boolean
+        get() = _snapshot.value.paired
+        set(value) {
+            synchronized(lock) {
+                if (value) _pairingSeq.incrementAndGet()
+                _snapshot.value = _snapshot.value.copy(
+                    paired = value,
+                    lastError = if (value) _snapshot.value.lastError else null,
+                    failedStage = if (value) _snapshot.value.failedStage else null,
+                )
+                appContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)?.edit()?.apply {
+                    putBoolean(KEY_PAIRED, value)
+                    if (!value) {
+                        remove(KEY_LAST_ERROR)
+                        remove(KEY_FAILED_STAGE)
+                        remove(KEY_PAIRED_AT)
+                    }
+                }?.commit()
+            }
+        }
 
     /**
      * 第12轮：看门服务发现到的配对端口（页面只读它，不再自己跑 NSD 与看门抢名额）。
      * null = 还没发现配对页；服务停/配对完成时清掉。
      */
-    @Volatile
-    var discoveredPort: Int? = null
+    var discoveredPort: Int?
+        get() = _snapshot.value.discoveredPort
+        set(value) {
+            synchronized(lock) {
+                _snapshot.value = _snapshot.value.copy(discoveredPort = value)
+            }
+        }
+
+    /** 进程重启后从 SharedPreferences 恢复已配对状态与上次连接失败原因（幂等）。 */
+    fun ensureLoaded(context: Context): AdbPairingSnapshot {
+        val app = context.applicationContext
+        synchronized(lock) {
+            appContext = app
+            if (loadedFromPrefs) return _snapshot.value
+            val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedPaired = prefs.getBoolean(KEY_PAIRED, false)
+            val savedError = prefs.getString(KEY_LAST_ERROR, null)
+            val savedStage = prefs.getString(KEY_FAILED_STAGE, null)
+            val savedAt = prefs.getLong(KEY_PAIRED_AT, 0L)
+            loadedFromPrefs = true
+            val current = _snapshot.value
+            val merged = current.copy(
+                paired = current.paired || savedPaired,
+                lastError = current.lastError ?: savedError,
+                failedStage = current.failedStage ?: savedStage,
+                lastPairedAtMillis = if (current.lastPairedAtMillis > 0L) current.lastPairedAtMillis else savedAt,
+            )
+            _snapshot.value = merged
+            return merged
+        }
+    }
+
+    fun isPaired(context: Context): Boolean = ensureLoaded(context).paired
+
+    fun markInProgress(stageMessage: String) {
+        synchronized(lock) {
+            _snapshot.value = _snapshot.value.copy(
+                inProgress = true,
+                stageMessage = stageMessage,
+                lastError = null,
+                failedStage = null,
+            )
+        }
+    }
+
+    /** `pair()` 成功即立刻持久化「已配对」状态，防止后续连接失败或进程重启丢掉配对成果。 */
+    fun markPaired(context: Context, port: Int? = null) {
+        val app = context.applicationContext
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            appContext = app
+            loadedFromPrefs = true
+            _pairingSeq.incrementAndGet()
+            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().apply {
+                putBoolean(KEY_PAIRED, true)
+                putLong(KEY_PAIRED_AT, now)
+                remove(KEY_LAST_ERROR)
+                remove(KEY_FAILED_STAGE)
+                if (port != null && port in 1..65535) putInt(KEY_PAIRED_PORT, port)
+            }.commit()
+            _snapshot.value = _snapshot.value.copy(
+                paired = true,
+                discoveredPort = null,
+                lastError = null,
+                failedStage = null,
+                lastPairedAtMillis = now,
+            )
+        }
+    }
+
+    fun markConnected(context: Context) {
+        val app = context.applicationContext
+        synchronized(lock) {
+            appContext = app
+            loadedFromPrefs = true
+            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_PAIRED, true)
+                .remove(KEY_LAST_ERROR)
+                .remove(KEY_FAILED_STAGE)
+                .commit()
+            _snapshot.value = _snapshot.value.copy(
+                paired = true,
+                discoveredPort = null,
+                inProgress = false,
+                stageMessage = "",
+                lastError = null,
+                failedStage = null,
+            )
+        }
+    }
+
+    /** 已配对但后续连接/建屏/激活失败：保留 `paired = true`，记录具体卡住的步骤和原因。 */
+    fun markConnectionFailed(context: Context, stage: String, errorMessage: String) {
+        val app = context.applicationContext
+        synchronized(lock) {
+            appContext = app
+            loadedFromPrefs = true
+            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_PAIRED, true)
+                .putString(KEY_LAST_ERROR, errorMessage)
+                .putString(KEY_FAILED_STAGE, stage)
+                .commit()
+            _snapshot.value = _snapshot.value.copy(
+                paired = true,
+                inProgress = false,
+                stageMessage = "",
+                lastError = errorMessage,
+                failedStage = stage,
+            )
+        }
+    }
+
+    /** 配对阶段本身失败：若此前未配对则保持未配对，写明失败步骤和原因。 */
+    fun markPairingFailed(context: Context, stage: String, errorMessage: String) {
+        val app = context.applicationContext
+        synchronized(lock) {
+            appContext = app
+            loadedFromPrefs = true
+            app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(KEY_LAST_ERROR, errorMessage)
+                .putString(KEY_FAILED_STAGE, stage)
+                .commit()
+            _snapshot.value = _snapshot.value.copy(
+                inProgress = false,
+                stageMessage = "",
+                lastError = errorMessage,
+                failedStage = stage,
+            )
+        }
+    }
+
+    fun reset(context: Context? = null) {
+        synchronized(lock) {
+            if (context != null) {
+                val app = context.applicationContext
+                appContext = app
+                app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .remove(KEY_PAIRED)
+                    .remove(KEY_PAIRED_PORT)
+                    .remove(KEY_LAST_ERROR)
+                    .remove(KEY_FAILED_STAGE)
+                    .remove(KEY_PAIRED_AT)
+                    .commit()
+                loadedFromPrefs = true
+            } else {
+                loadedFromPrefs = false
+            }
+            _snapshot.value = AdbPairingSnapshot()
+        }
+    }
+
+    internal fun reloadFromPrefsForTest(context: Context) {
+        synchronized(lock) {
+            loadedFromPrefs = false
+            _snapshot.value = AdbPairingSnapshot()
+        }
+        ensureLoaded(context)
+    }
 }
 
 object AdbPairingNotification {
@@ -67,6 +295,13 @@ object AdbPairingNotification {
     const val NOTIFICATION_ID_ENTRY = 4101
     const val NOTIFICATION_ID_PROGRESS = 4102
     const val NOTIFICATION_ID_RESULT = 4103
+
+    const val STAGE_VALIDATE_CODE = "validate_code"
+    const val STAGE_DISCOVER_PORT = "discover_port"
+    const val STAGE_PAIR = "pair"
+    const val STAGE_CONNECT_HELPER = "connect_helper"
+    const val STAGE_CREATE_SESSION = "create_session"
+    const val STAGE_ACTIVATE = "activate"
 
     /** 运行时通知权限是否已给（Android 13 以下安装即有）。 */
     fun hasNotificationPermission(context: Context): Boolean {
@@ -259,8 +494,13 @@ object AdbPairingNotification {
         NotificationManagerCompat.from(context.applicationContext).cancel(NOTIFICATION_ID_ENTRY)
     }
 
-    /** 配对结果通知：成功/失败都说人话，不含错误码。 */
-    fun postResultNotification(context: Context, success: Boolean, message: String) {
+    /** 配对结果通知：成功/失败都说人话，明确卡在哪一步与下一步怎么办；每次都触发弹窗提醒。 */
+    fun postResultNotification(
+        context: Context,
+        success: Boolean,
+        message: String,
+        title: String? = null,
+    ) {
         // 同 postCodeEntryNotification：notify() 前同方法内显式查权限，lint 才认。
         val app = context.applicationContext
         val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
@@ -269,16 +509,98 @@ object AdbPairingNotification {
             ) == PackageManager.PERMISSION_GRANTED
         if (!canNotify) return
         ensureChannel(app)
+        val resolvedTitle = title ?: if (success) "配对成功，已连接" else "配对没成功"
         val notification = NotificationCompat.Builder(app, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_info_details)
-            .setContentTitle(if (success) "已配对" else "配对没成功")
+            .setContentTitle(resolvedTitle)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(openAppPendingIntent(app))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
             .build()
         NotificationManagerCompat.from(app).notify(NOTIFICATION_ID_RESULT, notification)
+    }
+
+    /** 失败提示（配对阶段本身未完成）：说明卡在哪一步以及下一步怎么办。 */
+    internal fun humanizePairingFailure(stage: String, t: Throwable?): String {
+        val cause = unwrapCause(t)
+        if (t is StepTimeoutException || cause is TimeoutCancellationException) {
+            return when (stage) {
+                STAGE_DISCOVER_PORT ->
+                    "查找配对端口超时：确认无线调试已开且停留在「使用配对码配对设备」弹窗，再试一次（也可回 Nestro 手动填端口）。"
+                else ->
+                    "配对请求超时：配对弹窗可能已关闭或端口已变化。回无线调试重新点「使用配对码配对设备」，再输一次新码。"
+            }
+        }
+        return when ((cause as? AdbPairingException)?.reason) {
+            AdbPairingException.Reason.WRONG_CODE ->
+                "配对码不对或已过期：回无线调试重新点「使用配对码配对设备」，用新码再输一次。"
+            AdbPairingException.Reason.CONNECT_FAILED, AdbPairingException.Reason.TLS_FAILED ->
+                if (stage == STAGE_DISCOVER_PORT) {
+                    "没找到配对端口：确认「使用配对码配对设备」弹窗还开着，再点通知或回 Nestro 手动输端口配对。"
+                } else {
+                    "配对连不上：确认「使用配对码配对设备」弹窗还开着且码没输错，回无线调试看一眼再试。"
+                }
+            AdbPairingException.Reason.NOT_LOCAL ->
+                "配对只能连这台手机自己，换了网络或代理可能被拦：确认只连本机 Wi-Fi 再试一次。"
+            AdbPairingException.Reason.PROTOCOL, null ->
+                "配对握手没成功：回无线调试看一眼弹窗和配对码有没有刷新，再试一次。"
+        }
+    }
+
+    /** 失败提示（已配对，后续连接/建屏/激活失败）：明确告知无需重输码，回手机控制页点「连接重试」。 */
+    internal fun humanizeConnectionFailure(stage: String, t: Throwable?): String {
+        val cause = unwrapCause(t)
+        val timedOut = t is StepTimeoutException || cause is TimeoutCancellationException
+        if (cause is AdbKeyUnreadableException ||
+            (cause as? AdbConnectionException)?.reason == AdbConnectionException.Reason.UNAUTHORIZED
+        ) {
+            return "已配对，但设备未认可当前配对密钥（可能在系统设置里被撤销）：回 Nestro 手机控制页先点「连接重试」，不行再点「重新配对」。"
+        }
+        return when (stage) {
+            STAGE_CONNECT_HELPER ->
+                if (timedOut) {
+                    "已配对成功，但连接无线调试助手超时：不用再输码，确认「无线调试」开着后回 Nestro 手机控制页点「连接重试」。"
+                } else {
+                    "已配对成功，但无线调试助手没连上：不用再输码，确认「无线调试」开着后回 Nestro 手机控制页点「连接重试」。"
+                }
+            STAGE_CREATE_SESSION ->
+                if (timedOut) {
+                    "已配对并连上助手，但创建虚拟屏超时：不用再输码，回 Nestro 手机控制页点「连接重试」。"
+                } else {
+                    "已配对并连上助手，但创建虚拟屏失败：不用再输码，回 Nestro 手机控制页点「连接重试」。"
+                }
+            STAGE_ACTIVATE ->
+                if (timedOut) {
+                    "已配对并建好虚拟屏，但激活手机控制超时：回 Nestro 手机控制页点「连接重试」。"
+                } else {
+                    "已配对并建好虚拟屏，但激活手机控制失败：回 Nestro 手机控制页点「连接重试」。"
+                }
+            else ->
+                "已配对成功，但后续连接未完成：不用再输码，回 Nestro 手机控制页点「连接重试」。"
+        }
+    }
+
+    private fun unwrapCause(t: Throwable?): Throwable? {
+        var cur = t
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is AdbPairingException ||
+                cur is AdbConnectionException ||
+                cur is AdbKeyUnreadableException ||
+                cur is TimeoutCancellationException
+            ) {
+                return cur
+            }
+            cur = cur.cause
+            depth++
+        }
+        return t
     }
 
     /**
@@ -330,12 +652,39 @@ object AdbPairingNotification {
  */
 class AdbPairingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val attemptSeqCounter = AtomicInteger(0)
+    private val resultPostedForAttempt = AtomicBoolean(false)
+    @Volatile private var activePairJob: Job? = null
+    @Volatile private var activeStartId: Int = -1
+    @Volatile private var currentStage: String = AdbPairingNotification.STAGE_PAIR
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        activePairJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val alreadyPaired = AdbPairingState.isPaired(this)
+        val msg = if (alreadyPaired) {
+            val m = "已配对成功，但系统短时服务达到时限导致连接中断：回 Nestro 手机控制页点「连接重试」，不用再输码。"
+            AdbPairingState.markConnectionFailed(this, AdbPairingNotification.STAGE_CONNECT_HELPER, m)
+            m
+        } else {
+            val m = "配对服务超时未完成：回无线调试确认配对弹窗还开着，重新输一次六位配对码。"
+            AdbPairingState.markPairingFailed(this, currentStage, m)
+            m
+        }
+        postResultOnce(
+            success = false,
+            title = if (alreadyPaired) "已配对，但连接没完成" else "配对没成功",
+            message = msg,
+        )
+        activePairJob?.cancel()
+        cleanupProgressAndStop(startId)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -343,6 +692,7 @@ class AdbPairingService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
+        AdbPairingState.ensureLoaded(this)
         val code = AdbPairingNotification.normalizePairingCode(
             RemoteInput.getResultsFromIntent(intent)?.getCharSequence(AdbPairingNotification.REMOTE_INPUT_KEY)
         )
@@ -361,63 +711,187 @@ class AdbPairingService : Service() {
             startForeground(AdbPairingNotification.NOTIFICATION_ID_PROGRESS, progress)
         }
         if (code == null) {
-            AdbPairingNotification.postResultNotification(this, false, "没收到配对码，重新输一次六位数字。")
-            stopSelf(startId)
+            val msg = "没收到配对码，重新输一次六位数字。"
+            AdbPairingState.markPairingFailed(this, AdbPairingNotification.STAGE_VALIDATE_CODE, msg)
+            AdbPairingNotification.postResultNotification(this, false, msg, title = "配对没成功")
+            cleanupProgressAndStop(startId)
             return START_NOT_STICKY
         }
-        serviceScope.launch {
-            val outcome = runCatching { pairWithCandidates(hintedPort, code) }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            if (outcome.isSuccess) {
-                AdbPairingNotification.cancelCodeEntry(this@AdbPairingService)
-                val message = if (outcome.getOrThrow() == PairingOutcome.PAIRED_ONLY) {
-                    "已配对，助手没连上：回 Nestro 里点连接就行，不用再输码。"
-                } else {
-                    "已配对，助手已连，可以直接派活。"
+
+        val myAttempt = attemptSeqCounter.incrementAndGet()
+        activeStartId = startId
+        resultPostedForAttempt.set(false)
+        currentStage = AdbPairingNotification.STAGE_PAIR
+        activePairJob?.cancel()
+        val backend = testBackend ?: ControllerPairingBackend(
+            (applicationContext as NestroApplication).mikaVirtualDisplayController
+        )
+        val timeouts = testTimeouts ?: PairingTimeouts()
+        activePairJob = serviceScope.launch {
+            try {
+                val result = withTimeout(timeouts.totalChainMs) {
+                    pairWithCandidates(backend, timeouts, hintedPort, code) { stage ->
+                        currentStage = stage
+                    }
                 }
-                AdbPairingNotification.postResultNotification(this@AdbPairingService, true, message)
-            } else {
-                AdbPairingNotification.postResultNotification(
-                    this@AdbPairingService, false, humanizePairingFailure(outcome.exceptionOrNull())
-                )
+                withContext(NonCancellable) {
+                    if (result.connected) {
+                        AdbPairingNotification.cancelCodeEntry(this@AdbPairingService)
+                        AdbPairingWatchdogService.stop(this@AdbPairingService)
+                        postResultOnce(
+                            success = true,
+                            title = "配对成功，已连接",
+                            message = result.message,
+                        )
+                    } else {
+                        AdbPairingNotification.cancelCodeEntry(this@AdbPairingService)
+                        AdbPairingWatchdogService.stop(this@AdbPairingService)
+                        postResultOnce(
+                            success = false,
+                            title = "已配对，但连接没完成",
+                            message = result.message,
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                withContext(NonCancellable) {
+                    val isLatest = attemptSeqCounter.get() == myAttempt
+                    if (!isLatest) return@withContext
+                    val stage = (t as? StageException)?.stage ?: currentStage
+                    val failure = (t as? StageException)?.cause ?: t
+                    val alreadyPaired = AdbPairingState.isPaired(this@AdbPairingService)
+                    if (alreadyPaired && t is TimeoutCancellationException) {
+                        val msg = AdbPairingNotification.humanizeConnectionFailure(stage, failure)
+                        AdbPairingState.markConnectionFailed(this@AdbPairingService, stage, msg)
+                        postResultOnce(success = false, title = "已配对，但连接没完成", message = msg)
+                    } else if (t !is CancellationException || t is TimeoutCancellationException) {
+                        val msg = AdbPairingNotification.humanizePairingFailure(stage, failure)
+                        AdbPairingState.markPairingFailed(this@AdbPairingService, stage, msg)
+                        postResultOnce(success = false, title = "配对没成功", message = msg)
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    if (attemptSeqCounter.get() == myAttempt) {
+                        cleanupProgressAndStop(startId)
+                    }
+                }
             }
-            stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
-    private enum class PairingOutcome { PAIRED_AND_CONNECTED, PAIRED_ONLY }
+    private fun postResultOnce(success: Boolean, title: String, message: String) {
+        if (resultPostedForAttempt.compareAndSet(false, true)) {
+            AdbPairingNotification.postResultNotification(
+                this,
+                success = success,
+                message = message,
+                title = title,
+            )
+        }
+    }
+
+    private fun cleanupProgressAndStop(startId: Int) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        NotificationManagerCompat.from(this).cancel(AdbPairingNotification.NOTIFICATION_ID_PROGRESS)
+        stopSelf(startId)
+    }
+
+    private data class PairingResult(
+        val paired: Boolean,
+        val connected: Boolean,
+        val failedStage: String?,
+        val message: String,
+    )
+
+    private class StageException(val stage: String, override val cause: Throwable) : RuntimeException(cause)
 
     /**
-     * 第十一轮配对修复：先用通知里抄的端口直接配（零额外发现，不与看门长驻发现并发）；
-     * 只有该端口连不上才再发现一次挨个试。码错（WRONG_CODE）不再试别的端口。
-     * pair() 成功即「已配对」：撤输码通知、置共享状态让看门服务停；之后连助手/建会话
-     * 失败单独报「已配对，助手没连上」，不再让用户重输已作废的码。
+     * 第十一/十三轮配对修复：
+     * 1. 先用通知里抄的端口直接配（零额外发现，不与看门长驻发现并发）；失败（非码错）才再发现端口重试。
+     * 2. 每一步（发现/pair/connectHelper/createSession/activate）均用 withTimeoutOrNull 有界超时，不许无声挂死。
+     * 3. pair() 成功即立刻持久化「已配对」、撤 4101 并停看门服务；后续连接/建屏/激活失败单独落定为
+     *    「已配对但连接失败」并保留已配对状态，界面直接给「连接重试」，不再要求重输码。
      */
-    private suspend fun pairWithCandidates(hintedPort: Int?, code: String): PairingOutcome {
-        val app = applicationContext as NestroApplication
-        val controller = app.mikaVirtualDisplayController
+    private suspend fun pairWithCandidates(
+        backend: PairingBackend,
+        timeouts: PairingTimeouts,
+        hintedPort: Int?,
+        code: String,
+        onStageChanged: (String) -> Unit,
+    ): PairingResult {
         var lastFailure: Throwable? = null
+        var lastStage: String = AdbPairingNotification.STAGE_PAIR
 
-        suspend fun tryPort(port: Int): PairingOutcome? {
+        suspend fun tryPort(port: Int): PairingResult? {
+            onStageChanged(AdbPairingNotification.STAGE_PAIR)
+            AdbPairingState.markInProgress("正在与本机无线调试配对（端口 $port）…")
             try {
-                controller.pair(port, code)
+                withTimeoutOrNull(timeouts.pairMs) {
+                    backend.pair(port, code)
+                    true
+                } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_PAIR)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 lastFailure = t
+                lastStage = AdbPairingNotification.STAGE_PAIR
                 return null
             }
-            // 已配对：从这里起失败都不再是「配对失败」。
-            AdbPairingState.paired = true
+
+            // 已配对：立刻持久化「已配对」、撤掉输码通知、停看门服务。
+            AdbPairingState.markPaired(this@AdbPairingService, port)
             AdbPairingNotification.cancelCodeEntry(this@AdbPairingService)
+            AdbPairingWatchdogService.stop(this@AdbPairingService)
+
+            var connectStage = AdbPairingNotification.STAGE_CONNECT_HELPER
             return try {
-                controller.connectHelper()
-                controller.createSession(width = 540, height = 960, densityDpi = 420)
-                controller.activatePhoneAgent()
+                onStageChanged(connectStage)
+                AdbPairingState.markInProgress("已配对，正在连接无线调试助手…")
+                val connected = withTimeoutOrNull(timeouts.connectHelperMs) {
+                    backend.connectHelper()
+                } ?: throw StepTimeoutException(connectStage)
+                if (!connected) throw IllegalStateException("未能连接到无线调试助手")
+
+                connectStage = AdbPairingNotification.STAGE_CREATE_SESSION
+                onStageChanged(connectStage)
+                AdbPairingState.markInProgress("助手已连上，正在创建虚拟屏…")
+                withTimeoutOrNull(timeouts.createSessionMs) {
+                    backend.createSession(width = 540, height = 960, densityDpi = 420)
+                    true
+                } ?: throw StepTimeoutException(connectStage)
+
+                connectStage = AdbPairingNotification.STAGE_ACTIVATE
+                onStageChanged(connectStage)
+                AdbPairingState.markInProgress("正在激活手机控制环境…")
+                val activated = withTimeoutOrNull(timeouts.activateMs) {
+                    backend.activatePhoneAgent()
+                } ?: throw StepTimeoutException(connectStage)
+                if (!activated) throw IllegalStateException("激活虚拟屏执行环境失败")
+
                 val prefs = applicationContext.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
                 if (!PhoneAgentGrantStore.hasValidGrant(prefs)) PhoneAgentGrantStore.grantSession(prefs)
-                PairingOutcome.PAIRED_AND_CONNECTED
+                AdbPairingState.markConnected(this@AdbPairingService)
+                PairingResult(
+                    paired = true,
+                    connected = true,
+                    failedStage = null,
+                    message = "配对成功，已连接：虚拟屏已就绪，可以直接派活。",
+                )
+            } catch (cancelled: CancellationException) {
+                val msg = AdbPairingNotification.humanizeConnectionFailure(connectStage, cancelled)
+                AdbPairingState.markConnectionFailed(this@AdbPairingService, connectStage, msg)
+                throw cancelled
             } catch (t: Throwable) {
-                PairingOutcome.PAIRED_ONLY
+                val msg = AdbPairingNotification.humanizeConnectionFailure(connectStage, t)
+                AdbPairingState.markConnectionFailed(this@AdbPairingService, connectStage, msg)
+                PairingResult(
+                    paired = true,
+                    connected = false,
+                    failedStage = connectStage,
+                    message = msg,
+                )
             }
         }
 
@@ -425,32 +899,90 @@ class AdbPairingService : Service() {
         if (initialPort != null) {
             tryPort(initialPort)?.let { return it }
             if ((lastFailure as? AdbPairingException)?.reason == AdbPairingException.Reason.WRONG_CODE) {
-                throw lastFailure!!
+                throw StageException(lastStage, lastFailure!!)
             }
         }
-        val discovered = runCatching { controller.findPairingPorts(3_000L) }.getOrDefault(emptyList())
+        onStageChanged(AdbPairingNotification.STAGE_DISCOVER_PORT)
+        AdbPairingState.markInProgress("正在查找无线调试配对端口…")
+        val discovered = runCatching {
+            withTimeoutOrNull(timeouts.discoveryMs) {
+                backend.findPairingPorts(timeouts.discoveryMs)
+            } ?: throw StepTimeoutException(AdbPairingNotification.STAGE_DISCOVER_PORT)
+        }.getOrElse { err ->
+            if (err is CancellationException) throw err
+            lastFailure = lastFailure ?: err
+            lastStage = AdbPairingNotification.STAGE_DISCOVER_PORT
+            emptyList()
+        }
         val candidates = discovered.filter { it != initialPort }
-        if (initialPort == null && candidates.isEmpty()) throw AdbPairingException(
-            AdbPairingException.Reason.CONNECT_FAILED, "no pairing port discovered"
-        )
+        if (initialPort == null && candidates.isEmpty()) {
+            throw StageException(
+                AdbPairingNotification.STAGE_DISCOVER_PORT,
+                lastFailure ?: AdbPairingException(
+                    AdbPairingException.Reason.CONNECT_FAILED,
+                    "no pairing port discovered",
+                ),
+            )
+        }
         for (port in candidates) {
             tryPort(port)?.let { return it }
             if ((lastFailure as? AdbPairingException)?.reason == AdbPairingException.Reason.WRONG_CODE) break
         }
-        throw lastFailure ?: AdbPairingException(
-            AdbPairingException.Reason.CONNECT_FAILED, "pairing failed without a reported cause"
+        throw StageException(
+            lastStage,
+            lastFailure ?: AdbPairingException(
+                AdbPairingException.Reason.CONNECT_FAILED,
+                "pairing failed without a reported cause",
+            ),
         )
     }
 
-    /** 配对失败只说人话：码不对、配对页关了、没连上三种，不甩原始错误码。 */
-    internal fun humanizePairingFailure(t: Throwable?): String = when ((t as? AdbPairingException)?.reason) {
-        AdbPairingException.Reason.WRONG_CODE ->
-            "配对码不对或已过期：回无线调试重新点「使用配对码配对设备」，用新码再输一次。"
-        AdbPairingException.Reason.CONNECT_FAILED, AdbPairingException.Reason.TLS_FAILED ->
-            "没连上：配对页是不是还开着，码有没有输错。回无线调试看一眼，重新输一次。"
-        AdbPairingException.Reason.NOT_LOCAL ->
-            "配对只能连这台手机自己，换了网络就连不上：确认连着 Wi-Fi 再试一次。"
-        AdbPairingException.Reason.PROTOCOL, null ->
-            "配对没成功，再试一次；不行就回配对页看一眼码有没有换。"
+    /** 兼容旧调用的失败文案入口。 */
+    internal fun humanizePairingFailure(t: Throwable?): String =
+        AdbPairingNotification.humanizePairingFailure(AdbPairingNotification.STAGE_PAIR, t)
+
+    internal interface PairingBackend {
+        suspend fun findPairingPorts(timeoutMs: Long): List<Int>
+        suspend fun pair(port: Int, code: String)
+        suspend fun connectHelper(): Boolean
+        suspend fun createSession(width: Int, height: Int, densityDpi: Int)
+        suspend fun activatePhoneAgent(): Boolean
+    }
+
+    internal data class PairingTimeouts(
+        val discoveryMs: Long = 3_000L,
+        val pairMs: Long = 12_000L,
+        val connectHelperMs: Long = 18_000L,
+        val createSessionMs: Long = 10_000L,
+        val activateMs: Long = 5_000L,
+        // 整链总时限 45 秒，远低于 Android 14+ shortService 的 180 秒上限，留出充裕的发结果通知时间。
+        val totalChainMs: Long = 45_000L,
+    )
+
+    private class ControllerPairingBackend(
+        private val controller: MikaVirtualDisplayController,
+    ) : PairingBackend {
+        override suspend fun findPairingPorts(timeoutMs: Long): List<Int> =
+            controller.findPairingPorts(timeoutMs)
+
+        override suspend fun pair(port: Int, code: String) {
+            controller.pair(port, code)
+        }
+
+        override suspend fun connectHelper(): Boolean = controller.connectHelper()
+
+        override suspend fun createSession(width: Int, height: Int, densityDpi: Int) {
+            controller.createSession(width, height, densityDpi)
+        }
+
+        override suspend fun activatePhoneAgent(): Boolean = controller.activatePhoneAgent()
+    }
+
+    companion object {
+        @Volatile
+        internal var testBackend: PairingBackend? = null
+
+        @Volatile
+        internal var testTimeouts: PairingTimeouts? = null
     }
 }

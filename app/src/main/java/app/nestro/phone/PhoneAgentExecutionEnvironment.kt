@@ -1,5 +1,9 @@
 package app.nestro.phone
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
  * Host-independent execution surface for Phone Agent actions.
  *
@@ -49,15 +53,22 @@ interface PhoneAgentExecutionEnvironment {
  * instead of silently taking control of the user's real screen.
  */
 object PhoneAgentExecutionEnvironmentProvider {
+    private val _activeState = MutableStateFlow<PhoneAgentExecutionEnvironment?>(null)
+    val activeState: StateFlow<PhoneAgentExecutionEnvironment?> = _activeState.asStateFlow()
+
     @Volatile
     var active: PhoneAgentExecutionEnvironment? = null
         private set
 
     fun attach(environment: PhoneAgentExecutionEnvironment) {
         active = environment
+        _activeState.value = environment
     }
 
     fun detach(environment: PhoneAgentExecutionEnvironment) {
-        if (active === environment) active = null
+        if (active === environment) {
+            active = null
+            _activeState.value = null
+        }
     }
 }

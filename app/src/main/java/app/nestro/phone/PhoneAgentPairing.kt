@@ -18,6 +18,9 @@ enum class PhoneAgentBannerState {
     /** 无线调试助手未配对连接。点横幅去手机控制页走三步配对。 */
     MISSING_PAIRING,
 
+    /** 已完成配对，但无线调试助手当前未连接。点横幅/重试只重连，不重输码。 */
+    PAIRED_DISCONNECTED,
+
     /** 助手已连，但隔离虚拟屏环境未建立。点横幅去手机控制页。 */
     MISSING_ENVIRONMENT,
 }
@@ -27,9 +30,12 @@ fun resolvePhoneAgentBanner(
     page: String,
     helperConnected: Boolean,
     environmentActive: Boolean,
+    paired: Boolean = false,
 ): PhoneAgentBannerState {
     if (page != "home" && page != "chat") return PhoneAgentBannerState.HIDDEN
-    if (!helperConnected) return PhoneAgentBannerState.MISSING_PAIRING
+    if (!helperConnected) {
+        return if (paired) PhoneAgentBannerState.PAIRED_DISCONNECTED else PhoneAgentBannerState.MISSING_PAIRING
+    }
     if (!environmentActive) return PhoneAgentBannerState.MISSING_ENVIRONMENT
     return PhoneAgentBannerState.HIDDEN
 }

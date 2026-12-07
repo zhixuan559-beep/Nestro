@@ -54,7 +54,7 @@ class AdbPairingWatchdogService : Service() {
     override fun onDestroy() {
         isRunning = false
         AdbPairingState.discoveredPort = null
-        if (!AdbPairingState.paired) AdbPairingNotification.cancelCodeEntry(this)
+        if (!AdbPairingState.isPaired(this)) AdbPairingNotification.cancelCodeEntry(this)
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -80,9 +80,14 @@ class AdbPairingWatchdogService : Service() {
         val deadline = System.currentTimeMillis() + WATCH_TIMEOUT_MS
         val portTracker = WatchPortTracker()
         var backoffAttempt = 0
-        AdbPairingState.paired = false
+        AdbPairingState.ensureLoaded(this)
+        val initialPairingSeq = AdbPairingState.pairingSeq
+        val wasAlreadyPaired = AdbPairingState.paired
 
-        fun pairingDone(): Boolean = AdbPairingState.paired || controller.helperConnected
+        fun pairingDone(): Boolean =
+            AdbPairingState.pairingSeq != initialPairingSeq ||
+                (!wasAlreadyPaired && AdbPairingState.paired) ||
+                controller.helperConnected
 
         while (serviceScope.isActive && System.currentTimeMillis() < deadline && !pairingDone()) {
             val events = Channel<WatchEvent>(Channel.UNLIMITED)
