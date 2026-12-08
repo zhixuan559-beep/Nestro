@@ -134,7 +134,11 @@ class Round15HelperHandoffTest {
             // 锚定 cmdline 开头，脚本自身含 MikaHelperMain 字样也不会命中自己。
             assertTrue(cmd, cmd.contains("'/system/bin/app_process '"))
             assertTrue(cmd, cmd.contains("'app.nestro:helper'"))
-            assertFalse(cmd, cmd.contains("*'MikaHelperMain"))
+            // case 模式必须以引号字面量开头（锚定 cmdline 起点），不许以 * 通配开头；
+            // 中段 '/system/bin/app_process '*'MikaHelperMain…' 的 * 只跨 classpath 参数，合法。
+            assertTrue(cmd, cmd.contains("case \"\$c\" in 'app.nestro:helper'"))
+            assertFalse(cmd, cmd.contains("in *"))
+            assertFalse(cmd, cmd.contains("*MikaHelperMain"))
             // 排除自身与父 shell。
             assertTrue(cmd, cmd.contains("\"\$\$\""))
             assertTrue(cmd, cmd.contains("\"\$PPID\""))
