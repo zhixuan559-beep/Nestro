@@ -50,9 +50,13 @@ class ConnectPipelineTest {
                 ConnectFailureReason.UNAUTHORIZED,
                 ConnectFailureReason.KEY_UNREADABLE -> ConnectStage.TLS_HANDSHAKE
                 ConnectFailureReason.HELPER_EXEC_FAILED,
+                ConnectFailureReason.HELPER_NOT_STARTED,
+                ConnectFailureReason.HELPER_CRASHED,
+                ConnectFailureReason.HELPER_HANDOFF_BLOCKED,
                 ConnectFailureReason.HELPER_HANDOFF_REJECTED,
                 ConnectFailureReason.HELPER_ATTACH_TIMEOUT,
-                ConnectFailureReason.HELPER_BINDER_STUCK -> ConnectStage.LAUNCH_HELPER
+                ConnectFailureReason.HELPER_BINDER_STUCK,
+                ConnectFailureReason.HELPER_PROCESS_STUCK -> ConnectStage.LAUNCH_HELPER
                 ConnectFailureReason.SESSION_NO_HELPER,
                 ConnectFailureReason.SESSION_DISPLAY_FAILED,
                 ConnectFailureReason.SESSION_TIMEOUT -> ConnectStage.CREATE_SESSION
