@@ -102,6 +102,10 @@ class ArtifactLibraryWindowSizeTest {
         ).forEach { size ->
             composeRule.runOnIdle { windowSize.value = size }
             composeRule.waitForIdle()
+            // 文件列表异步加载：先等节点真出现再滚动，防模拟器负载下 performScrollTo 找不到节点（CI #2267）
+            composeRule.waitUntil(timeoutMillis = 15_000) {
+                composeRule.onAllNodesWithText("Window Doc.md").fetchSemanticsNodes().isNotEmpty()
+            }
             composeRule.onNodeWithText("生成的文件").assertIsDisplayed()
             composeRule.onNodeWithText("Window Doc.md").performScrollTo().assertIsDisplayed()
             composeRule.onAllNodesWithText("产物名称").assertCountEquals(0)

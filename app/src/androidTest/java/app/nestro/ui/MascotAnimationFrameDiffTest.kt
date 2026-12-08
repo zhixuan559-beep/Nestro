@@ -259,8 +259,18 @@ class MascotAnimationFrameDiffTest {
     }
 
     private fun captureFrame(): Bitmap {
-        composeRule.waitForIdle()
-        return composeRule.onRoot().captureToImage().asAndroidBitmap()
+        // 模拟器负载高时 captureToImage 内部 forceRedraw 2s 超时（CI #2267）：重试截同一帧，动画时钟不动，帧差证据不变
+        var last: Exception? = null
+        repeat(3) {
+            try {
+                composeRule.waitForIdle()
+                return composeRule.onRoot().captureToImage().asAndroidBitmap()
+            } catch (e: Exception) {
+                last = e
+                composeRule.waitForIdle()
+            }
+        }
+        throw last ?: IllegalStateException("captureFrame failed")
     }
 
     private fun consecutiveDiffs(frames: List<Bitmap>): List<Float> =
