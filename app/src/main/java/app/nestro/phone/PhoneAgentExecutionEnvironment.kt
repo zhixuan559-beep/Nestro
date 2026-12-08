@@ -45,6 +45,13 @@ interface PhoneAgentExecutionEnvironment {
 
     /** Return a handed-off task to the selected execution display after user confirmation. */
     fun resumeAfterUserHandoff(taskId: String): Boolean = true
+
+    /**
+     * 第16轮操作整链：执行前/执行中确保通道可用。助手掉线时自动重连
+     * （已配对免输码、多策略退避）、虚拟屏无首帧时重建会话一次。
+     * 返回 null 表示已就绪可继续当前步；非 null 是给用户看的人话原因（任务暂停等重试）。
+     */
+    suspend fun ensureChannelReady(): String? = null
 }
 
 /**
@@ -71,4 +78,12 @@ object PhoneAgentExecutionEnvironmentProvider {
             _activeState.value = null
         }
     }
+
+    /**
+     * 第16轮：环境已脱落（无线调试断开）时，执行器派活前先经此自动重连再取环境，
+     * 不再直接报「尚未连接」卡死。由虚拟屏控制器在初始化时注册；重连成功返回新环境，
+     * 仍失败返回 null（执行器暂停并说人话）。绝不回退到主屏操作。
+     */
+    @Volatile
+    var recoverer: (suspend () -> PhoneAgentExecutionEnvironment?)? = null
 }

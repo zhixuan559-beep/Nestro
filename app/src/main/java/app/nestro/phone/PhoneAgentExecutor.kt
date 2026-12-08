@@ -19,6 +19,10 @@ import app.nestro.agent.RoomAgentTaskStateStore
 import app.nestro.agent.RoomAgentTaskTraceStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /** Executes typed actions only. Model prose is never interpreted as a click command. */
 object PhoneAgentExecutor {
@@ -36,6 +40,13 @@ object PhoneAgentExecutor {
         object Back : Action()
         data class ConfirmSensitive(val description: String) : Action()
     }
+    /**
+     * 第16轮小窗显隐：正在操作手机的任务集合。对话页小窗与悬浮胶囊统一由它驱动——
+     * 只在操作中显示，闲时/结束/失败/取消/等用户时立即收起（runFrom 的 finally 保证）。
+     */
+    private val _operatingTaskIds = MutableStateFlow<Set<String>>(emptySet())
+    val operatingTaskIds: StateFlow<Set<String>> = _operatingTaskIds.asStateFlow()
+
     enum class Outcome { COMPLETED, PAUSED, WAITING_USER, FAILED, CANCELLED }
     data class ActionResult(val index: Int, val action: String, val success: Boolean, val detail: String)
     data class ExecutionResult(val outcome: Outcome, val completedActions: Int, val results: List<ActionResult>, val handoffReason: String = "")
@@ -58,7 +69,10 @@ object PhoneAgentExecutor {
         val actions = try {
             PhoneAgentTaskStore.decodeActions(task.planJson)
         } catch (error: Exception) {
-            return ExecutionResult(Outcome.FAILED, 0, emptyList(), error.message ?: "动作计划无法恢复")
+            return ExecutionResult(
+                Outcome.FAILED, 0, emptyList(),
+                PhoneAgentRecoveryPolicy.humanDetail(error.message, "动作计划无法恢复，请重新派活")
+            )
         }
         val start = if (afterUserHandoff && task.status == PhoneAgentTaskStore.STATUS_WAITING_USER &&
             actions.getOrNull(task.currentStep) is Action.ConfirmSensitive) task.currentStep + 1 else task.currentStep
@@ -66,13 +80,15 @@ object PhoneAgentExecutor {
     }
 
     private suspend fun runFrom(dao: NestroDao, taskId: String, taskContext: AgentTaskExecutionContext, actions: List<Action>, startIndex: Int, markTaskCompleted: Boolean, catalog: AgentToolCatalog, onProgress: suspend (Int, ActionResult) -> Unit): ExecutionResult {
-        // 步骤 b：悬浮胶囊只在任务真正开始执行后出现；结束按结果收起，需要用户接手时变色提醒。
-        val result = runFromInner(dao, taskId, taskContext, actions, startIndex, markTaskCompleted, catalog, onProgress)
-        when (result.outcome) {
-            Outcome.WAITING_USER -> PhoneAgentCapsuleHost.updateCapsuleFor("需要你处理", needsUser = true)
-            else -> PhoneAgentCapsuleHost.hideCapsule()
+        // 第16轮：操作中状态与胶囊同起同落——try/finally 保证任何结局（完成/失败/取消/
+        // 等用户/异常）都收起，闲时绝不挂着。等用户接手靠对话内提示，不再靠胶囊常驻。
+        _operatingTaskIds.update { it + taskId }
+        try {
+            return runFromInner(dao, taskId, taskContext, actions, startIndex, markTaskCompleted, catalog, onProgress)
+        } finally {
+            _operatingTaskIds.update { it - taskId }
+            PhoneAgentCapsuleHost.hideCapsule()
         }
-        return result
     }
 
     private suspend fun runFromInner(dao: NestroDao, taskId: String, taskContext: AgentTaskExecutionContext, actions: List<Action>, startIndex: Int, markTaskCompleted: Boolean, catalog: AgentToolCatalog, onProgress: suspend (Int, ActionResult) -> Unit): ExecutionResult {
@@ -81,16 +97,26 @@ object PhoneAgentExecutor {
             return ExecutionResult(Outcome.CANCELLED, 0, emptyList(), "任务已取消")
         }
         val agentStates = RoomAgentTaskStateStore(dao)
+        // 第16轮操作整链：环境脱落（无线调试断开）先自动重连再派活，不直接卡死；
+        // 重连仍失败才暂停说人话，点继续可重试。
         val service = PhoneAgentExecutionEnvironmentProvider.active
+            ?: PhoneAgentExecutionEnvironmentProvider.recoverer?.invoke()
         if (service == null) {
+            val reason = "无线调试还没连上，自动重连没成功。请确认无线调试已开启，然后点击继续重试。"
             PhoneAgentTaskStore.updateProgress(dao, taskId, PhoneAgentTaskStore.STATUS_PAUSED, task.currentStep)
-            taskContext.pause("隔离虚拟屏执行环境尚未连接")
-            return ExecutionResult(Outcome.PAUSED, 0, emptyList(), "隔离虚拟屏执行环境尚未连接")
+            taskContext.pause(reason)
+            return ExecutionResult(Outcome.PAUSED, 0, emptyList(), reason)
         }
         if (!service.hasValidGrant()) {
             PhoneAgentTaskStore.updateProgress(dao, taskId, PhoneAgentTaskStore.STATUS_PAUSED, task.currentStep)
             taskContext.pause("没有有效的操作授权")
             return ExecutionResult(Outcome.PAUSED, 0, emptyList(), "没有有效的操作授权")
+        }
+        // 第16轮：开跑前确保助手在线、虚拟屏有画面（掉线自动重连、无首帧重建一次）。
+        service.ensureChannelReady()?.let { reason ->
+            PhoneAgentTaskStore.updateProgress(dao, taskId, PhoneAgentTaskStore.STATUS_PAUSED, startIndex)
+            taskContext.pause(reason)
+            return ExecutionResult(Outcome.PAUSED, 0, emptyList(), reason)
         }
         val results = mutableListOf<ActionResult>()
         taskContext.checkpoint(task.planJson, startIndex)
@@ -120,7 +146,21 @@ object PhoneAgentExecutor {
                 taskContext.pause("操作授权已失效")
                 return ExecutionResult(Outcome.PAUSED, results.size, results, "操作授权已失效")
             }
-            val screenBeforeAction = service.captureVisibleText()
+            var screenBeforeAction = service.captureVisibleText()
+            if (PhoneAgentRecoveryPolicy.isScreenUnreadable(screenBeforeAction)) {
+                // 第16轮：执行中掉线——自动重连一次后从当前步续跑；当前动作还没执行，
+                // 已完成的动作（尤其已发送的）绝不重放。恢复不了暂停在当前步说人话。
+                val recoverReason = service.ensureChannelReady()
+                screenBeforeAction = service.captureVisibleText()
+                if (recoverReason != null || PhoneAgentRecoveryPolicy.isScreenUnreadable(screenBeforeAction)) {
+                    val reason = PhoneAgentRecoveryPolicy.pauseMessage(
+                        index, actions.size, actionLabel(actions[index])
+                    )
+                    PhoneAgentTaskStore.updateProgress(dao, taskId, PhoneAgentTaskStore.STATUS_PAUSED, index)
+                    taskContext.pause(reason)
+                    return ExecutionResult(Outcome.PAUSED, results.count { it.success }, results, reason)
+                }
+            }
             if (PhoneAgentScreenSafetyPolicy.requiresUserHandoff(screenBeforeAction)) {
                 val message = "检测到登录、验证码或风控页面。请在目标应用中自行完成验证，再回到任务页继续。"
                 val handedOff = service.handoffToUser(taskId, message)
@@ -229,7 +269,10 @@ object PhoneAgentExecutor {
                         }
                         val failure = attempt.exceptionOrNull()
                         val success = attempt.getOrDefault(false)
-                        val detail = failure?.message ?: if (success) actionOutput.ifBlank { "动作已执行并核验" } else "目标未匹配或动作未成功"
+                        // 第16轮：失败详情只说中文人话，英文异常原文永不直出到对话。
+                        val detail = if (failure != null) {
+                            PhoneAgentRecoveryPolicy.humanDetail(failure.message, "这一步没执行成功，请确认无线调试仍开启后重试")
+                        } else if (success) actionOutput.ifBlank { "动作已执行并核验" } else "目标未匹配或动作未成功"
                         AgentToolResult(success = success, output = detail, error = if (success) "" else detail)
                     }
             val toolLease = AgentToolLeaseRegistry.open(taskId, catalog, setOf(toolId))
