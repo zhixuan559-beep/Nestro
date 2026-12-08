@@ -27,9 +27,13 @@ enum class ConnectFailureReason {
     UNAUTHORIZED,
     KEY_UNREADABLE,
     HELPER_EXEC_FAILED,
+    HELPER_NOT_STARTED,
+    HELPER_CRASHED,
+    HELPER_HANDOFF_BLOCKED,
     HELPER_HANDOFF_REJECTED,
     HELPER_ATTACH_TIMEOUT,
     HELPER_BINDER_STUCK,
+    HELPER_PROCESS_STUCK,
     SESSION_NO_HELPER,
     SESSION_DISPLAY_FAILED,
     SESSION_TIMEOUT,
@@ -77,14 +81,40 @@ data class ConnectFailure(
         ConnectFailureReason.HELPER_EXEC_FAILED ->
             "已配对并连上无线调试，但启动无线调试助手失败：系统没能拉起助手进程。请确认「无线调试」仍开着后点「连接重试」，必要时开关一次无线调试再试。"
 
-        ConnectFailureReason.HELPER_HANDOFF_REJECTED ->
-            "已配对并拉起助手，但助手接入校验未通过：可能是应用刚更新或上次启动残留冲突。请点「连接重试」重新拉起助手；若仍不行可重启应用后再试。"
+        ConnectFailureReason.HELPER_NOT_STARTED ->
+            "已配对并连上无线调试，但系统未能把助手进程拉起来：可能无线调试刚断开或受系统限制拦截。请确认「无线调试」开着后点「连接重试」，必要时开关一次无线调试再试。"
+
+        ConnectFailureReason.HELPER_CRASHED ->
+            "已配对并拉起助手，但助手初始化时异常退出：可能是系统兼容或刚更新应用未就绪。请点「连接重试」重新拉起；若仍失败，重启应用或开关一次无线调试后再试。"
+
+        ConnectFailureReason.HELPER_HANDOFF_BLOCKED ->
+            "已配对并启动了助手，但助手回传控制通道时被卡住：常见于系统省电或后台限制拦截。请把 Nestro 电池策略设为「无限制」并允许后台运行后点「连接重试」。"
+
+        ConnectFailureReason.HELPER_HANDOFF_REJECTED -> when (detail?.substringBefore(':')?.trim()) {
+            "stale_apk" ->
+                "已配对并拉起助手，但检测到助手加载了旧安装包：可能是刚更新应用尚未就绪。请关闭应用重开后再点「连接重试」。"
+            "certificate_mismatch" ->
+                "已配对并拉起助手，但应用签名校验不一致：请确认安装包未混装后点「连接重试」，必要时重启应用再试。"
+            "app_identity_mismatch" ->
+                "已配对并拉起助手，但助手与当前应用身份不一致（如双开或分身环境）：请在主空间使用后点「连接重试」。"
+            "caller_not_shell" ->
+                "已配对并拉起助手，但助手未以无线调试身份运行：请关闭再重新打开「无线调试」后点「连接重试」。"
+            "bad_nonce", "no_pending_nonce" ->
+                "已配对并拉起助手，但本次启动口令与助手不一致：请点「连接重试」重新拉起助手。"
+            "identity_unavailable", "identity_security_error", "binder_process_mismatch", "dead_binder", "invalid_binder" ->
+                "已配对并拉起助手，但助手身份回验未通过或刚退出：请点「连接重试」重新拉起，若仍失败可开关一次无线调试。"
+            else ->
+                "已配对并拉起助手，但助手接入校验未通过：可能是应用刚更新或上次启动残留冲突。请点「连接重试」重新拉起助手；若仍不行可重启应用后再试。"
+        }
 
         ConnectFailureReason.HELPER_ATTACH_TIMEOUT ->
-            "已配对并启动了助手，但等待助手回应超时：设备后台较忙或旧助手进程卡住。请点「连接重试」，系统会自动重启助手再试。"
+            "已配对并启动了助手，但等待助手回应超时：设备冷启动较慢或后台受限。请把 Nestro 设为允许后台运行并点「连接重试」，系统会清理旧进程后重连。"
 
         ConnectFailureReason.HELPER_BINDER_STUCK ->
             "已配对，但上一个助手进程尚未完全退出导致重连卡住：请点「连接重试」，系统会重新拉起新助手；若仍卡住可关闭无线调试再重新打开。"
+
+        ConnectFailureReason.HELPER_PROCESS_STUCK ->
+            "已配对，但检测到残留的旧助手进程卡死无法退出：请先到系统设置里关闭「无线调试」再重新打开，然后回这里点「连接重试」。"
 
         ConnectFailureReason.SESSION_NO_HELPER,
         ConnectFailureReason.SESSION_DISPLAY_FAILED ->
@@ -140,7 +170,12 @@ internal fun failurePriority(failure: ConnectFailure): Int {
     val reasonBoost = when (failure.reason) {
         ConnectFailureReason.KEY_UNREADABLE -> 25
         ConnectFailureReason.UNAUTHORIZED -> 15
-        ConnectFailureReason.HELPER_HANDOFF_REJECTED -> 8
+        ConnectFailureReason.HELPER_PROCESS_STUCK -> 12
+        ConnectFailureReason.HELPER_HANDOFF_REJECTED -> 11
+        ConnectFailureReason.HELPER_CRASHED -> 10
+        ConnectFailureReason.HELPER_HANDOFF_BLOCKED -> 9
+        ConnectFailureReason.HELPER_NOT_STARTED -> 8
+        ConnectFailureReason.HELPER_BINDER_STUCK -> 7
         ConnectFailureReason.HELPER_ATTACH_TIMEOUT -> 6
         ConnectFailureReason.HELPER_EXEC_FAILED -> 4
         else -> 0
@@ -220,6 +255,13 @@ object ConnectRetryPolicy {
     fun shouldStopEarly(failure: ConnectFailure, attemptNumber: Int): Boolean = when (failure.reason) {
         ConnectFailureReason.KEY_UNREADABLE -> true
         ConnectFailureReason.UNAUTHORIZED -> attemptNumber >= 2
+        ConnectFailureReason.HELPER_PROCESS_STUCK -> true
+        ConnectFailureReason.HELPER_HANDOFF_REJECTED ->
+            failure.detail?.substringBefore(':')?.trim() in setOf(
+                "stale_apk",
+                "certificate_mismatch",
+                "app_identity_mismatch",
+            )
         else -> false
     }
 
@@ -335,4 +377,321 @@ internal object MikaProcessRunner {
         val code = if (exited) runCatching { process.exitValue() }.getOrNull() else null
         return BoundedResult(code, output.toString())
     }
+}
+
+/** 助手运行态诊断与精准清理命令构造及解析（纯函数，支持 JVM 单测）。 */
+internal object HelperShellCommands {
+    private fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
+
+    private fun sanitizePackage(packageName: String): String =
+        packageName.trim().replace(Regex("[^A-Za-z0-9._]"), "")
+
+    /**
+     * 仅匹配 Uid=2000 且 cmdline 以 `<pkg>:helper` 或 `app_process … MikaHelperMain <pkg>`
+     * 开头的进程，绝不命中宿主应用进程（uid >= 10000）或前缀相似的其它包名。
+     * 必须锚定开头并排除自身/父 shell：巡检与清理脚本自身的 cmdline 里就含
+     * `MikaHelperMain <pkg>` 字样，不锚定会把自己算成存活助手、甚至 kill 自己；
+     * 启动命令的 shell（read _ 占流）同理不能算助手存活。
+     */
+    private fun helperCmdlineCasePatterns(packageName: String): String {
+        val pkg = sanitizePackage(packageName)
+        val helperName = "$pkg:helper"
+        return quote(helperName) + "|" + quote("$helperName ") + "*|" +
+            quote("/system/bin/app_process ") + "*" + quote("MikaHelperMain $pkg ") + "*|" +
+            quote("/system/bin/app_process ") + "*" + quote("MikaHelperMain $pkg") + "|" +
+            quote("app_process ") + "*" + quote("MikaHelperMain $pkg ") + "*|" +
+            quote("app_process ") + "*" + quote("MikaHelperMain $pkg")
+    }
+
+    private fun buildHelperScanLoop(packageName: String, onMatch: String): String =
+        "for p in /proc/[0-9]*; do" +
+            " [ \"\${p##*/}\" = \"\$\$\" ] && continue;" +
+            " [ \"\${p##*/}\" = \"\$PPID\" ] && continue;" +
+            " [ -r \"\$p/status\" ] && [ -r \"\$p/cmdline\" ] || continue;" +
+            " u=''; while IFS=': \t' read -r k v _; do if [ \"\$k\" = \"Uid\" ]; then u=\"\$v\"; break; fi; done < \"\$p/status\";" +
+            " [ \"\$u\" = \"2000\" ] || continue;" +
+            " c=\$(tr '\\0' ' ' < \"\$p/cmdline\" 2>/dev/null);" +
+            " case \"\$c\" in " + helperCmdlineCasePatterns(packageName) + ") " +
+            onMatch + ";; esac; done"
+
+    private fun buildFindHelperPidsLoop(packageName: String): String =
+        buildHelperScanLoop(packageName, "pids=\"\$pids \${p##*/}\"")
+
+    fun buildInspectCommand(packageName: String, paths: HelperDiagnosticPaths): String =
+        "S=" + quote(paths.statusPath) + "; L=" + quote(paths.logPath) + "; " +
+            buildHelperScanLoop(packageName, "printf 'PID:%s:%s\\n' \"\${p##*/}\" \"\$c\"") +
+            "; echo '---STATUS---'; tail -n 20 \"\$S\" 2>/dev/null;" +
+            " echo '---LOG---'; tail -c 1500 \"\$L\" 2>/dev/null"
+
+    fun buildKillCommand(packageName: String): String {
+        val findLoop = buildFindHelperPidsLoop(packageName)
+        return "pids=''; $findLoop;" +
+            " echo \"FOUND:\$pids\";" +
+            " if [ -n \"\$pids\" ]; then" +
+            "   for pid in \$pids; do kill -TERM \"\$pid\" 2>/dev/null; done;" +
+            "   (sleep 0.35 2>/dev/null || sleep 1);" +
+            "   still=''; for pid in \$pids; do [ -d \"/proc/\$pid\" ] && still=\"\$still \$pid\"; done;" +
+            "   if [ -n \"\$still\" ]; then" +
+            "     for pid in \$still; do kill -KILL \"\$pid\" 2>/dev/null; done;" +
+            "     (sleep 0.35 2>/dev/null || sleep 1);" +
+            "   fi;" +
+            " fi;" +
+            " pids=''; $findLoop;" +
+            " echo \"REMAINING:\$pids\""
+    }
+}
+
+internal data class HelperCleanupOutcome(
+    val foundPids: List<Int>,
+    val remainingPids: List<Int>,
+    val verifiedClean: Boolean,
+)
+
+internal fun parseHelperCleanupOutput(rawOutput: String): HelperCleanupOutcome {
+    var found = emptyList<Int>()
+    var remaining = emptyList<Int>()
+    rawOutput.lineSequence().forEach { line ->
+        val trimmed = line.trim()
+        when {
+            trimmed.startsWith("FOUND:") -> {
+                found = trimmed.removePrefix("FOUND:").trim().split(Regex("\\s+"))
+                    .mapNotNull { it.toIntOrNull() }
+            }
+            trimmed.startsWith("REMAINING:") -> {
+                remaining = trimmed.removePrefix("REMAINING:").trim().split(Regex("\\s+"))
+                    .mapNotNull { it.toIntOrNull() }
+            }
+        }
+    }
+    return HelperCleanupOutcome(
+        foundPids = found,
+        remainingPids = remaining,
+        verifiedClean = remaining.isEmpty(),
+    )
+}
+
+internal data class HelperRuntimeSnapshot(
+    val alivePids: List<Int>,
+    val lastPid: Int?,
+    val lastStage: String?,
+    val lastDetail: String?,
+    val stagesSeen: List<String>,
+    val logTail: String,
+)
+
+internal fun parseHelperRuntimeSnapshot(rawOutput: String): HelperRuntimeSnapshot {
+    val alivePids = ArrayList<Int>()
+    val stagesSeen = ArrayList<String>()
+    val logLines = ArrayList<String>()
+    var section = "PROC"
+    var lastPid: Int? = null
+    var lastStage: String? = null
+    var lastDetail: String? = null
+
+    rawOutput.lineSequence().forEach { rawLine ->
+        val line = rawLine.trimEnd('\r')
+        when (line) {
+            "---STATUS---" -> {
+                section = "STATUS"
+                return@forEach
+            }
+            "---LOG---" -> {
+                section = "LOG"
+                return@forEach
+            }
+        }
+        when (section) {
+            "PROC" -> if (line.startsWith("PID:")) {
+                val pid = line.removePrefix("PID:").substringBefore(':').trim().toIntOrNull()
+                if (pid != null) alivePids += pid
+            }
+            "STATUS" -> if (line.isNotBlank()) {
+                val pidMatch = Regex("(?:^|\\s)pid=(\\d+)").find(line)
+                if (pidMatch != null) lastPid = pidMatch.groupValues[1].toIntOrNull()
+                val stageMatch = Regex("(?:^|\\s)stage=([^\\s]+)").find(line)
+                if (stageMatch != null) {
+                    val s = stageMatch.groupValues[1]
+                    lastStage = s
+                    stagesSeen += s
+                }
+                val detailIdx = line.indexOf("detail=")
+                lastDetail = if (detailIdx >= 0) {
+                    sanitizeDiagnosticText(line.substring(detailIdx + "detail=".length))
+                } else {
+                    null
+                }
+            }
+            "LOG" -> if (line.isNotBlank()) {
+                logLines += sanitizeDiagnosticText(line)
+            }
+        }
+    }
+    return HelperRuntimeSnapshot(
+        alivePids = alivePids.distinct(),
+        lastPid = lastPid,
+        lastStage = lastStage,
+        lastDetail = lastDetail,
+        stagesSeen = stagesSeen,
+        logTail = logLines.takeLast(8).joinToString(" | ").take(400),
+    )
+}
+
+/** 脱敏：隐藏任何类似 32+ 位十六进制口令串或隐私内容。 */
+internal fun sanitizeDiagnosticText(raw: String): String =
+    raw.trim()
+        .replace(Regex("\\b[0-9a-fA-F]{32,}\\b"), "<redacted>")
+        .take(240)
+
+internal object HandoffWaitBudget {
+    const val ATTEMPT_1_HANDOFF_MS = 12_000L
+    const val RETRY_HANDOFF_MS = 15_000L
+    const val CONVERGENCE_GRACE_MS = 6_000L
+    const val EARLY_DEAD_CHECK_MIN_ELAPSED_MS = 1_500L
+
+    fun handoffTimeoutMs(attemptNumber: Int): Long =
+        if (attemptNumber <= 1) ATTEMPT_1_HANDOFF_MS else RETRY_HANDOFF_MS
+
+    fun isBootingStage(stage: String?): Boolean = stage in setOf(
+        "shell_spawning",
+        "main_entered",
+        "stdin_ok",
+        "looper_ok",
+        "context_ok",
+        "service_ok",
+    )
+
+    fun isHandoffBlockedStage(stage: String?): Boolean = stage in setOf(
+        "acquiring_provider",
+        "calling_provider",
+        "calling_provider_fallback",
+        "attach_call_timeout",
+        "attach_error",
+        "provider_null_reply",
+    )
+}
+
+internal fun detectEarlyHelperFailure(
+    snapshot: HelperRuntimeSnapshot?,
+    lastRejection: String?,
+    lastRejectionSeq: Long,
+    initialRejectionSeq: Long,
+    permanentRejections: Set<String>,
+    elapsedMs: Long,
+    streamClosedEarly: Boolean,
+): ConnectFailure? {
+    if (lastRejection != null && lastRejectionSeq != initialRejectionSeq && lastRejection in permanentRejections) {
+        return ConnectFailure(
+            stage = ConnectStage.LAUNCH_HELPER,
+            reason = ConnectFailureReason.HELPER_HANDOFF_REJECTED,
+            detail = lastRejection,
+        )
+    }
+    if (snapshot != null) {
+        val stage = snapshot.lastStage
+        if ((stage == "rejected" || stage == "exited_rejected") &&
+            snapshot.lastDetail in permanentRejections
+        ) {
+            return ConnectFailure(
+                stage = ConnectStage.LAUNCH_HELPER,
+                reason = ConnectFailureReason.HELPER_HANDOFF_REJECTED,
+                detail = snapshot.lastDetail,
+            )
+        }
+        if (stage in setOf("init_failed", "exit_bad_stdin", "exit_not_shell_uid")) {
+            return ConnectFailure(
+                stage = ConnectStage.LAUNCH_HELPER,
+                reason = ConnectFailureReason.HELPER_CRASHED,
+                detail = listOfNotNull(stage, snapshot.lastDetail).joinToString(":"),
+            )
+        }
+        val canJudgeDead = elapsedMs >= HandoffWaitBudget.EARLY_DEAD_CHECK_MIN_ELAPSED_MS || streamClosedEarly
+        if (canJudgeDead && snapshot.alivePids.isEmpty() && snapshot.stagesSeen.isNotEmpty()) {
+            val enteredMain = "main_entered" in snapshot.stagesSeen || snapshot.lastPid != null
+            return ConnectFailure(
+                stage = ConnectStage.LAUNCH_HELPER,
+                reason = if (enteredMain) ConnectFailureReason.HELPER_CRASHED else ConnectFailureReason.HELPER_NOT_STARTED,
+                detail = buildDiagnosticDetail(snapshot),
+            )
+        }
+    }
+    if (streamClosedEarly && snapshot == null && elapsedMs >= 400L) {
+        return ConnectFailure(
+            stage = ConnectStage.LAUNCH_HELPER,
+            reason = ConnectFailureReason.HELPER_NOT_STARTED,
+            detail = "shell_stream_closed_early",
+        )
+    }
+    return null
+}
+
+internal fun classifyTimedOutHelperFailure(
+    snapshot: HelperRuntimeSnapshot?,
+    lastRejection: String?,
+    streamClosedEarly: Boolean,
+): ConnectFailure {
+    if (lastRejection != null) {
+        return ConnectFailure(
+            stage = ConnectStage.LAUNCH_HELPER,
+            reason = ConnectFailureReason.HELPER_HANDOFF_REJECTED,
+            detail = lastRejection,
+        )
+    }
+    if (snapshot != null) {
+        val stage = snapshot.lastStage
+        if (stage == "rejected" || stage == "exited_rejected") {
+            return ConnectFailure(
+                stage = ConnectStage.LAUNCH_HELPER,
+                reason = ConnectFailureReason.HELPER_HANDOFF_REJECTED,
+                detail = snapshot.lastDetail,
+            )
+        }
+        if (stage in setOf("init_failed", "exit_bad_stdin", "exit_not_shell_uid")) {
+            return ConnectFailure(
+                stage = ConnectStage.LAUNCH_HELPER,
+                reason = ConnectFailureReason.HELPER_CRASHED,
+                detail = listOfNotNull(stage, snapshot.lastDetail).joinToString(":"),
+            )
+        }
+        if (snapshot.alivePids.isEmpty() && (snapshot.stagesSeen.isNotEmpty() || snapshot.logTail.isNotBlank())) {
+            val enteredMain = "main_entered" in snapshot.stagesSeen || snapshot.lastPid != null
+            return ConnectFailure(
+                stage = ConnectStage.LAUNCH_HELPER,
+                reason = if (enteredMain) ConnectFailureReason.HELPER_CRASHED else ConnectFailureReason.HELPER_NOT_STARTED,
+                detail = buildDiagnosticDetail(snapshot),
+            )
+        }
+        if (snapshot.alivePids.isNotEmpty() && HandoffWaitBudget.isHandoffBlockedStage(stage)) {
+            return ConnectFailure(
+                stage = ConnectStage.LAUNCH_HELPER,
+                reason = ConnectFailureReason.HELPER_HANDOFF_BLOCKED,
+                detail = buildDiagnosticDetail(snapshot),
+            )
+        }
+        return ConnectFailure(
+            stage = ConnectStage.LAUNCH_HELPER,
+            reason = ConnectFailureReason.HELPER_ATTACH_TIMEOUT,
+            detail = buildDiagnosticDetail(snapshot),
+        )
+    }
+    if (streamClosedEarly) {
+        return ConnectFailure(
+            stage = ConnectStage.LAUNCH_HELPER,
+            reason = ConnectFailureReason.HELPER_NOT_STARTED,
+            detail = "shell_stream_closed_early",
+        )
+    }
+    return ConnectFailure(
+        stage = ConnectStage.LAUNCH_HELPER,
+        reason = ConnectFailureReason.HELPER_ATTACH_TIMEOUT,
+    )
+}
+
+private fun buildDiagnosticDetail(snapshot: HelperRuntimeSnapshot): String? {
+    val parts = buildList {
+        snapshot.lastStage?.let { add("stage=$it") }
+        snapshot.lastDetail?.takeIf { it.isNotBlank() }?.let { add("detail=$it") }
+        if (snapshot.alivePids.isNotEmpty()) add("pids=${snapshot.alivePids.joinToString(",")}")
+        snapshot.logTail.takeIf { it.isNotBlank() }?.let { add("log=$it") }
+    }
+    return parts.joinToString("; ").takeIf { it.isNotBlank() }
 }

@@ -122,15 +122,24 @@ class MikaAdbManager(context: Context) {
         manualPort: Int? = null,
         forceRestartHelper: Boolean = false,
         forceGlobalDiscovery: Boolean = false,
+        attemptNumber: Int = 1,
+        previousFailure: ConnectFailure? = null,
         onProgress: ((ConnectStage, String) -> Unit)? = null,
         timeoutMs: Long = CONNECT_TIMEOUT_MS,
     ): ConnectOutcome = withContext(Dispatchers.IO) {
         var currentStage = ConnectStage.DISCOVER_PORT
         var deepestFailure: ConnectFailure? = null
+        val outerDeadlineMs = System.currentTimeMillis() + timeoutMs
         val outcome = withTimeoutOrNull(timeoutMs) {
             val existing = shell.value
             if (existing != null) {
-                if (!forceRestartHelper && existing.asBinder().isBinderAlive && existing.asBinder().pingBinder()) {
+                val existingAlive = runCatching {
+                    existing.asBinder().isBinderAlive && existing.asBinder().pingBinder()
+                }.getOrDefault(false)
+                val keepConvergedHelper = existingAlive &&
+                    previousFailure?.stage == ConnectStage.LAUNCH_HELPER &&
+                    runCatching { existing.identity() }.isSuccess
+                if ((!forceRestartHelper && existingAlive) || keepConvergedHelper) {
                     return@withTimeoutOrNull ConnectOutcome.Success
                 }
                 if (forceRestartHelper) {
@@ -193,13 +202,9 @@ class MikaAdbManager(context: Context) {
                 )
             }
 
-            // 第14轮审改：启动请求（含一次性 nonce）必须每次 exec 前新发一份——
-            // 复用同一 nonce 跨端点/跨 host 重试时，先到的助手消费并轮换 nonce 后，
-            // 后到的助手必被判 bad_nonce 永久拒收；新发 nonce 让最新一次拉起胜出，
-            // 旧的在途助手被拒退出正好清残留。issueLaunchNonce 同时清掉上次拒收记录，
-            // awaitHelperAttach 不会误读陈旧拒收原因。
             val tls = AndroidAdb.tls(identity)
             val localAddresses = ConnectHostSelector.localInterfaceAddresses()
+            val diagPaths = MikaHelperCommandFactory.helperDiagnosticPaths(app.packageName)
             val activeSocket = AtomicReference<Closeable?>(null)
             val activeConnection = AtomicReference<AdbConnection?>(null)
             val cancelHook = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
@@ -235,9 +240,48 @@ class MikaAdbManager(context: Context) {
                             )
                             reachedAdbdOnPort = true
                             activeConnection.set(connection)
-                            val request = MikaHelperCommandFactory.create(app)
-                            val launchOutcome = connection.use { conn ->
+                            val launchResult = connection.use { conn ->
                                 currentStage = ConnectStage.LAUNCH_HELPER
+                                if (attemptNumber == 2 &&
+                                    forceRestartHelper &&
+                                    previousFailure?.reason == ConnectFailureReason.HELPER_ATTACH_TIMEOUT
+                                ) {
+                                    val existingRuntime = inspectHelperRuntime(conn, diagPaths)
+                                    if (existingRuntime != null &&
+                                        existingRuntime.alivePids.isNotEmpty() &&
+                                        HandoffWaitBudget.isBootingStage(existingRuntime.lastStage)
+                                    ) {
+                                        onProgress?.invoke(
+                                            ConnectStage.LAUNCH_HELPER,
+                                            "助手仍在冷启动，继续等待回应…",
+                                        )
+                                        val graceAttach = awaitShellOrGrace(
+                                            before = before,
+                                            timeoutMs = HandoffWaitBudget.CONVERGENCE_GRACE_MS,
+                                        )
+                                        if (graceAttach) {
+                                            return@use ConnectOutcome.Success
+                                        }
+                                    }
+                                }
+
+                                onProgress?.invoke(
+                                    ConnectStage.LAUNCH_HELPER,
+                                    "正在清理残留助手进程并准备启动…",
+                                )
+                                val cleanup = killHelperProcesses(conn, app.packageName)
+                                if (cleanup != null && !cleanup.verifiedClean) {
+                                    return@use ConnectOutcome.Failure(
+                                        ConnectFailure(
+                                            stage = ConnectStage.LAUNCH_HELPER,
+                                            reason = ConnectFailureReason.HELPER_PROCESS_STUCK,
+                                            detail = "remaining_pids=${cleanup.remainingPids.joinToString(",")}",
+                                        )
+                                    )
+                                }
+
+                                val initialRejectionSeq = MikaHelperHandoffProvider.currentRejectionSeq()
+                                val request = MikaHelperCommandFactory.create(app)
                                 onProgress?.invoke(
                                     ConnectStage.LAUNCH_HELPER,
                                     "已连上无线调试（端口 ${endpoint.port}），正在拉起助手进程…",
@@ -245,45 +289,57 @@ class MikaAdbManager(context: Context) {
                                 val stream = try {
                                     conn.exec(request.command)
                                 } catch (e: IOException) {
-                                    deepestFailure = pickMoreInformativeFailure(
-                                        deepestFailure,
+                                    return@use ConnectOutcome.Failure(
                                         ConnectFailure(
                                             stage = ConnectStage.LAUNCH_HELPER,
                                             reason = ConnectFailureReason.HELPER_EXEC_FAILED,
                                             detail = e.message,
                                             cause = e,
-                                        ),
+                                        )
                                     )
-                                    return@use null
                                 }
                                 try {
                                     try {
                                         stream.write(request.stdinLine)
                                     } catch (e: IOException) {
-                                        deepestFailure = pickMoreInformativeFailure(
-                                            deepestFailure,
+                                        return@use ConnectOutcome.Failure(
                                             ConnectFailure(
                                                 stage = ConnectStage.LAUNCH_HELPER,
                                                 reason = ConnectFailureReason.HELPER_EXEC_FAILED,
                                                 detail = e.message,
                                                 cause = e,
-                                            ),
+                                            )
                                         )
-                                        return@use null
                                     }
-                                    val attachOutcome = awaitHelperAttach(before, HANDOFF_TIMEOUT_MS)
-                                    if (attachOutcome == null) {
+                                    val remainingForAttach = (outerDeadlineMs - System.currentTimeMillis() - 1_500L)
+                                        .coerceAtLeast(2_500L)
+                                    val handoffBudgetMs = minOf(
+                                        HandoffWaitBudget.handoffTimeoutMs(attemptNumber),
+                                        remainingForAttach,
+                                    )
+                                    val attachFailure = awaitHelperAttach(
+                                        before = before,
+                                        conn = conn,
+                                        launchStream = stream,
+                                        diagPaths = diagPaths,
+                                        initialRejectionSeq = initialRejectionSeq,
+                                        timeoutMs = handoffBudgetMs,
+                                        onProgress = onProgress,
+                                    )
+                                    if (attachFailure == null) {
                                         ConnectOutcome.Success
                                     } else {
-                                        deepestFailure = pickMoreInformativeFailure(deepestFailure, attachOutcome)
-                                        null
+                                        ConnectOutcome.Failure(attachFailure)
                                     }
                                 } finally {
                                     runCatching { stream.close() }
                                 }
                             }
-                            if (launchOutcome === ConnectOutcome.Success) {
+                            if (launchResult === ConnectOutcome.Success) {
                                 return@withTimeoutOrNull ConnectOutcome.Success
+                            }
+                            if (launchResult is ConnectOutcome.Failure) {
+                                return@withTimeoutOrNull launchResult
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -327,44 +383,170 @@ class MikaAdbManager(context: Context) {
         )
     }
 
-    private suspend fun awaitHelperAttach(
+    private suspend fun awaitShellOrGrace(
         before: IMikaShell?,
         timeoutMs: Long,
-    ): ConnectFailure? {
+    ): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             val current = shell.value
             if (current != null && current !== before && current.asBinder().isBinderAlive) {
-                return null
-            }
-            val rejection = MikaHelperHandoffProvider.lastRejectionReason
-            if (rejection != null && rejection in PERMANENT_HANDOFF_REJECTIONS) {
-                return ConnectFailure(
-                    stage = ConnectStage.LAUNCH_HELPER,
-                    reason = ConnectFailureReason.HELPER_HANDOFF_REJECTED,
-                    detail = rejection,
-                )
+                return true
             }
             val slice = (deadline - System.currentTimeMillis()).coerceAtMost(150L)
             if (slice <= 0L) break
             val found = withTimeoutOrNull(slice) {
                 shell.first { currentShell -> currentShell != null && currentShell !== before }
             }
-            if (found != null) return null
+            if (found != null && found.asBinder().isBinderAlive) return true
         }
-        val rejection = MikaHelperHandoffProvider.lastRejectionReason
-        return if (rejection != null) {
-            ConnectFailure(
-                stage = ConnectStage.LAUNCH_HELPER,
-                reason = ConnectFailureReason.HELPER_HANDOFF_REJECTED,
-                detail = rejection,
-            )
-        } else {
-            ConnectFailure(
-                stage = ConnectStage.LAUNCH_HELPER,
-                reason = ConnectFailureReason.HELPER_ATTACH_TIMEOUT,
-            )
+        return false
+    }
+
+    private suspend fun awaitHelperAttach(
+        before: IMikaShell?,
+        conn: AdbConnection,
+        launchStream: AdbConnection.AdbStream,
+        diagPaths: HelperDiagnosticPaths,
+        initialRejectionSeq: Long,
+        timeoutMs: Long,
+        onProgress: ((ConnectStage, String) -> Unit)?,
+    ): ConnectFailure? {
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + timeoutMs
+        var nextProbeAt = startedAt + 1_600L
+        var sawLaunched = false
+        var lastSnapshot: HelperRuntimeSnapshot? = null
+        var progressNotifiedBoot = false
+        var progressNotifiedHandoff = false
+
+        while (System.currentTimeMillis() < deadline) {
+            val current = shell.value
+            if (current != null && current !== before && current.asBinder().isBinderAlive) {
+                return null
+            }
+
+            val streamOut = launchStream.drainIncomingTextNonBlocking()
+            if (streamOut.contains("LAUNCHED")) sawLaunched = true
+            val streamClosedEarly = launchStream.isRemoteClosed && !sawLaunched
+            val now = System.currentTimeMillis()
+            val elapsedMs = now - startedAt
+
+            val rejection = MikaHelperHandoffProvider.lastRejectionReason
+            val rejectionSeq = MikaHelperHandoffProvider.currentRejectionSeq()
+            if (rejection != null && rejectionSeq != initialRejectionSeq && rejection in PERMANENT_HANDOFF_REJECTIONS) {
+                return ConnectFailure(
+                    stage = ConnectStage.LAUNCH_HELPER,
+                    reason = ConnectFailureReason.HELPER_HANDOFF_REJECTED,
+                    detail = rejection,
+                )
+            }
+
+            if (now >= nextProbeAt || (streamClosedEarly && elapsedMs >= 400L)) {
+                lastSnapshot = inspectHelperRuntime(conn, diagPaths) ?: lastSnapshot
+                if (lastSnapshot != null) {
+                    if (!progressNotifiedBoot && lastSnapshot.alivePids.isNotEmpty() &&
+                        HandoffWaitBudget.isBootingStage(lastSnapshot.lastStage)
+                    ) {
+                        progressNotifiedBoot = true
+                        onProgress?.invoke(ConnectStage.LAUNCH_HELPER, "助手进程已启动，正在等待建立控制通道…")
+                    } else if (!progressNotifiedHandoff && HandoffWaitBudget.isHandoffBlockedStage(lastSnapshot.lastStage)) {
+                        progressNotifiedHandoff = true
+                        onProgress?.invoke(ConnectStage.LAUNCH_HELPER, "助手正在回传控制通道…")
+                    }
+                }
+                val earlyFailure = detectEarlyHelperFailure(
+                    snapshot = lastSnapshot,
+                    lastRejection = MikaHelperHandoffProvider.lastRejectionReason,
+                    lastRejectionSeq = MikaHelperHandoffProvider.currentRejectionSeq(),
+                    initialRejectionSeq = initialRejectionSeq,
+                    permanentRejections = PERMANENT_HANDOFF_REJECTIONS,
+                    elapsedMs = elapsedMs,
+                    streamClosedEarly = streamClosedEarly,
+                )
+                if (earlyFailure != null) return earlyFailure
+                nextProbeAt = now + 2_500L
+            }
+
+            val slice = (deadline - System.currentTimeMillis()).coerceAtMost(150L)
+            if (slice <= 0L) break
+            val found = withTimeoutOrNull(slice) {
+                shell.first { currentShell -> currentShell != null && currentShell !== before }
+            }
+            if (found != null && found.asBinder().isBinderAlive) return null
         }
+
+        val currentAfter = shell.value
+        if (currentAfter != null && currentAfter !== before && currentAfter.asBinder().isBinderAlive) {
+            return null
+        }
+        val finalRejectionSeq = MikaHelperHandoffProvider.currentRejectionSeq()
+        val finalRejection = MikaHelperHandoffProvider.lastRejectionReason
+            ?.takeIf { finalRejectionSeq != initialRejectionSeq }
+        val finalSnapshot = inspectHelperRuntime(conn, diagPaths) ?: lastSnapshot
+        val finalStreamClosedEarly = launchStream.isRemoteClosed && !sawLaunched
+        return classifyTimedOutHelperFailure(
+            snapshot = finalSnapshot,
+            lastRejection = finalRejection,
+            streamClosedEarly = finalStreamClosedEarly,
+        )
+    }
+
+    private suspend fun inspectHelperRuntime(
+        conn: AdbConnection,
+        diagPaths: HelperDiagnosticPaths,
+    ): HelperRuntimeSnapshot? {
+        if (conn.isClosed) return null
+        val cmd = HelperShellCommands.buildInspectCommand(app.packageName, diagPaths)
+        val raw = runShellOnConnection(conn, cmd, SHELL_DIAG_TIMEOUT_MS) ?: return null
+        if (!raw.contains("---STATUS---")) return null
+        return parseHelperRuntimeSnapshot(raw)
+    }
+
+    private suspend fun killHelperProcesses(
+        conn: AdbConnection,
+        packageName: String,
+    ): HelperCleanupOutcome? {
+        if (conn.isClosed) return null
+        val cmd = HelperShellCommands.buildKillCommand(packageName)
+        val raw = runShellOnConnection(conn, cmd, SHELL_KILL_TIMEOUT_MS) ?: return null
+        if (!raw.contains("REMAINING:")) return null
+        return parseHelperCleanupOutput(raw)
+    }
+
+    private suspend fun runShellOnConnection(
+        conn: AdbConnection,
+        command: String,
+        timeoutMs: Long,
+    ): String? = runCatching {
+        val stream = conn.exec("sh -c " + shellQuote(command))
+        try {
+            readStreamTextBounded(stream, timeoutMs)
+        } finally {
+            runCatching { stream.close() }
+        }
+    }.getOrNull()
+
+    private suspend fun readStreamTextBounded(
+        stream: AdbConnection.AdbStream,
+        timeoutMs: Long,
+    ): String? = withTimeoutOrNull(timeoutMs) {
+        suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { runCatching { stream.close() } }
+            Thread({
+                try {
+                    val text = stream.readText()
+                    if (cont.isActive) cont.resume(text)
+                } catch (t: Throwable) {
+                    if (cont.isActive) cont.resumeWithException(t)
+                }
+            }, "nestro-adb-stream-read").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }.also { result ->
+        if (result == null) runCatching { stream.close() }
     }
 
     private fun mapConnectionException(e: AdbConnectionException): ConnectFailure = when (e.reason) {
@@ -411,7 +593,7 @@ class MikaAdbManager(context: Context) {
                     AdbConnection.open(host, endpoint.port, tls, timeoutMs = CONNECT_SOCKET_TIMEOUT_MS).use { connection ->
                         val stream = connection.exec("sh -c " + shellQuote(command))
                         try {
-                            return@withContext withTimeoutOrNull(timeoutMs) { stream.readText() }
+                            return@withContext readStreamTextBounded(stream, timeoutMs)
                                 ?: throw IOException("shell command timed out after ${timeoutMs}ms")
                         } finally {
                             runCatching { stream.close() }
@@ -507,13 +689,14 @@ class MikaAdbManager(context: Context) {
     private companion object {
         const val TAG = "NestroMikaAdb"
         const val PAIR_TIMEOUT_MS = 12_000L
-        const val CONNECT_TIMEOUT_MS = 20_000L
+        const val CONNECT_TIMEOUT_MS = 28_000L
         const val DISCOVERY_TIMEOUT_MS = 3_000L
         const val NSD_RETRY_SETTLE_MS = 500L
         const val CONNECT_SOCKET_TIMEOUT_MS = 2_500
         // 探测走多 host 候选，单 host 超时收紧，避免状态检测被陈旧端口拖住数秒。
         const val PROBE_SOCKET_TIMEOUT_MS = 1_000
-        const val HANDOFF_TIMEOUT_MS = 8_000L
+        const val SHELL_DIAG_TIMEOUT_MS = 1_500L
+        const val SHELL_KILL_TIMEOUT_MS = 2_500L
         val PERMANENT_HANDOFF_REJECTIONS = setOf(
             "stale_apk",
             "certificate_mismatch",
@@ -521,6 +704,17 @@ class MikaAdbManager(context: Context) {
             "caller_not_shell",
             "bad_nonce",
             "no_pending_nonce",
+            "missing_package",
+            "missing_cert",
+            "missing_binder",
+            "missing_token",
+            "missing_next_nonce",
+            "invalid_binder",
+            "dead_binder",
+            "identity_mismatch",
+            "identity_unavailable",
+            "identity_security_error",
+            "binder_process_mismatch",
         )
     }
 }

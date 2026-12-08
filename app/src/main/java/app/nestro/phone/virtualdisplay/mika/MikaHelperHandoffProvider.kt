@@ -12,6 +12,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Process
 import android.util.Log
@@ -22,6 +23,139 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * 助手握手一次性口令环（纯逻辑，可 JVM 单测）：
+ * - 保留当前已连接助手的轮换 sessionNonce（供应用进程重启后已存活助手重附）；
+ * - 维护有界滑动窗口 pendingLaunches（最多 6 条、TTL 120s），使慢启动的在途助手
+ *   不会被下一次重试新发的 launch nonce 误杀为 bad_nonce；
+ * - 任一有效口令握手通过后立即作废全部待用 launch nonce，防止并发重放。
+ */
+internal class PendingNonceRing(
+    private val maxPending: Int = MAX_PENDING_LAUNCH_NONCES,
+    private val ttlMs: Long = PENDING_LAUNCH_NONCE_TTL_MS,
+) {
+    data class PendingLaunch(val nonce: String, val issuedAtMs: Long)
+
+    sealed interface VerifyResult {
+        data object Accepted : VerifyResult
+        data object NoPendingNonce : VerifyResult
+        data object BadNonce : VerifyResult
+    }
+
+    private var sessionNonce: String? = null
+    private val pendingLaunches = ArrayDeque<PendingLaunch>()
+
+    fun loadFrom(encoded: String?, legacySingleNonce: String?, nowMs: Long) {
+        sessionNonce = null
+        pendingLaunches.clear()
+        if (!encoded.isNullOrBlank()) {
+            encoded.lineSequence().forEach { line ->
+                when {
+                    line.startsWith("S:") -> {
+                        val value = line.removePrefix("S:").trim()
+                        if (value.isNotBlank()) sessionNonce = value
+                    }
+                    line.startsWith("P:") -> {
+                        val rest = line.removePrefix("P:")
+                        val sep = rest.indexOf(':')
+                        if (sep > 0) {
+                            val ts = rest.substring(0, sep).toLongOrNull()
+                            val value = rest.substring(sep + 1).trim()
+                            if (ts != null && value.isNotBlank() && !isExpired(ts, nowMs)) {
+                                pendingLaunches.addLast(PendingLaunch(value, ts))
+                            }
+                        }
+                    }
+                }
+            }
+            trimToCapacity()
+            return
+        }
+        if (!legacySingleNonce.isNullOrBlank()) {
+            sessionNonce = legacySingleNonce
+        }
+    }
+
+    fun issueLaunch(nonce: String, nowMs: Long) {
+        pruneExpired(nowMs)
+        pendingLaunches.addLast(PendingLaunch(nonce, nowMs))
+        trimToCapacity()
+    }
+
+    fun verifyCandidate(presented: String?, nowMs: Long): VerifyResult {
+        pruneExpired(nowMs)
+        if (sessionNonce == null && pendingLaunches.isEmpty()) return VerifyResult.NoPendingNonce
+        val candidate = presented.orEmpty()
+        if (candidate.isEmpty()) return VerifyResult.BadNonce
+        val candidateBytes = candidate.toByteArray(Charsets.UTF_8)
+        var matched = false
+        sessionNonce?.let { expected ->
+            if (MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), candidateBytes)) {
+                matched = true
+            }
+        }
+        for (entry in pendingLaunches) {
+            if (MessageDigest.isEqual(entry.nonce.toByteArray(Charsets.UTF_8), candidateBytes)) {
+                matched = true
+            }
+        }
+        return if (matched) VerifyResult.Accepted else VerifyResult.BadNonce
+    }
+
+    fun previewAcceptEncoded(nextSessionNonce: String, nowMs: Long): String {
+        val copy = PendingNonceRing(maxPending, ttlMs)
+        copy.sessionNonce = nextSessionNonce
+        return copy.encode(nowMs)
+    }
+
+    fun commitAccept(nextSessionNonce: String, nowMs: Long) {
+        pendingLaunches.clear()
+        sessionNonce = nextSessionNonce
+        pruneExpired(nowMs)
+    }
+
+    fun clearAll() {
+        sessionNonce = null
+        pendingLaunches.clear()
+    }
+
+    fun encode(nowMs: Long): String {
+        pruneExpired(nowMs)
+        val lines = ArrayList<String>(1 + pendingLaunches.size)
+        sessionNonce?.let { lines += "S:$it" }
+        pendingLaunches.forEach { lines += "P:${it.issuedAtMs}:${it.nonce}" }
+        return lines.joinToString("\n")
+    }
+
+    internal fun pendingCount(nowMs: Long): Int {
+        pruneExpired(nowMs)
+        return pendingLaunches.size
+    }
+
+    internal fun activeSessionNonce(): String? = sessionNonce
+
+    private fun pruneExpired(nowMs: Long) {
+        while (pendingLaunches.isNotEmpty() && isExpired(pendingLaunches.first().issuedAtMs, nowMs)) {
+            pendingLaunches.removeFirst()
+        }
+    }
+
+    private fun trimToCapacity() {
+        while (pendingLaunches.size > maxPending) {
+            pendingLaunches.removeFirst()
+        }
+    }
+
+    private fun isExpired(issuedAtMs: Long, nowMs: Long): Boolean =
+        nowMs - issuedAtMs > ttlMs || issuedAtMs > nowMs + ttlMs
+
+    companion object {
+        const val MAX_PENDING_LAUNCH_NONCES = 6
+        const val PENDING_LAUNCH_NONCE_TTL_MS = 120_000L
+    }
+}
 
 class MikaHelperHandoffProvider : ContentProvider() {
     override fun onCreate() = true
@@ -47,12 +181,27 @@ class MikaHelperHandoffProvider : ContentProvider() {
         if (helperApk != ctx.applicationInfo.sourceDir) return reject("stale_apk")
         if (certificatePin(ctx.packageManager, packageName) != expectedCert) return reject("certificate_mismatch")
         val shell = IMikaShell.Stub.asInterface(binder) ?: return reject("invalid_binder")
-        val identity = runCatching { shell.identity() }.getOrNull() ?: return reject("identity_unavailable")
-        if (identity.size < 2 || identity[0] != callerUid || identity[1] != callerPid) return reject("binder_process_mismatch")
+        val identity = runCatching { shell.identity() }.getOrElse { err ->
+            Log.w(TAG, "shell.identity() failed during handoff: ${err.javaClass.simpleName}", err)
+            val reason = when (err) {
+                is DeadObjectException -> "dead_binder"
+                is SecurityException -> "identity_security_error"
+                else -> "identity_unavailable"
+            }
+            return reject(reason)
+        }
+        if (identity.size < 2 || identity[0] != callerUid || identity[1] != callerPid) {
+            return reject("binder_process_mismatch")
+        }
         synchronized(lock) {
+            val nowMs = System.currentTimeMillis()
             val prefs = ctx.getSharedPreferences(PREFS, 0)
-            val expected = prefs.getString(KEY_NONCE_STORE, null) ?: return reject("no_pending_nonce")
-            if (!constantTimeEquals(expected, nonce ?: "")) return reject("bad_nonce")
+            val ring = loadRingLocked(prefs, nowMs)
+            when (ring.verifyCandidate(nonce, nowMs)) {
+                PendingNonceRing.VerifyResult.NoPendingNonce -> return reject("no_pending_nonce")
+                PendingNonceRing.VerifyResult.BadNonce -> return reject("bad_nonce")
+                PendingNonceRing.VerifyResult.Accepted -> Unit
+            }
             val deathRecipient = IBinder.DeathRecipient {
                 val cleared = synchronized(lock) {
                     if (_shell.value?.asBinder() === binder) {
@@ -69,10 +218,16 @@ class MikaHelperHandoffProvider : ContentProvider() {
             val linked = runCatching { binder.linkToDeath(deathRecipient, 0); true }.getOrDefault(false)
             if (!linked) return reject("dead_binder")
             val next = randomNonce()
-            if (!prefs.edit().putString(KEY_NONCE_STORE, next).commit()) {
+            val nextEncoded = ring.previewAcceptEncoded(next, nowMs)
+            val persisted = prefs.edit()
+                .putString(KEY_NONCE_RING, nextEncoded)
+                .putString(KEY_NONCE_STORE, next)
+                .commit()
+            if (!persisted) {
                 runCatching { binder.unlinkToDeath(deathRecipient, 0) }
                 return reject("nonce_rotation_persist_failed")
             }
+            ring.commitAccept(next, nowMs)
             lastRejectionReason = null
             _shell.value = shell
             return Bundle().apply {
@@ -85,7 +240,12 @@ class MikaHelperHandoffProvider : ContentProvider() {
 
     private fun reject(reason: String) = Bundle().apply {
         Log.w(TAG, "helper handoff rejected: " + reason)
-        lastRejectionReason = reason
+        val activeBinder = _shell.value?.asBinder()
+        val hasLiveShell = activeBinder != null && activeBinder.isBinderAlive
+        if (!hasLiveShell) {
+            lastRejectionReason = reason
+            lastRejectionSeq.incrementAndGet()
+        }
         putBoolean(KEY_ACCEPTED, false)
         putString(KEY_REASON, reason)
     }
@@ -114,6 +274,7 @@ class MikaHelperHandoffProvider : ContentProvider() {
         private const val METHOD_ATTACH = "attach"
         private const val PREFS = "nestro_mika_helper"
         private const val KEY_NONCE_STORE = "nonce"
+        private const val KEY_NONCE_RING = "nonce_ring_v1"
         private const val KEY_ACCEPTED = "accepted"
         private const val KEY_NEXT = "next"
         private const val KEY_TOKEN = "token"
@@ -126,13 +287,17 @@ class MikaHelperHandoffProvider : ContentProvider() {
         private const val KEY_CERT = "cert"
         private val lock = Any()
         private val appProcessToken = Binder()
+        private val nonceRing = PendingNonceRing()
         private val _shell = MutableStateFlow<IMikaShell?>(null)
         val shell: StateFlow<IMikaShell?> = _shell.asStateFlow()
         private val shellDropListeners = CopyOnWriteArrayList<() -> Unit>()
+        private val lastRejectionSeq = AtomicLong(0L)
 
         @Volatile
         var lastRejectionReason: String? = null
             private set
+
+        internal fun currentRejectionSeq(): Long = lastRejectionSeq.get()
 
         fun registerShellDropListener(listener: () -> Unit) {
             shellDropListeners += listener
@@ -146,20 +311,44 @@ class MikaHelperHandoffProvider : ContentProvider() {
             }
         }
 
-        fun issueLaunchNonce(context: android.content.Context): String {
+        fun issueLaunchNonce(context: android.content.Context): String = synchronized(lock) {
             lastRejectionReason = null
+            val nowMs = System.currentTimeMillis()
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, 0)
+            val ring = loadRingLocked(prefs, nowMs)
             val nonce = randomNonce()
+            ring.issueLaunch(nonce, nowMs)
             check(
-                context.applicationContext.getSharedPreferences(PREFS, 0).edit()
-                    .putString(KEY_NONCE_STORE, nonce).commit()
+                prefs.edit()
+                    .putString(KEY_NONCE_RING, ring.encode(nowMs))
+                    .putString(KEY_NONCE_STORE, nonce)
+                    .commit()
             ) { "Unable to persist helper launch nonce" }
-            return nonce
+            nonce
+        }
+
+        fun clearAllNonces(context: android.content.Context) {
+            synchronized(lock) {
+                lastRejectionReason = null
+                nonceRing.clearAll()
+                context.applicationContext.getSharedPreferences(PREFS, 0).edit()
+                    .remove(KEY_NONCE_RING)
+                    .remove(KEY_NONCE_STORE)
+                    .commit()
+            }
+        }
+
+        private fun loadRingLocked(
+            prefs: android.content.SharedPreferences,
+            nowMs: Long,
+        ): PendingNonceRing {
+            val encoded = prefs.getString(KEY_NONCE_RING, null)
+            val legacy = prefs.getString(KEY_NONCE_STORE, null)
+            nonceRing.loadFrom(encoded, legacy, nowMs)
+            return nonceRing
         }
 
         private fun randomNonce(): String = ByteArray(32).also(SecureRandom()::nextBytes)
             .joinToString("") { "%02x".format(it) }
-
-        private fun constantTimeEquals(a: String, b: String): Boolean =
-            MessageDigest.isEqual(a.toByteArray(Charsets.UTF_8), b.toByteArray(Charsets.UTF_8))
     }
 }

@@ -70,12 +70,16 @@ class MikaVirtualDisplayController(context: Context) {
         manualPort: Int? = null,
         forceRestartHelper: Boolean = false,
         forceGlobalDiscovery: Boolean = false,
+        attemptNumber: Int = 1,
+        previousFailure: ConnectFailure? = null,
         onProgress: ((ConnectStage, String) -> Unit)? = null,
-        timeoutMs: Long = 20_000L,
+        timeoutMs: Long = 28_000L,
     ): ConnectOutcome = adb.launchHelperResult(
         manualPort = manualPort,
         forceRestartHelper = forceRestartHelper,
         forceGlobalDiscovery = forceGlobalDiscovery,
+        attemptNumber = attemptNumber,
+        previousFailure = previousFailure,
         onProgress = onProgress,
         timeoutMs = timeoutMs,
     )
@@ -149,7 +153,7 @@ class MikaVirtualDisplayController(context: Context) {
         width: Int = 540,
         height: Int = 960,
         densityDpi: Int = 420,
-        connectTimeoutMs: Long = 20_000L,
+        connectTimeoutMs: Long = 28_000L,
         sessionTimeoutMs: Long = 10_000L,
         activateTimeoutMs: Long = 5_000L,
     ): Session = when (
@@ -173,33 +177,38 @@ class MikaVirtualDisplayController(context: Context) {
         height: Int = 960,
         densityDpi: Int = 420,
         maxAttempts: Int = ConnectRetryPolicy.DEFAULT_MAX_ATTEMPTS,
-        connectTimeoutMs: Long = 20_000L,
+        connectTimeoutMs: Long = 28_000L,
         sessionTimeoutMs: Long = 10_000L,
         activateTimeoutMs: Long = 5_000L,
     ): ControllerConnectResult = connectMutex.withLock {
         AdbPairingState.ensureLoaded(app)
         var currentStage = ConnectStage.DISCOVER_PORT
+        var previousFailure: ConnectFailure? = null
         try {
             val retryResult = ConnectRetryPolicy.execute<Session>(
                 maxAttempts = maxAttempts,
                 onRetryWaiting = { nextAttempt, totalAttempts, lastFailure ->
                     AdbPairingState.markInProgress(
-                        stageMessage = "第 $nextAttempt/$totalAttempts 次自动重试（上次卡在「${lastFailure.stage.label}」），正在切换网络与重连…",
+                        stageMessage = "第 $nextAttempt/$totalAttempts 次自动重试（上次卡在「${lastFailure.stage.label}」），正在切换策略与重连…",
                         attempt = nextAttempt,
                         maxAttempts = totalAttempts,
                     )
                 },
             ) { plan ->
-                if (plan.forceRestartHelper) {
+                val currentShell = adb.shell.value
+                val currentBinder = currentShell?.asBinder()
+                val currentAlive = currentBinder != null &&
+                    runCatching { currentBinder.isBinderAlive && currentBinder.pingBinder() }.getOrDefault(false)
+                val convergedSlowHelper = currentAlive &&
+                    previousFailure?.stage == ConnectStage.LAUNCH_HELPER &&
+                    runCatching { currentShell?.identity() }.isSuccess
+                val shouldRestartExisting = plan.forceRestartHelper && !convergedSlowHelper
+                if (shouldRestartExisting) {
                     activeSession?.close()
                     activeSessionBinder = null
                     detachPhoneAgentEnvironment()
                 }
-                val currentBinder = adb.shell.value?.asBinder()
-                val helperNeedsConnect = plan.forceRestartHelper ||
-                    currentBinder == null ||
-                    !currentBinder.isBinderAlive ||
-                    !currentBinder.pingBinder()
+                val helperNeedsConnect = shouldRestartExisting || !currentAlive
                 if (helperNeedsConnect) {
                     currentStage = ConnectStage.DISCOVER_PORT
                     AdbPairingState.markInProgress(
@@ -211,6 +220,8 @@ class MikaVirtualDisplayController(context: Context) {
                         manualPort = manualPort,
                         forceRestartHelper = plan.forceRestartHelper,
                         forceGlobalDiscovery = plan.forceGlobalDiscovery,
+                        attemptNumber = plan.attemptNumber,
+                        previousFailure = previousFailure,
                         onProgress = { stage, text ->
                             currentStage = stage
                             AdbPairingState.markInProgress(
@@ -223,6 +234,7 @@ class MikaVirtualDisplayController(context: Context) {
                     )
                     if (helperOutcome is ConnectOutcome.Failure) {
                         currentStage = helperOutcome.failure.stage
+                        previousFailure = helperOutcome.failure
                         return@execute null to helperOutcome.failure
                     }
                 }
@@ -248,11 +260,18 @@ class MikaVirtualDisplayController(context: Context) {
                         createSessionResult(width, height, densityDpi)
                     }
                     when (sessionOutcome) {
-                        null -> return@execute null to ConnectFailure(
-                            stage = ConnectStage.CREATE_SESSION,
-                            reason = ConnectFailureReason.SESSION_TIMEOUT,
-                        )
-                        is SessionCreateOutcome.Failed -> return@execute null to sessionOutcome.failure
+                        null -> {
+                            val f = ConnectFailure(
+                                stage = ConnectStage.CREATE_SESSION,
+                                reason = ConnectFailureReason.SESSION_TIMEOUT,
+                            )
+                            previousFailure = f
+                            return@execute null to f
+                        }
+                        is SessionCreateOutcome.Failed -> {
+                            previousFailure = sessionOutcome.failure
+                            return@execute null to sessionOutcome.failure
+                        }
                         is SessionCreateOutcome.Created -> sessionOutcome.session
                     }
                 }
@@ -268,11 +287,18 @@ class MikaVirtualDisplayController(context: Context) {
                         activatePhoneAgentResult()
                     }
                     when (activateOutcome) {
-                        null -> return@execute null to ConnectFailure(
-                            stage = ConnectStage.ACTIVATE,
-                            reason = ConnectFailureReason.ACTIVATE_TIMEOUT,
-                        )
-                        is ConnectOutcome.Failure -> return@execute null to activateOutcome.failure
+                        null -> {
+                            val f = ConnectFailure(
+                                stage = ConnectStage.ACTIVATE,
+                                reason = ConnectFailureReason.ACTIVATE_TIMEOUT,
+                            )
+                            previousFailure = f
+                            return@execute null to f
+                        }
+                        is ConnectOutcome.Failure -> {
+                            previousFailure = activateOutcome.failure
+                            return@execute null to activateOutcome.failure
+                        }
                         ConnectOutcome.Success -> Unit
                     }
                 }

@@ -57,7 +57,9 @@ internal class MikaShellContext private constructor(base: Context) : ContextWrap
         private fun newActivityThread(at: Class<*>): Any {
             val thread = at.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
             at.getDeclaredField("sCurrentActivityThread").apply { isAccessible = true }.set(null, thread)
-            at.getDeclaredField("mSystemThread").apply { isAccessible = true }.setBoolean(thread, true)
+            runCatching {
+                at.getDeclaredField("mSystemThread").apply { isAccessible = true }.setBoolean(thread, true)
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching {
                 val cc = Class.forName("android.app.ConfigurationController")
                 val internal = Class.forName("android.app.ActivityThreadInternal")

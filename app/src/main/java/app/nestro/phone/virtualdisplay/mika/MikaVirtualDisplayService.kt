@@ -49,9 +49,13 @@ internal class MikaVirtualDisplayService(
     }
 
     @SuppressLint("PrivateApi")
-    private val displayManager: DisplayManager =
+    private val displayManager: DisplayManager = runCatching {
         DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
             .apply { isAccessible = true }.newInstance(context)
+    }.getOrElse {
+        context.getSystemService(DisplayManager::class.java)
+            ?: throw IllegalStateException("DisplayManager unavailable in shell context", it)
+    }
 
     @get:SuppressLint("PrivateApi")
     private val taskManager: Any by lazy {
