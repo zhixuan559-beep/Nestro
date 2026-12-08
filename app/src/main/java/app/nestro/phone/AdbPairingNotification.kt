@@ -1107,13 +1107,13 @@ class AdbPairingService : Service() {
     internal data class PairingTimeouts(
         val discoveryMs: Long = 3_000L,
         val pairMs: Long = 12_000L,
-        // 与 launchHelperResult 内部 20 秒预算对齐：管线不先于内部诊断截断，
-        // 否则最深失败原因还没落定就被笼统超时盖掉（整链总时限仍兜底）。
-        val connectHelperMs: Long = 20_000L,
+        // 与 launchHelperResult 内部 28 秒分级预算对齐：管线不先于内部诊断截断，
+        // 否则最深失败原因还没落定就被笼统超时盖掉（整链总时限仍远低于 shortService 180s 上限）。
+        val connectHelperMs: Long = 28_000L,
         val createSessionMs: Long = 10_000L,
         val activateMs: Long = 5_000L,
-        // 整链总时限 45 秒，远低于 Android 14+ shortService 的 180 秒上限，留出充裕的发结果通知时间。
-        val totalChainMs: Long = 45_000L,
+        // 整链总时限 65 秒，远低于 Android 14+ shortService 的 180 秒上限，留出充裕的发结果通知时间。
+        val totalChainMs: Long = 65_000L,
     )
 
     private class ControllerPairingBackend(
