@@ -34,10 +34,25 @@ import kotlin.math.roundToInt
 @Composable
 internal fun PhoneAgentPreviewWindow(
     session: MikaVirtualDisplayController.Session,
-    onExpand: (() -> Unit)? = null
+    onExpand: (() -> Unit)? = null,
+    /** 第16轮：一键打断（真停：请求停止任务，执行器在当前步后停下并收窗）。 */
+    onInterrupt: (() -> Unit)? = null,
+    /** 第16轮：等待画面超时后的重连出路（重连助手/重建虚拟屏）。 */
+    onReconnect: (() -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val virtualFrame by session.frames.collectAsState()
+    // 第16轮：等待首帧超时不再无限挂「等待画面」——超时说人话并给出重连出路。
+    var frameWaitTimedOut by remember(session) { mutableStateOf(false) }
+    LaunchedEffect(session, virtualFrame == null) {
+        if (virtualFrame == null) {
+            frameWaitTimedOut = false
+            delay(MikaVirtualDisplayController.FIRST_FRAME_TIMEOUT_MS)
+            if (session.frames.value == null) frameWaitTimedOut = true
+        } else {
+            frameWaitTimedOut = false
+        }
+    }
     // Stale 信号（第 4 轮第 2 项②）：画面停了要能看出来——收到过帧、但超过阈值没新帧就亮提示。
     var frameStale by remember(session) { mutableStateOf(false) }
     LaunchedEffect(session) {
@@ -73,7 +88,7 @@ internal fun PhoneAgentPreviewWindow(
             Column(Modifier.fillMaxSize()) {
                 // 顶部拖动条：无展开入口时保持原来 16dp 的细条；
                 // 对话里的小窗多一个「展开」，点开进完整手机任务页。
-                if (onExpand == null) {
+                if (onExpand == null && onInterrupt == null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -129,10 +144,18 @@ internal fun PhoneAgentPreviewWindow(
                                     .background(Muted, RoundedCornerShape(2.dp))
                             )
                         }
-                        TextButton(
-                            onClick = onExpand,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                        ) { Text("展开", color = Mint, style = NestroTypeScale.groupLabel) }
+                        if (onInterrupt != null) {
+                            TextButton(
+                                onClick = onInterrupt,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) { Text("打断", color = Mint, style = NestroTypeScale.groupLabel) }
+                        }
+                        if (onExpand != null) {
+                            TextButton(
+                                onClick = onExpand,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) { Text("展开", color = Mint, style = NestroTypeScale.groupLabel) }
+                        }
                     }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -201,6 +224,30 @@ internal fun PhoneAgentPreviewWindow(
                                     )
                                 }
                         )
+                    } else if (frameWaitTimedOut) {
+                        // 第16轮：超时有出路——人话原因 + 重连按钮，不无限等待。
+                        Column(
+                            Modifier.fillMaxSize().padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                "虚拟屏画面没出来，多半是无线调试断了",
+                                color = Muted,
+                                style = NestroTypeScale.groupLabel
+                            )
+                            if (onReconnect != null) {
+                                TextButton(onClick = onReconnect) {
+                                    Text("重连", color = Mint, style = NestroTypeScale.groupLabel)
+                                }
+                            } else {
+                                Text(
+                                    "请确认无线调试已开启",
+                                    color = Muted,
+                                    style = NestroTypeScale.groupLabel
+                                )
+                            }
+                        }
                     } else {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("等待虚拟屏画面…", color = Muted, style = NestroTypeScale.groupLabel)

@@ -30,6 +30,8 @@ import app.nestro.data.AutoBackupScheduler
 import app.nestro.phone.AdbPairingState
 import app.nestro.phone.PhoneAgentBannerState
 import app.nestro.phone.PhoneAgentExecutionEnvironmentProvider
+import app.nestro.phone.PhoneAgentExecutor
+import app.nestro.phone.PhoneAgentRecoveryPolicy
 import app.nestro.phone.PhoneAgentPlanner
 import app.nestro.phone.resolvePhoneAgentBanner
 import app.nestro.data.DEFAULT_SKILLS
@@ -44,6 +46,8 @@ import app.nestro.data.ChatRequestPolicy
 import app.nestro.data.VoiceMessageMarker
 import app.nestro.data.VoiceMessageState
 import app.nestro.speech.AndroidTextToSpeechController
+import app.nestro.speech.SpeechAudioFormatSniffer
+import app.nestro.speech.SpeechHumanError
 import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfigStore
 import app.nestro.speech.SpeechProviderFactory
@@ -383,6 +387,8 @@ fun NestroApp(initialPage: String = "home") {
     val controllerVirtualSession by virtualDisplayController.sessionState.collectAsState()
     val activePhoneEnvironment by PhoneAgentExecutionEnvironmentProvider.activeState.collectAsState()
     var conversationVirtualSession by remember { mutableStateOf(virtualDisplayController.currentSession()) }
+    // 第16轮小窗显隐：只在真正操作手机时显示，闲时有会话也不挂。
+    val operatingTaskIds by PhoneAgentExecutor.operatingTaskIds.collectAsState()
     LaunchedEffect(controllerVirtualSession) {
         conversationVirtualSession = controllerVirtualSession
     }
@@ -2426,6 +2432,19 @@ fun NestroApp(initialPage: String = "home") {
         startVoiceTranscription(messageId, info.durationMs, info.audioFileName, wav, conversationId)
     }
 
+    /** 第16轮朗读兜底：云端合成/播放失败时回退本机 TTS 朗读一次，错误只说中文人话。 */
+    fun speakWithLocalTts(transcript: String) {
+        val tts = voicePlaybackTts ?: AndroidTextToSpeechController(context, object : AndroidTextToSpeechController.Listener {
+            override fun onReady(availableLanguages: Set<java.util.Locale>) {}
+            override fun onStarted(utteranceId: String) {}
+            override fun onCompleted(utteranceId: String) {}
+            override fun onError(utteranceId: String, message: String) {
+                status = SpeechHumanError.message(IllegalStateException(message), "本机朗读失败")
+            }
+        }).also { voicePlaybackTts = it }
+        tts.speak(transcript)
+    }
+
     fun playVoiceMessage(message: ChatMessage) {
         val info = VoiceMessageMarker.parse(message.content) ?: return
         if (playingVoiceMessageId == message.id) {
@@ -2441,13 +2460,7 @@ fun NestroApp(initialPage: String = "home") {
                 status = "这条语音还没转写好"
                 return
             }
-            val tts = voicePlaybackTts ?: AndroidTextToSpeechController(context, object : AndroidTextToSpeechController.Listener {
-                override fun onReady(availableLanguages: Set<java.util.Locale>) {}
-                override fun onStarted(utteranceId: String) {}
-                override fun onCompleted(utteranceId: String) {}
-                override fun onError(utteranceId: String, message: String) { status = message }
-            }).also { voicePlaybackTts = it }
-            tts.speak(info.transcript)
+            speakWithLocalTts(info.transcript)
             return
         }
         runCatching {
@@ -2871,12 +2884,11 @@ fun NestroApp(initialPage: String = "home") {
                                 runCatching {
                                     val audio = SpeechProviderFactory.outputProvider(ttsConfig)
                                         .synthesize(transcript, ttsConfig)
-                                    val suffix = when (audio.mimeType.lowercase().substringBefore(';').trim()) {
-                                        "audio/wav", "audio/x-wav" -> ".wav"
-                                        "audio/ogg" -> ".ogg"
-                                        else -> ".mp3"
-                                    }
-                                    val temp = java.io.File.createTempFile("nestro-tts-", suffix, context.cacheDir)
+                                    // 第16轮：按字节嗅探真实格式定后缀，不信厂家声明的 mime；
+                                    // 空/非音频字节判失败，走人话 + 本机朗读兜底。
+                                    val format = SpeechAudioFormatSniffer.sniff(audio.bytes)
+                                        ?: throw IllegalStateException("云端朗读没返回可播放的音频")
+                                    val temp = java.io.File.createTempFile("nestro-tts-", format.suffix, context.cacheDir)
                                     temp.writeBytes(audio.bytes)
                                     temp
                                 }.fold(
@@ -2897,34 +2909,35 @@ fun NestroApp(initialPage: String = "home") {
                                                     temp.delete()
                                                     if (voiceMediaPlayer === mp) voiceMediaPlayer = null
                                                     if (voiceTempFile === temp) voiceTempFile = null
-                                                    status = "语音朗读播放失败"
+                                                    status = "云端朗读播不出来，已改用本机朗读"
+                                                    speakWithLocalTts(transcript)
                                                     true
                                                 }
                                                 player.prepare()
                                                 player.start()
                                                 voiceMediaPlayer = player
-                                            }.onFailure { error ->
+                                            }.onFailure {
+                                                // 第16轮：prepare 失败回退本机 TTS 朗读一次；
+                                                // 英文错误原文永不直出，只说中文人话。
                                                 temp.delete()
                                                 if (voiceTempFile === temp) voiceTempFile = null
-                                                status = error.message ?: "语音朗读播放失败"
+                                                status = "云端朗读播不出来，已改用本机朗读"
+                                                speakWithLocalTts(transcript)
                                             }
                                         }
                                     },
                                     onFailure = { error ->
                                         withContext(Dispatchers.Main) {
-                                            status = error.message ?: "语音朗读合成失败"
+                                            status = SpeechHumanError.message(
+                                                error, "云端朗读合成失败，已改用本机朗读"
+                                            )
+                                            speakWithLocalTts(transcript)
                                         }
                                     }
                                 )
                             }
                         } else {
-                            val tts = voicePlaybackTts ?: AndroidTextToSpeechController(context, object : AndroidTextToSpeechController.Listener {
-                                override fun onReady(availableLanguages: Set<Locale>) {}
-                                override fun onStarted(utteranceId: String) {}
-                                override fun onCompleted(utteranceId: String) {}
-                                override fun onError(utteranceId: String, message: String) { status = message }
-                            }).also { voicePlaybackTts = it }
-                            tts.speak(transcript)
+                            speakWithLocalTts(transcript)
                         }
                     },
                     onPlayVoiceMessage = { msg -> playVoiceMessage(msg) },
@@ -3210,10 +3223,31 @@ fun NestroApp(initialPage: String = "home") {
                                 }
                             }
                             }
-                            // 步骤 b：虚拟屏小窗嵌在对话里（学 Mika）：有隔离屏会话时才出现；
-                            // 点「展开」进完整手机任务页。
-                            conversationVirtualSession?.let { session ->
-                                PhoneAgentPreviewWindow(session, onExpand = { page = "phone-agent" })
+                            // 第16轮：虚拟屏小窗只在操作手机时出现（学 Mika 的角落小窗）；
+                            // 闲时有会话也不挂。带一键打断（真停）与等待超时重连出路。
+                            if (PhoneAgentRecoveryPolicy.shouldShowPreview(
+                                    hasSession = conversationVirtualSession != null,
+                                    operating = operatingTaskIds.isNotEmpty()
+                                )
+                            ) {
+                                conversationVirtualSession?.let { session ->
+                                    PhoneAgentPreviewWindow(
+                                        session,
+                                        onExpand = { page = "phone-agent" },
+                                        onInterrupt = {
+                                            operatingTaskIds.forEach { taskId ->
+                                                PhoneAgentExecutionEnvironmentProvider.active
+                                                    ?.requestTaskStop(taskId)
+                                            }
+                                            status = "已打断，正在停下"
+                                        },
+                                        onReconnect = {
+                                            scope.launch {
+                                                virtualDisplayController.ensureExecutionChannelReady(session)
+                                            }
+                                        }
+                                    )
+                                }
                             }
                             // 改版第 ④ 步：主界面常态不再放悬浮小窗（2026-11-29 Adrian：缩小窗只在通话时出现；
                             // 通话时的小窗视角在通话页里，点小窗互换大小，不受影响）。全屏入口在该 Agent 资料页 › 吉祥物形象 › 全屏看看。
