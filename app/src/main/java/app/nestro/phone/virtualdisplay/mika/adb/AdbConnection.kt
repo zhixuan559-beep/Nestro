@@ -130,6 +130,23 @@ class AdbConnection private constructor(
         @Volatile private var remoteGone = false
         @Volatile private var localClosed = false
 
+        val isRemoteClosed: Boolean get() = remoteGone || localClosed
+
+        fun drainIncomingTextNonBlocking(): String {
+            val out = ByteArrayOutputStream()
+            while (true) {
+                val next = incoming.peek() ?: break
+                if (next === EOF) break
+                val taken = incoming.poll() ?: break
+                if (taken === EOF) {
+                    incoming.put(EOF)
+                    break
+                }
+                out.write(taken)
+            }
+            return out.toByteArray().toString(Charsets.UTF_8)
+        }
+
         fun read(): ByteArray? {
             val b = incoming.take()
             if (b === EOF) {
