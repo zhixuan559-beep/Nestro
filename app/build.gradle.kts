@@ -18,8 +18,8 @@ android {
         applicationId = "app.nestro"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.3"
+        versionCode = 9
+        versionName = "1.4"
         buildConfigField("String", "MODELSCOPE_OAUTH_BACKEND_URL", "\"${modelscopeOAuthBackendUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
