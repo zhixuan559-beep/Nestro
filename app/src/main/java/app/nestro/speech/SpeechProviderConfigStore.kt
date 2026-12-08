@@ -40,8 +40,23 @@ class SpeechProviderConfigStore(context: Context) {
         deleteKey(slotMetadataKey(kind))
     }
 
-    /** 第八轮第 2 项：识别/合成取配置的统一入口——分槽优先，旧单份配置兜底。 */
-    fun readFor(kind: SpeechPresetKind): SpeechProviderConfig? = readSlot(kind) ?: read()
+    /**
+     * 识别/合成取配置的统一入口——分槽优先，旧单份配置兜底；
+     * 第16轮：本槽与旧单份都空时，从另一槽同厂家配置跨槽推导（同 Key 互通，
+     * 只配了 DeepSeek TTS 槽也能直接识别，不再误报未配）。推导规则见 SpeechCrossSlotPolicy。
+     */
+    fun readFor(kind: SpeechPresetKind): SpeechProviderConfig? {
+        val otherKind = when (kind) {
+            SpeechPresetKind.ASR -> SpeechPresetKind.TTS
+            SpeechPresetKind.TTS -> SpeechPresetKind.ASR
+        }
+        return SpeechCrossSlotPolicy.resolve(
+            kind = kind,
+            slot = readSlot(kind),
+            legacy = read(),
+            otherSlot = readSlot(otherKind)
+        )
+    }
 
     fun inspectSlot(kind: SpeechPresetKind): SpeechSlotDiagnostic = inspectKey(slotMetadataKey(kind))
 
