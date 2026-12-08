@@ -28,8 +28,16 @@ import kotlinx.coroutines.runBlocking
 
 class MikaPhoneAgentExecutionEnvironment(
     context: Context,
-    private val channel: MikaScreenChannel,
+    initialChannel: MikaScreenChannel,
+    /**
+     * 第16轮操作整链：通道掉线/无首帧时的自动恢复入口（控制器注入）。
+     * 返回可用的新通道（可能就是原会话），恢复不了返回 null。
+     * 测试可注入假恢复，验证掉线续跑不重放已完成动作。
+     */
+    private val reconnectChannel: (suspend (current: MikaScreenChannel) -> MikaScreenChannel?)? = null,
 ) : PhoneAgentExecutionEnvironment {
+    @Volatile
+    private var channel: MikaScreenChannel = initialChannel
     private val appContext = context.applicationContext
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("nestro_local", Context.MODE_PRIVATE)
@@ -50,10 +58,25 @@ class MikaPhoneAgentExecutionEnvironment(
 
     /** 当前虚拟屏的界面快照（dump 解析后的文本 + 坐标标注）；dump 失败时说明原因，不返回主屏内容。 */
     override fun captureVisibleText(): String {
-        val nodes = dumpNodes() ?: return "虚拟屏界面暂时无法读取：无线调试通道未返回界面层级，请确认无线调试仍开启后重试。"
+        val nodes = dumpNodes() ?: return app.nestro.phone.PhoneAgentRecoveryPolicy.SCREEN_UNREADABLE_PREFIX +
+            "：无线调试通道未返回界面层级，请确认无线调试仍开启后重试。"
         val text = MikaShellScreenReader.formatSnapshot(nodes, channel.logicalWidth, channel.logicalHeight)
         audit("SCREEN_READ", "读取隔离虚拟屏的界面层级")
         return text
+    }
+
+    /**
+     * 第16轮：先探活（读一次界面层级）；读不到就自动恢复一次（重连助手/重建虚拟屏，
+     * 由控制器实现多策略退避），恢复后换上新通道并复探。仍读不到才返回人话原因，
+     * 执行器据此暂停在当前步等用户点继续——已发送的动作不重放。
+     */
+    override suspend fun ensureChannelReady(): String? {
+        if (runBlocking(Dispatchers.IO) { channel.dumpHierarchyXml() } != null) return null
+        val recovered = reconnectChannel?.invoke(channel)
+            ?: return "无线调试连接已断开，自动重连没成功。请确认无线调试已开启，然后点击继续重试。"
+        channel = recovered
+        return if (runBlocking(Dispatchers.IO) { channel.dumpHierarchyXml() } != null) null
+        else "无线调试已重连，但虚拟屏界面还是读不到。请确认无线调试已开启，然后点击继续重试。"
     }
 
     private fun dumpNodes(): List<MikaShellScreenReader.Node>? {

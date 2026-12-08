@@ -49,6 +49,17 @@ class MikaVirtualDisplayController(context: Context) {
             }
             detachPhoneAgentEnvironment()
         }
+        // 第16轮操作整链：环境脱落后执行器派活前先自动重连（已配对免输码），
+        // 不再直接卡在「尚未连接」；重连走既有多策略退避，失败才暂停说人话。
+        PhoneAgentExecutionEnvironmentProvider.recoverer = {
+            val session = ensureExecutionChannelReady(activeSession)
+            if (session == null) null
+            else PhoneAgentExecutionEnvironmentProvider.active
+                ?: run {
+                    activatePhoneAgent()
+                    PhoneAgentExecutionEnvironmentProvider.active
+                }
+        }
     }
 
     val helperConnected get() = adb.shell.value != null
@@ -459,7 +470,9 @@ class MikaVirtualDisplayController(context: Context) {
                 )
             )
         }
-        val environment = MikaPhoneAgentExecutionEnvironment(app, session)
+        val environment = MikaPhoneAgentExecutionEnvironment(app, session) { current ->
+            ensureExecutionChannelReady(current as? Session)
+        }
         activeEnvironment = environment
         PhoneAgentExecutionEnvironmentProvider.attach(environment)
         // 第 7 轮：环境挂上的那一刻配对已经完成——用户亲手走完了授权流程，
@@ -476,6 +489,37 @@ class MikaVirtualDisplayController(context: Context) {
     fun detachPhoneAgentEnvironment() {
         activeEnvironment?.let(PhoneAgentExecutionEnvironmentProvider::detach)
         activeEnvironment = null
+    }
+
+    /**
+     * 第16轮操作整链恢复：助手还活着且会话是当前会话就复用；否则自动重连
+     * （已配对免输码、多策略退避，复用 connectAndActivateWithRetry）。
+     * 等首帧超时（8 秒无画面）重建虚拟屏会话一次，不让「等待画面」无限挂着。
+     * 返回可用会话；恢复不了返回 null，由调用方暂停并说人话。
+     */
+    suspend fun ensureExecutionChannelReady(current: Session?): Session? {
+        val reusable = current?.takeIf { helperConnected && activeSession === it }
+        var session = reusable ?: when (val result = connectAndActivateWithRetry()) {
+            is ControllerConnectResult.Connected -> result.session
+            is ControllerConnectResult.Failed -> return null
+        }
+        if (awaitFirstFrame(session)) return session
+        // 首帧超时：关掉无画面会话重建一次（ensureSessionAndActivate 顺带重挂执行环境）。
+        runCatching { session.close() }
+        session = ensureSessionAndActivate() ?: return null
+        awaitFirstFrame(session)
+        return session
+    }
+
+    /** 等虚拟屏首帧到达（真画面而非等待占位）；超时返回 false，由调用方重建会话。 */
+    private suspend fun awaitFirstFrame(session: Session, timeoutMs: Long = FIRST_FRAME_TIMEOUT_MS): Boolean {
+        if (session.frames.value != null) return true
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMs
+        while (android.os.SystemClock.uptimeMillis() < deadline) {
+            kotlinx.coroutines.delay(200L)
+            if (session.frames.value != null) return true
+        }
+        return session.frames.value != null
     }
 
     inner class Session internal constructor(
@@ -621,6 +665,9 @@ class MikaVirtualDisplayController(context: Context) {
     }
 
     companion object {
+        /** 第16轮：虚拟屏首帧等待上限；超时重建会话一次，小窗侧同步给出重连出路。 */
+        const val FIRST_FRAME_TIMEOUT_MS = 8_000L
+
         /** 界面层级读取：dump 到临时文件再读回（`uiautomator dump` 不直接写 stdout）。 */
         private const val DUMP_HIERARCHY_COMMAND =
             "uiautomator dump /data/local/tmp/nestro_dump.xml && cat /data/local/tmp/nestro_dump.xml"
