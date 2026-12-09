@@ -23,4 +23,10 @@ interface IMikaShell {
     Bundle mainArrivals(long sinceUptimeMs) = 32;
     int[] identity() = 21;
     void releaseAll() = 22;
+    // Round 17: explicit-component launch on the virtual display (placeholder page),
+    // bypassing the in-use-on-main check; helper restricts it to the owning app.
+    int startComponent(int displayId, String packageName, String className) = 63;
+    // Round 17: hierarchy XML read on the given display only (UiAutomation windows
+    // filtered by displayId); null when that display has no window. Never main screen.
+    String dumpHierarchyOnDisplay(int displayId) = 64;
 }
