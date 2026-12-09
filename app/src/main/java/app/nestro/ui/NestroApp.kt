@@ -46,7 +46,7 @@ import app.nestro.data.ChatRequestPolicy
 import app.nestro.data.VoiceMessageMarker
 import app.nestro.data.VoiceMessageState
 import app.nestro.speech.AndroidTextToSpeechController
-import app.nestro.speech.SpeechAudioFormatSniffer
+import app.nestro.speech.ReadAloudPlayer
 import app.nestro.speech.SpeechHumanError
 import app.nestro.speech.SpeechPresetKind
 import app.nestro.speech.SpeechProviderConfigStore
@@ -499,9 +499,14 @@ fun NestroApp(initialPage: String = "home") {
     var voiceMediaPlayer by remember { mutableStateOf<android.media.MediaPlayer?>(null) }
     var voiceTempFile by remember { mutableStateOf<java.io.File?>(null) }
     var playingVoiceMessageId by remember { mutableStateOf<String?>(null) }
+    // 第18轮朗读播放器：分句首块先播+预取+缓存，点了即时出声、设置音色即播放音色。
+    val readAloudPlayer = remember {
+        ReadAloudPlayer(context, scope) { message -> status = message }
+    }
     DisposableEffect(Unit) {
         onDispose {
             voicePlaybackTts?.close()
+            readAloudPlayer.stop()
             runCatching { voiceMediaPlayer?.release() }
             voiceTempFile?.delete()
         }
@@ -2742,8 +2747,12 @@ fun NestroApp(initialPage: String = "home") {
                         helperConnected = phoneAgentHelperConnected,
                         environmentActive = activePhoneEnvironment != null,
                         paired = phoneAgentPaired,
-                        // 第17轮④：操作中横幅一律隐藏，不播报连接状态。
-                        operating = operatingTaskIds.isNotEmpty(),
+                        // 第17轮④操作中藏横幅；第18轮扩：会话在/重连中也藏——
+                        // 任务暂停/等待时 operating 为空，旧版横幅就回来顶在顶部播报
+                        // 无线调试状态。状态只在手机控制页看，异常由任务文案说话。
+                        operating = operatingTaskIds.isNotEmpty() ||
+                            controllerVirtualSession != null ||
+                            pairingSnapshot.inProgress,
                     )
                     if (phoneAgentBannerState != PhoneAgentBannerState.HIDDEN) {
                         val bannerTitle = when (phoneAgentBannerState) {
@@ -2872,74 +2881,25 @@ fun NestroApp(initialPage: String = "home") {
                         pendingModelManagerKeyPage = "category:video"
                         page = "models"
                     },
-                    // 语音气泡点按回放：优先走全局 TTS 配置（如 DeepSeek stella/tide），未配置时回退本机 TTS。
+                    // 第18轮朗读：全局语音配置（设置音色即播放音色），分句首块先播+
+                    // 预取+缓存点了即时出声；云端失败只说人话不换本机声，
+                    // 没配云端才用本机朗读。再点一次朗读停下。
                     onPlayVoice = { transcript ->
-                        voicePlaybackTts?.stop()
-                        runCatching { voiceMediaPlayer?.release() }
-                        voiceMediaPlayer = null
-                        voiceTempFile?.delete()
-                        voiceTempFile = null
-                        playingVoiceMessageId = null
-                        val ttsConfig = SpeechProviderConfigStore(context).readFor(SpeechPresetKind.TTS)
-                        if (ttsConfig != null) {
-                            scope.launch(Dispatchers.IO) {
-                                runCatching {
-                                    val audio = SpeechProviderFactory.outputProvider(ttsConfig)
-                                        .synthesize(transcript, ttsConfig)
-                                    // 第16轮：按字节嗅探真实格式定后缀，不信厂家声明的 mime；
-                                    // 空/非音频字节判失败，走人话 + 本机朗读兜底。
-                                    val format = SpeechAudioFormatSniffer.sniff(audio.bytes)
-                                        ?: throw IllegalStateException("云端朗读没返回可播放的音频")
-                                    val temp = java.io.File.createTempFile("nestro-tts-", format.suffix, context.cacheDir)
-                                    temp.writeBytes(audio.bytes)
-                                    temp
-                                }.fold(
-                                    onSuccess = { temp ->
-                                        withContext(Dispatchers.Main) {
-                                            runCatching {
-                                                voiceTempFile = temp
-                                                val player = android.media.MediaPlayer()
-                                                player.setDataSource(temp.absolutePath)
-                                                player.setOnCompletionListener {
-                                                    it.release()
-                                                    temp.delete()
-                                                    if (voiceMediaPlayer === it) voiceMediaPlayer = null
-                                                    if (voiceTempFile === temp) voiceTempFile = null
-                                                }
-                                                player.setOnErrorListener { mp, _, _ ->
-                                                    mp.release()
-                                                    temp.delete()
-                                                    if (voiceMediaPlayer === mp) voiceMediaPlayer = null
-                                                    if (voiceTempFile === temp) voiceTempFile = null
-                                                    status = "云端朗读播不出来，已改用本机朗读"
-                                                    speakWithLocalTts(transcript)
-                                                    true
-                                                }
-                                                player.prepare()
-                                                player.start()
-                                                voiceMediaPlayer = player
-                                            }.onFailure {
-                                                // 第16轮：prepare 失败回退本机 TTS 朗读一次；
-                                                // 英文错误原文永不直出，只说中文人话。
-                                                temp.delete()
-                                                if (voiceTempFile === temp) voiceTempFile = null
-                                                status = "云端朗读播不出来，已改用本机朗读"
-                                                speakWithLocalTts(transcript)
-                                            }
-                                        }
-                                    },
-                                    onFailure = { error ->
-                                        withContext(Dispatchers.Main) {
-                                            status = SpeechHumanError.message(
-                                                error, "云端朗读合成失败，已改用本机朗读"
-                                            )
-                                            speakWithLocalTts(transcript)
-                                        }
-                                    }
-                                )
-                            }
+                        if (readAloudPlayer.isPlaying) {
+                            readAloudPlayer.stop()
+                            status = ""
                         } else {
-                            speakWithLocalTts(transcript)
+                            voicePlaybackTts?.stop()
+                            runCatching { voiceMediaPlayer?.release() }
+                            voiceMediaPlayer = null
+                            playingVoiceMessageId = null
+                            val ttsConfig = SpeechProviderConfigStore(context)
+                                .readFor(SpeechPresetKind.TTS)
+                            if (ttsConfig != null) {
+                                readAloudPlayer.play(transcript, ttsConfig)
+                            } else {
+                                speakWithLocalTts(transcript)
+                            }
                         }
                     },
                     onPlayVoiceMessage = { msg -> playVoiceMessage(msg) },
