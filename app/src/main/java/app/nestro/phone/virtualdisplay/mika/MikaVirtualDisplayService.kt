@@ -18,8 +18,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
+import android.graphics.Rect
+import android.os.Looper
 import android.view.Display
 import android.view.InputDevice
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
@@ -256,6 +260,155 @@ internal class MikaVirtualDisplayService(
                 if (resumeKept(displayId, resolvedPackage)) return@synchronized START_OK
             }
             launch(displayId, intent)
+        }
+    }
+
+    /**
+     * 第17轮①占位页专用通道：显式组件 + launchDisplayId 直接启动，
+     * 绕开 startApp 的 in-use 检查（占位页是自家页面，主屏开没开都不拦）。
+     * 只放行归属应用（allowedUid）自己的组件，别人借道一律拒绝。
+     */
+    override fun startComponent(displayId: Int, packageName: String, className: String): Int =
+        synchronized(launchLock) {
+            if (!owns(displayId) || !validPackage(packageName) ||
+                !className.startsWith("$packageName.") ||
+                !className.matches(Regex("[A-Za-z0-9_$.]+"))
+            ) return@synchronized START_ERROR
+            val ownerUid = runCatching {
+                context.packageManager.getPackageUid(packageName, 0)
+            }.getOrNull() ?: return@synchronized START_NOT_FOUND
+            if (ownerUid != allowedUid) return@synchronized START_ERROR
+            val intent = Intent().setClassName(packageName, className)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            launch(displayId, intent)
+        }
+
+    private val hierarchyLock = Any()
+
+    /**
+     * 第17轮②按屏读屏：UiAutomation.getWindowsOnAllDisplays 按 displayId
+     * 过滤，只取该虚拟屏最上层窗口的节点树转 XML。该屏无窗口/节点为空/
+     * UiAutomation 起不来都返回 null，由调用方退 shell 带 displayId 的 dump；
+     * 绝不读主屏层级冒充虚拟屏（旧假探活根因）。
+     * 每次读完即断开 UiAutomation，不长期压制无障碍服务，也不挡 shell dump 兜底。
+     */
+    override fun dumpHierarchyOnDisplay(displayId: Int): String? {
+        if (!owns(displayId) || Build.VERSION.SDK_INT < 30) return null
+        return synchronized(hierarchyLock) {
+            runCatching { dumpHierarchyLocked(displayId) }
+                .onFailure { Log.w(TAG, "dumpHierarchyOnDisplay failed on display " + displayId, it) }
+                .getOrNull()
+        }
+    }
+
+    @SuppressLint("PrivateApi")
+    private fun dumpHierarchyLocked(displayId: Int): String? {
+        val automation = createUiAutomation() ?: return null
+        try {
+            connectUiAutomation(automation)
+            val windowsByDisplay = automation.javaClass
+                .getMethod("getWindowsOnAllDisplays").invoke(automation)
+                as? android.util.SparseArray<*> ?: return null
+            val snapshots = mutableListOf<MikaWindowSnapshot>()
+            val roots = mutableListOf<AccessibilityNodeInfo>()
+            try {
+                for (i in 0 until windowsByDisplay.size()) {
+                    val windows = windowsByDisplay.valueAt(i) as? List<*> ?: continue
+                    for (item in windows) {
+                        val window = item as? AccessibilityWindowInfo ?: continue
+                        val root = runCatching { window.root }.getOrNull()
+                        if (root != null) roots += root
+                        snapshots += MikaWindowSnapshot(
+                            displayId = window.displayId,
+                            root = root?.let { snapshotNode(it, depth = 0, budget = intArrayOf(MAX_HIERARCHY_NODES)) },
+                        )
+                    }
+                }
+            } finally {
+                roots.forEach { runCatching { @Suppress("DEPRECATION") it.recycle() } }
+            }
+            val root = MikaDisplayHierarchy.topWindowOnDisplay(snapshots, displayId)?.root
+                ?: return null
+            // 节点树为空（只有空根）按读不到处理，走恢复/兜底，不冒充成功。
+            if (root.children.isEmpty() && root.text.isBlank() && root.contentDescription.isBlank()) {
+                return null
+            }
+            return MikaDisplayHierarchy.toHierarchyXml(root)
+        } finally {
+            runCatching { automation.javaClass.getMethod("disconnect").invoke(automation) }
+        }
+    }
+
+    /** AccessibilityNodeInfo → 纯快照（深度/节点数封顶，防病态层级拖死助手）。 */
+    private fun snapshotNode(
+        node: AccessibilityNodeInfo,
+        depth: Int,
+        budget: IntArray,
+    ): MikaHierarchyNode {
+        budget[0]--
+        val bounds = Rect().also { runCatching { node.getBoundsInScreen(it) } }
+        val children = if (depth >= MAX_HIERARCHY_DEPTH || budget[0] <= 0) {
+            emptyList()
+        } else {
+            (0 until node.childCount).mapNotNull { index ->
+                if (budget[0] <= 0) null
+                else runCatching { node.getChild(index) }.getOrNull()?.let { child ->
+                    try {
+                        snapshotNode(child, depth + 1, budget)
+                    } finally {
+                        runCatching { @Suppress("DEPRECATION") child.recycle() }
+                    }
+                }
+            }
+        }
+        return MikaHierarchyNode(
+            text = if (node.isPassword) "" else node.text?.toString().orEmpty(),
+            contentDescription = node.contentDescription?.toString().orEmpty(),
+            resourceId = node.viewIdResourceName.orEmpty(),
+            className = node.className?.toString().orEmpty(),
+            packageName = node.packageName?.toString().orEmpty(),
+            boundsLeft = bounds.left,
+            boundsTop = bounds.top,
+            boundsRight = bounds.right,
+            boundsBottom = bounds.bottom,
+            clickable = node.isClickable,
+            checkable = node.isCheckable,
+            checked = node.isChecked,
+            enabled = node.isEnabled,
+            focusable = node.isFocusable,
+            focused = node.isFocused,
+            scrollable = node.isScrollable,
+            longClickable = node.isLongClickable,
+            password = node.isPassword,
+            selected = node.isSelected,
+            children = children,
+        )
+    }
+
+    /** shell 进程里反射构造 UiAutomation（构造器是隐藏 API，uiautomator 同款做法）。 */
+    @SuppressLint("PrivateApi")
+    private fun createUiAutomation(): Any? = runCatching {
+        val connectionClass = Class.forName("android.app.UiAutomationConnection")
+        val connection = connectionClass.getDeclaredConstructor()
+            .apply { isAccessible = true }.newInstance()
+        val automationClass = Class.forName("android.app.UiAutomation")
+        val constructor = automationClass.declaredConstructors
+            .first { it.parameterTypes.size == 2 }
+            .apply { isAccessible = true }
+        constructor.newInstance(Looper.getMainLooper(), connection)
+    }.onFailure { Log.w(TAG, "UiAutomation unavailable in helper", it) }.getOrNull()
+
+    @SuppressLint("PrivateApi")
+    private fun connectUiAutomation(automation: Any) {
+        val connected = runCatching {
+            val flag = automation.javaClass
+                .getField("FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES").getInt(null)
+            automation.javaClass.getMethod("connect", Int::class.javaPrimitiveType)
+                .invoke(automation, flag)
+            true
+        }.getOrDefault(false)
+        if (!connected) {
+            automation.javaClass.getMethod("connect").invoke(automation)
         }
     }
 
@@ -545,12 +698,15 @@ internal class MikaVirtualDisplayService(
 
     companion object {
         private const val TAG = "NestroVirtualDisplay"
-        private const val START_OK = 0
-        private const val START_IN_USE_ON_MAIN = 1
-        private const val START_NOT_FOUND = 2
-        private const val START_ERROR = 3
-        private const val START_INVALID_LINK = 6
-        private const val START_IN_USE_BY_OTHER = 7
+        // 返回码与 MikaLaunchCode 同源，执行器侧人话文案按同一套码翻译。
+        private const val START_OK = MikaLaunchCode.OK
+        private const val START_IN_USE_ON_MAIN = MikaLaunchCode.IN_USE_ON_MAIN
+        private const val START_NOT_FOUND = MikaLaunchCode.NOT_FOUND
+        private const val START_ERROR = MikaLaunchCode.ERROR
+        private const val START_INVALID_LINK = MikaLaunchCode.INVALID_LINK
+        private const val START_IN_USE_BY_OTHER = MikaLaunchCode.IN_USE_BY_OTHER
+        private const val MAX_HIERARCHY_DEPTH = 64
+        private const val MAX_HIERARCHY_NODES = 2_000
         private const val PER_USER_RANGE = 100_000
         private const val WINDOWING_MODE_FULLSCREEN = 1
         private const val IME_POLICY_LOCAL = 0

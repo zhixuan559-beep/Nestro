@@ -25,7 +25,12 @@ interface MikaScreenChannel {
     suspend fun pressKey(keyCode: Int): Boolean
 
     suspend fun pressBack(): Boolean
-    suspend fun launchApp(packageName: String): Boolean
+
+    /**
+     * 第17轮③：启动应用返回 MikaLaunchCode 原码，不再压成 Boolean——
+     * IN_USE_ON_MAIN（应用在主屏开着）要透传给用户说人话。
+     */
+    suspend fun launchAppCode(packageName: String): Int
     suspend fun openUrl(rawUrl: String): Boolean
     suspend fun topTaskId(): Int
     suspend fun topTaskPackage(): String?

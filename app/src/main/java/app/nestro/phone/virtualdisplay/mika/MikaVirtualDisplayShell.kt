@@ -26,6 +26,18 @@ interface MikaVirtualDisplayShell {
     fun watchMainScreen(windowMs: Int): Int
     fun mainArrivals(sinceUptimeMs: Long): Bundle
     fun finishDisplay(displayId: Int, keep: Array<String> = emptyArray(), close: Array<String> = emptyArray())
+
+    /**
+     * 第17轮①：显式组件启动到虚拟屏（占位页专用通道，绕开 in-use 检查）。
+     * 助手只放行自家应用的组件；返回 MikaLaunchCode。
+     */
+    fun startComponent(displayId: Int, packageName: String, className: String): Int
+
+    /**
+     * 第17轮②：只读指定虚拟屏的层级 XML（助手侧按 displayId 过滤窗口）。
+     * 该屏无窗口/读不到返回 null，绝不退回主屏层级。
+     */
+    fun dumpHierarchyOnDisplay(displayId: Int): String?
 }
 
 /** Thin adapter over the original Mika Binder transaction protocol. */
@@ -52,4 +64,8 @@ class MikaAidlShellAdapter(private val remote: IMikaShell) : MikaVirtualDisplayS
     override fun mainArrivals(sinceUptimeMs: Long) = remote.mainArrivals(sinceUptimeMs)
     override fun finishDisplay(displayId: Int, keep: Array<String>, close: Array<String>) =
         remote.finishDisplay(displayId, keep, close)
+    override fun startComponent(displayId: Int, packageName: String, className: String) =
+        remote.startComponent(displayId, packageName, className)
+    override fun dumpHierarchyOnDisplay(displayId: Int): String? =
+        remote.dumpHierarchyOnDisplay(displayId)
 }

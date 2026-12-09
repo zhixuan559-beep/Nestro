@@ -1,6 +1,6 @@
 /*
  * Isolated-display adapter for the shared Phone Agent execution contract.
- * 第 6 轮重写：执行原语全部改走米卡无线调试通道（MikaScreenChannel），
+ * 第 6 轮重写：执行原语全部改走米卡助手通道（MikaScreenChannel），
  * 不再依赖 PhoneAgentService / AccessibilityService。
  * 读屏：shell `uiautomator dump` → MikaShellScreenReader 解析；
  * 点按/滑动/按键：helper 的 injectTap / injectStroke / injectKey；
@@ -59,7 +59,7 @@ class MikaPhoneAgentExecutionEnvironment(
     /** 当前虚拟屏的界面快照（dump 解析后的文本 + 坐标标注）；dump 失败时说明原因，不返回主屏内容。 */
     override fun captureVisibleText(): String {
         val nodes = dumpNodes() ?: return app.nestro.phone.PhoneAgentRecoveryPolicy.SCREEN_UNREADABLE_PREFIX +
-            "：无线调试通道未返回界面层级，请确认无线调试仍开启后重试。"
+            "：画面暂时读不到，点继续重试。"
         val text = MikaShellScreenReader.formatSnapshot(nodes, channel.logicalWidth, channel.logicalHeight)
         audit("SCREEN_READ", "读取隔离虚拟屏的界面层级")
         return text
@@ -73,10 +73,10 @@ class MikaPhoneAgentExecutionEnvironment(
     override suspend fun ensureChannelReady(): String? {
         if (runBlocking(Dispatchers.IO) { channel.dumpHierarchyXml() } != null) return null
         val recovered = reconnectChannel?.invoke(channel)
-            ?: return "无线调试连接已断开，自动重连没成功。请确认无线调试已开启，然后点击继续重试。"
+            ?: return "连接断了，自动重连没成功。点继续重试。"
         channel = recovered
         return if (runBlocking(Dispatchers.IO) { channel.dumpHierarchyXml() } != null) null
-        else "无线调试已重连，但虚拟屏界面还是读不到。请确认无线调试已开启，然后点击继续重试。"
+        else "已重连，但画面还是没出来。点继续重试。"
     }
 
     private fun dumpNodes(): List<MikaShellScreenReader.Node>? {
@@ -269,10 +269,31 @@ class MikaPhoneAgentExecutionEnvironment(
         return runBlocking(Dispatchers.IO) { channel.openUrl(rawUrl) }
     }
 
-    override fun launchPackage(packageName: String): Boolean {
-        if (packageName.isBlank()) return false
-        return runBlocking(Dispatchers.IO) { channel.launchApp(packageName) }
+    override fun launchPackage(packageName: String): Boolean =
+        launchPackageResult(packageName).success
+
+    /** 第17轮③：启动返回码透传人话（主屏占用/没找到/其余），不再压成 Boolean。 */
+    override fun launchPackageResult(
+        packageName: String,
+    ): PhoneAgentExecutionEnvironment.LaunchResult {
+        if (packageName.isBlank()) {
+            return PhoneAgentExecutionEnvironment.LaunchResult(
+                success = false,
+                humanDetail = MikaLaunchCode.humanMessage(MikaLaunchCode.NOT_FOUND, ""),
+            )
+        }
+        val code = runBlocking(Dispatchers.IO) { channel.launchAppCode(packageName) }
+        return PhoneAgentExecutionEnvironment.LaunchResult(
+            success = code == MikaLaunchCode.OK,
+            humanDetail = MikaLaunchCode.humanMessage(code, appLabel(packageName)),
+        )
     }
+
+    /** 应用显示名（微信等），取不到退包名；只用于失败人话文案。 */
+    private fun appLabel(packageName: String): String = runCatching {
+        val pm = appContext.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+    }.getOrDefault(packageName)
 
     override fun pressBack(): Boolean = runBlocking(Dispatchers.IO) { channel.pressBack() }
 

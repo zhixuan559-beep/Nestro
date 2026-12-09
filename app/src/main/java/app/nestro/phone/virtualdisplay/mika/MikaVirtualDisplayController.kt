@@ -499,16 +499,24 @@ class MikaVirtualDisplayController(context: Context) {
      */
     suspend fun ensureExecutionChannelReady(current: Session?): Session? {
         val reusable = current?.takeIf { helperConnected && activeSession === it }
-        var session = reusable ?: when (val result = connectAndActivateWithRetry()) {
+        val session = reusable ?: when (val result = connectAndActivateWithRetry()) {
             is ControllerConnectResult.Connected -> result.session
             is ControllerConnectResult.Failed -> return null
         }
-        if (awaitFirstFrame(session)) return session
-        // 首帧超时：关掉无画面会话重建一次（ensureSessionAndActivate 顺带重挂执行环境）。
-        runCatching { session.close() }
-        session = ensureSessionAndActivate() ?: return null
-        awaitFirstFrame(session)
-        return session
+        // 第17轮①首帧门：等首帧 → 无帧关会话重建一次 → 再等；
+        // 两次都无帧返回 null 不放行（旧版第二次结果被忽略，无画面也放行），
+        // 执行器据此暂停说人话「画面没出来，点继续重试」，小窗给重连出路。
+        return MikaFirstFrameGate.awaitOrRebuild(
+            first = session,
+            hasFrame = { candidate ->
+                if (candidate.frames.value == null) candidate.launchPlaceholder()
+                awaitFirstFrame(candidate)
+            },
+            rebuild = {
+                runCatching { session.close() }
+                ensureSessionAndActivate()
+            },
+        )
     }
 
     /** 等虚拟屏首帧到达（真画面而非等待占位）；超时返回 false，由调用方重建会话。 */
@@ -522,7 +530,7 @@ class MikaVirtualDisplayController(context: Context) {
         return session.frames.value != null
     }
 
-    inner class Session internal constructor(
+    inner class Session constructor(
         private val shell: MikaVirtualDisplayShell,
         val display: MikaAgentDisplay,
     ) : Closeable, MikaScreenChannel {
@@ -538,8 +546,34 @@ class MikaVirtualDisplayController(context: Context) {
             override suspend fun back() { this@Session.back() }
         }
 
-        override suspend fun launchApp(packageName: String): Boolean = withContext(Dispatchers.IO) {
-            shell.startApp(displayId, packageName) == 0
+        init {
+            // 第17轮①：建会话后立刻在虚拟屏启动自家占位页出真帧。
+            // 空屏无窗口时 SurfaceFlinger 无内容合成、ImageReader 永不回调，
+            // 小窗就一直「等待虚拟屏画面…」；占位页也是真帧，打开微信后退后台。
+            launchPlaceholder()
+        }
+
+        /**
+         * 在虚拟屏（重新）启动占位页：显式组件 + launchDisplayId 专用通道，
+         * 绕开 in-use 检查。启动失败返回 false，由首帧门超时重建/暂停兜底，
+         * 不在这里无限重试。
+         */
+        fun launchPlaceholder(): Boolean = runCatching {
+            // 屏上已有目标应用时绝不抢前台（resize 清帧后 ensure 会再调这里）；
+            // 只在空屏或占位页自己在顶时（重）启动。
+            val topTaskId = shell.topTaskId(displayId)
+            if (topTaskId >= 0 && shell.packageOfTask(topTaskId) != app.packageName) {
+                return@runCatching false
+            }
+            shell.startComponent(
+                displayId,
+                app.packageName,
+                VirtualDisplayPlaceholderActivity.CLASS_NAME,
+            ) == MikaLaunchCode.OK
+        }.getOrDefault(false)
+
+        override suspend fun launchAppCode(packageName: String): Int = withContext(Dispatchers.IO) {
+            shell.startApp(displayId, packageName)
         }
 
         override suspend fun openUrl(rawUrl: String): Boolean = withContext(Dispatchers.IO) {
@@ -567,13 +601,23 @@ class MikaVirtualDisplayController(context: Context) {
             shell.injectKey(displayId, android.view.KeyEvent.KEYCODE_BACK)
         }
 
-        /** 第 6 轮：屏幕读取——`uiautomator dump` 的原始输出（含前导提示行），失败时为 null。 */
+        /**
+         * 第17轮②按屏读屏：优先助手侧按 displayId 读虚拟屏层级；
+         * 助手读不到退 shell `uiautomator dump --display-id <id>`；
+         * 两条都失败返回 null。绝不退回不带 display 的主屏 dump——
+         * 旧版读主屏层级，探活恒成功、微信列表永远读不到、点击坐标全错位。
+         */
         override suspend fun dumpHierarchyXml(): String? = withContext(Dispatchers.IO) {
-            runCatching { this@MikaVirtualDisplayController.shellExec(DUMP_HIERARCHY_COMMAND) }.getOrNull()
-                ?.let { raw ->
-                    val start = raw.indexOf("<hierarchy")
-                    if (start < 0) null else raw.substring(start)
-                }
+            val fromHelper = runCatching { shell.dumpHierarchyOnDisplay(displayId) }.getOrNull()
+            MikaDisplayHierarchy.extractHierarchy(fromHelper)
+                ?.takeIf { MikaShellScreenReader.parseHierarchy(it).isNotEmpty() }
+                ?: runCatching {
+                    this@MikaVirtualDisplayController.shellExec(
+                        MikaDisplayHierarchy.dumpCommand(displayId)
+                    )
+                }.getOrNull()
+                    ?.let { MikaDisplayHierarchy.extractHierarchy(it) }
+                    ?.takeIf { MikaShellScreenReader.parseHierarchy(it).isNotEmpty() }
         }
 
         /** 按千分比坐标点按（模型快照标注的坐标口径）。 */
@@ -667,9 +711,5 @@ class MikaVirtualDisplayController(context: Context) {
     companion object {
         /** 第16轮：虚拟屏首帧等待上限；超时重建会话一次，小窗侧同步给出重连出路。 */
         const val FIRST_FRAME_TIMEOUT_MS = 8_000L
-
-        /** 界面层级读取：dump 到临时文件再读回（`uiautomator dump` 不直接写 stdout）。 */
-        private const val DUMP_HIERARCHY_COMMAND =
-            "uiautomator dump /data/local/tmp/nestro_dump.xml && cat /data/local/tmp/nestro_dump.xml"
     }
 }
