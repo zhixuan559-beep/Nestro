@@ -73,11 +73,20 @@ class Round16SpeechChainTest {
     }
 
     @Test
-    fun legacyWinsOverDerive() {
+    fun deriveWinsOverLegacy() {
+        // 第18轮：旧单份配置排最后，不能盖住跨槽推导的当前厂家/音色。
         val legacy = cfg("deepseek-asr", "sk-legacy")
         val other = cfg("deepseek-tts", "sk-other")
         val r = SpeechCrossSlotPolicy.resolve(SpeechPresetKind.ASR, null, legacy, other)
-        assertEquals("sk-legacy", r!!.apiKey)
+        assertEquals("sk-other", r!!.apiKey)
+    }
+
+    @Test
+    fun deriveCarriesSelectedVoice() {
+        // 第18轮：源槽选了 tide（男声），推导 TTS 必须带 tide，不回默认 stella。
+        val asr = cfg("deepseek-asr").copy(voice = "tide")
+        val tts = SpeechCrossSlotPolicy.resolve(SpeechPresetKind.TTS, null, null, asr)
+        assertEquals("tide", tts!!.voice)
     }
 
     // 音频嗅探
