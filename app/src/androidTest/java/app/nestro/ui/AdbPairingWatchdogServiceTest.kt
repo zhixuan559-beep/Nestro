@@ -349,10 +349,10 @@ class AdbPairingWatchdogServiceTest {
         composeRule.onNodeWithText("23456").performScrollTo().assertIsDisplayed()
     }
 
-    /** 第16轮：版本号规则——本轮 1.5，关于页显示当前版本号。 */
+    /** 第17轮：版本号规则——本轮 1.6，关于页显示当前版本号。 */
     @Test(timeout = 120_000)
     fun aboutPageShowsCurrentVersion() {
-        assertTrue(app.nestro.BuildConfig.VERSION_NAME == "1.5")
+        assertTrue(app.nestro.BuildConfig.VERSION_NAME == "1.6")
         composeRule.setContent { AboutPage({}, {}) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("版本 ${app.nestro.BuildConfig.VERSION_NAME}")
