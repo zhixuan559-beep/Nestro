@@ -153,11 +153,18 @@ class VoiceInputPermissionFlowTest {
         // 必须出现可见状态（正在聆听或录音错误人话），绝不允许「什么都没发生」。
         grantRecordAudio()
         val lastStatus = AtomicReference<String?>(null)
+        // 松手直发成功后 finishRecording 会把状态清成空串（#2280：模拟器这次录音
+        // 真成功了，断言松手后的 lastStatus 只剩空串）。要验的是按下期间出现过
+        // 可见状态，所以把出现过的状态都记下来再断言，检查不削弱。
+        val seenStatuses = java.util.Collections.synchronizedList(mutableListOf<String>())
         composeRule.setContent {
             VoiceInputButton(
                 enabled = true,
                 onVoiceRecorded = { _, _ -> },
-                onStatus = { lastStatus.set(it) }
+                onStatus = {
+                    lastStatus.set(it)
+                    if (it.isNotBlank()) seenStatuses.add(it)
+                }
             )
         }
 
@@ -174,10 +181,10 @@ class VoiceInputPermissionFlowTest {
         composeRule.waitForIdle()
 
         assertTrue(
-            "点按必须有可见状态，实际=${lastStatus.get()}",
-            lastStatus.get()?.let {
+            "点按必须有可见状态，实际出现过=$seenStatuses",
+            seenStatuses.any {
                 it.contains("正在聆听") || it.contains("录音") || it.contains("麦克风")
-            } == true
+            }
         )
     }
 
