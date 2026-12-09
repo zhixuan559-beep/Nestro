@@ -7,13 +7,12 @@ import android.os.Bundle
 import android.view.Surface
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * 第17轮 1.6 仪器化断言（假 shell，不依赖真助手/真微信）：
- * 建会话必在虚拟屏启动占位页出真帧；占位页已在 manifest 注册且不导出。
+ * 建会话必在虚拟屏启动占位页出真帧；占位页照 Mika 自家页导出但锁 INTERACT_ACROSS_USERS_FULL（普通 App 开不了、shell 助手能开，1.7 第18轮）。
  * 真机出帧/微信整链由 Adrian 真机验，这里只锁接线不回退。
  */
 class Round17VirtualDisplayTest {
@@ -76,13 +75,16 @@ class Round17VirtualDisplayTest {
     }
 
     @Test
-    fun placeholderActivityRegisteredAndNotExported() {
+    fun placeholderActivityRegisteredExportedOnlyToShell() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val info = context.packageManager.getActivityInfo(
             ComponentName(context, VirtualDisplayPlaceholderActivity::class.java),
             0,
         )
-        assertFalse(info.exported)
+        // 1.7：exported=true 是 shell 能在虚拟屏拉起占位页的前提，
+        // 安全边界靠权限锁：只有持有 INTERACT_ACROSS_USERS_FULL 的 shell 能开。
+        assertTrue(info.exported)
+        assertEquals("android.permission.INTERACT_ACROSS_USERS_FULL", info.permission)
         assertTrue(info.name.endsWith("VirtualDisplayPlaceholderActivity"))
     }
 }
