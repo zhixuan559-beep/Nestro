@@ -98,7 +98,7 @@ class MikaExecutionChainTest {
         }
 
         override suspend fun pressBack(): Boolean = true
-        override suspend fun launchApp(packageName: String): Boolean = true
+        override suspend fun launchAppCode(packageName: String): Int = MikaLaunchCode.OK
         override suspend fun openUrl(rawUrl: String): Boolean = true
         override suspend fun topTaskId(): Int = 42
         override suspend fun topTaskPackage(): String = "com.tencent.mm"

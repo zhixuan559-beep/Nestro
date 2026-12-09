@@ -111,10 +111,14 @@ class Round16WeChatChainTest {
             return true
         }
         override suspend fun pressBack(): Boolean = true
-        override suspend fun launchApp(packageName: String): Boolean {
+        var launchCode: Int = MikaLaunchCode.OK
+
+        override suspend fun launchAppCode(packageName: String): Int {
             launchedPackages += packageName
-            if (packageName == "com.tencent.mm") screen = Screen.CHAT_LIST
-            return true
+            if (launchCode == MikaLaunchCode.OK && packageName == "com.tencent.mm") {
+                screen = Screen.CHAT_LIST
+            }
+            return launchCode
         }
         override suspend fun openUrl(rawUrl: String): Boolean = true
         override suspend fun topTaskId(): Int = 42
@@ -188,6 +192,34 @@ class Round16WeChatChainTest {
         assertEquals(Screen.CHAT, channel.screen)
     }
 
+    /** 第17轮③：微信在主屏开着 → 人话明说先切走，不进聊天列表、不报机制名。 */
+    @Test
+    fun launchInUseOnMainSpeaksHumanChinese() {
+        val channel = FakeWeChatChannel()
+        channel.launchCode = MikaLaunchCode.IN_USE_ON_MAIN
+        val env = MikaPhoneAgentExecutionEnvironment(context, channel)
+
+        val result = env.launchPackageResult("com.tencent.mm")
+        assertFalse(result.success)
+        assertTrue(result.humanDetail.contains("主屏"))
+        assertTrue(result.humanDetail.contains("切走"))
+        assertFalse(result.humanDetail.contains("无线调试"))
+        assertEquals(Screen.HOME, channel.screen)
+        assertFalse(env.launchPackage("com.tencent.mm"))
+    }
+
+    /** 第17轮③：应用没找到 → 人话「没找到这个应用」。 */
+    @Test
+    fun launchNotFoundSpeaksHumanChinese() {
+        val channel = FakeWeChatChannel()
+        channel.launchCode = MikaLaunchCode.NOT_FOUND
+        val env = MikaPhoneAgentExecutionEnvironment(context, channel)
+
+        val result = env.launchPackageResult("com.tencent.mm")
+        assertFalse(result.success)
+        assertTrue(result.humanDetail.contains("没找到"))
+    }
+
     @Test
     fun reconnectFailureSpeaksHumanChineseOnly() = runBlocking {
         val channel = FakeWeChatChannel()
@@ -195,7 +227,9 @@ class Round16WeChatChainTest {
         channel.dropped = true
         val reason = env.ensureChannelReady()
         assertTrue(reason != null)
-        assertTrue(reason!!.contains("无线调试"))
+        // 第17轮④：操作文案不说机制名，只说连接断了 + 点继续重试。
+        assertFalse(reason!!.contains("无线调试"))
+        assertTrue(reason.contains("连接"))
         assertTrue(reason.contains("继续"))
         assertFalse(reason.contains("status="))
         assertFalse(reason.contains("Prepare failed"))
