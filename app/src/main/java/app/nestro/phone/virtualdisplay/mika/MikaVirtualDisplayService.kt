@@ -278,8 +278,10 @@ internal class MikaVirtualDisplayService(
                 context.packageManager.getPackageUid(packageName, 0)
             }.getOrNull() ?: return@synchronized START_NOT_FOUND
             if (ownerUid != allowedUid) return@synchronized START_ERROR
+            // 第18轮照 Mika startOwnPage：每次从头开一页，旧页连同任务清掉，
+            // 新的一定落在这块虚拟屏最上面出真帧（旧版 singleInstance 旧任务不迁屏）。
             val intent = Intent().setClassName(packageName, className)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             launch(displayId, intent)
         }
 
@@ -416,6 +418,9 @@ internal class MikaVirtualDisplayService(
 
     private fun launch(displayId: Int, intent: Intent): Int = try {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // 第18轮照 Mika launchOptions：启动前先唤醒这块屏所在的组，
+        // 不然 App 落在睡着的屏上，启动了也不合成画面、点不动。
+        runCatching { pokeDisplay(displayId) }
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle()
         val result = try {
             val start = taskManager.javaClass.methods.first { it.name == "startActivityAsUser" && it.parameterTypes.size == 12 }
@@ -425,24 +430,33 @@ internal class MikaVirtualDisplayService(
             ) as Int
         } catch (t: Throwable) {
             Log.w(TAG, "startActivityAsUser unavailable; falling back to am start", t)
-            // Preserve implicit intents in the shell fallback. A VIEW intent often has no
-            // explicit component; requiring one here made URL launches fail on devices where
-            // the hidden startActivityAsUser overload is unavailable.
+            -1
+        }
+        if (result >= 0) {
+            START_OK
+        } else {
+            // 第18轮：负结果码（被拒，如非导出页）也要记日志并退 am start 兜底；
+            // 旧版只在抛异常时兜底，被拒就静默无帧，小窗永远等画面。
+            Log.w(TAG, "startActivityAsUser -> $result on display $displayId; falling back to am start")
             val command = buildList {
                 add("am"); add("start"); add("--display"); add(displayId.toString())
+                if (intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0) add("--activity-clear-task")
                 intent.action?.let { add("-a"); add(it) }
                 intent.data?.let { add("-d"); add(it.toString()) }
                 intent.`package`?.let { add("-p"); add(it) }
                 intent.component?.let { add("-n"); add(it.flattenToShortString()) }
             }
-            if (command.size <= 4) return START_NOT_FOUND
-            val process = ProcessBuilder(command).redirectErrorStream(true).start()
-            val result = MikaProcessRunner.runBounded(process)
-            if (result.exitCode == 0) return START_OK
-            Log.w(TAG, "am start fallback failed (exit=${result.exitCode}): " + result.output.take(500))
-            return START_ERROR
+            if (command.size <= 4) {
+                START_NOT_FOUND
+            } else {
+                val process = ProcessBuilder(command).redirectErrorStream(true).start()
+                val fallback = MikaProcessRunner.runBounded(process)
+                if (fallback.exitCode == 0) START_OK else {
+                    Log.w(TAG, "am start fallback failed (exit=${fallback.exitCode}): " + fallback.output.take(500))
+                    START_ERROR
+                }
+            }
         }
-        if (result >= 0) START_OK else START_ERROR
     } catch (t: Throwable) {
         Log.w(TAG, "Unable to launch app on isolated display", t)
         START_ERROR

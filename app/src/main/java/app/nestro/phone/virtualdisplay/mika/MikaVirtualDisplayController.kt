@@ -503,20 +503,25 @@ class MikaVirtualDisplayController(context: Context) {
             is ControllerConnectResult.Connected -> result.session
             is ControllerConnectResult.Failed -> return null
         }
-        // 第17轮①首帧门：等首帧 → 无帧关会话重建一次 → 再等；
-        // 两次都无帧返回 null 不放行（旧版第二次结果被忽略，无画面也放行），
-        // 执行器据此暂停说人话「画面没出来，点继续重试」，小窗给重连出路。
-        return MikaFirstFrameGate.awaitOrRebuild(
+        // 第18轮照 Mika 出帧路：Mika 没有首帧门挡在开 App 之前——任务第一次
+        // 打开 App 时建屏，帧随目标 App 来。旧门等占位帧 8s×2、无帧整任务暂停，
+        // 占位一旦没起来，目标 App 永远开不起来，小窗永远等画面。
+        // 新路：占位短等 3s → 无帧重建一次再短等 → 仍无帧也放行开目标 App，
+        // 真帧断言挪到 launchApp 之后（环境层限时等帧+读屏双判）。
+        var rebuiltSession: Session? = null
+        val gated = MikaFirstFrameGate.awaitOrRebuild(
             first = session,
             hasFrame = { candidate ->
                 if (candidate.frames.value == null) candidate.launchPlaceholder()
-                awaitFirstFrame(candidate)
+                awaitFirstFrame(candidate, PLACEHOLDER_FRAME_TIMEOUT_MS)
             },
             rebuild = {
                 runCatching { session.close() }
-                ensureSessionAndActivate()
+                ensureSessionAndActivate().also { rebuiltSession = it }
             },
         )
+        // 两次都无帧也放行最新会话开目标 App；重建本身失败才返回 null 说人话。
+        return gated ?: rebuiltSession
     }
 
     /** 等虚拟屏首帧到达（真画面而非等待占位）；超时返回 false，由调用方重建会话。 */
@@ -565,16 +570,27 @@ class MikaVirtualDisplayController(context: Context) {
             if (topTaskId >= 0 && shell.packageOfTask(topTaskId) != app.packageName) {
                 return@runCatching false
             }
-            shell.startComponent(
+            val code = shell.startComponent(
                 displayId,
                 app.packageName,
                 VirtualDisplayPlaceholderActivity.CLASS_NAME,
-            ) == MikaLaunchCode.OK
+            )
+            // 第18轮：占位启动结果记日志，不再静默吞（旧版失败无声、小窗永远等画面）。
+            android.util.Log.i(
+                "NestroVirtualDisplay",
+                "launchPlaceholder display=$displayId code=$code",
+            )
+            code == MikaLaunchCode.OK
+        }.onFailure {
+            android.util.Log.w("NestroVirtualDisplay", "launchPlaceholder failed", it)
         }.getOrDefault(false)
 
         override suspend fun launchAppCode(packageName: String): Int = withContext(Dispatchers.IO) {
             shell.startApp(displayId, packageName)
         }
+
+        override suspend fun awaitFrame(timeoutMs: Long): Boolean =
+            awaitFirstFrame(this, timeoutMs)
 
         override suspend fun openUrl(rawUrl: String): Boolean = withContext(Dispatchers.IO) {
             val uri = Uri.parse(rawUrl)
@@ -711,5 +727,8 @@ class MikaVirtualDisplayController(context: Context) {
     companion object {
         /** 第16轮：虚拟屏首帧等待上限；超时重建会话一次，小窗侧同步给出重连出路。 */
         const val FIRST_FRAME_TIMEOUT_MS = 8_000L
+
+        /** 第18轮：占位页短等上限；等不到不堵任务，放行开目标 App 出帧。 */
+        const val PLACEHOLDER_FRAME_TIMEOUT_MS = 3_000L
     }
 }

@@ -57,4 +57,10 @@ interface MikaScreenChannel {
 
     /** 最新一帧虚拟屏画面的 PNG 字节；无帧时为 null。 */
     fun latestFrameBytes(): ByteArray?
+
+    /**
+     * 第18轮：限时等一帧真画面（开目标 App 后断言出帧，照 Mika 帧随 App 来）。
+     * 假实现默认 true；真实现轮询 frames。
+     */
+    suspend fun awaitFrame(timeoutMs: Long): Boolean = true
 }

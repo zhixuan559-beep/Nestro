@@ -38,6 +38,34 @@ fun isVirtualFrameStale(
     thresholdMs: Long = VIRTUAL_FRAME_STALE_THRESHOLD_MS,
 ): Boolean = lastFrameAtMillis > 0 && nowMillis - lastFrameAtMillis > thresholdMs
 
+/** 纯函数：整帧字节数（带行填充的宽 × 高 × 4）。 */
+fun stridedFrameBytes(strideWidth: Int, height: Int): Int = strideWidth * height * 4
+
+/**
+ * 第18轮照 Mika copyStridedFrame：ImageReader 最后一行可能不带填充，
+ * 缓冲比整帧短时先垫等长缓冲再拷进位图，返回可复用的垫缓冲。
+ */
+fun copyStridedFrame(
+    bitmap: Bitmap,
+    source: java.nio.ByteBuffer,
+    scratch: java.nio.ByteBuffer?,
+): java.nio.ByteBuffer? {
+    val needed = stridedFrameBytes(bitmap.width, bitmap.height)
+    val available = source.remaining()
+    if (available >= needed) {
+        bitmap.copyPixelsFromBuffer(source)
+        return scratch
+    }
+    val padded = if (scratch != null && scratch.capacity() >= needed) scratch
+        else java.nio.ByteBuffer.allocateDirect(needed)
+    padded.clear()
+    padded.put(source)
+    padded.position(0)
+    padded.limit(needed)
+    bitmap.copyPixelsFromBuffer(padded)
+    return padded
+}
+
 /** Dedicated virtual-screen frame receiver. Frames are capped at 10fps. */
 class MikaAgentDisplay(
     private val shell: MikaVirtualDisplayShell,
@@ -63,6 +91,7 @@ class MikaAgentDisplay(
 
     private val frameLock = Any()
     private var fullFrame: Bitmap? = null
+    private var scratch: java.nio.ByteBuffer? = null
     // Compose may still be drawing the previous StateFlow value after a new frame arrives.
     // Retire preview bitmaps briefly, then recycle them instead of leaking 10 new bitmaps/sec.
     private var previewFrame: Bitmap? = null
@@ -167,7 +196,9 @@ class MikaAgentDisplay(
                     bmp = Bitmap.createBitmap(strideWidth, bufferHeight, Bitmap.Config.ARGB_8888)
                     fullFrame = bmp
                 }
-                bmp!!.copyPixelsFromBuffer(plane.buffer.rewind())
+                // 第18轮照 Mika copyStridedFrame：最后一行可能不带填充，缓冲比整帧短，
+                // 直拷会抛异常打死帧线程；先垫等长缓冲再拷。
+                scratch = copyStridedFrame(bmp!!, plane.buffer, scratch)
                 hasFrame = true
                 frameTimestampNanos = image.timestamp
                 lastFrameReceivedAtMillis = SystemClock.uptimeMillis()
@@ -189,6 +220,9 @@ class MikaAgentDisplay(
                     }, PREVIEW_RETIRE_DELAY_MS)
                 }
             }
+        } catch (t: Throwable) {
+            // 第18轮：单帧处理失败只丢这一帧、记日志，绝不打死帧线程让小窗永远等画面。
+            Log.w(TAG, "processLatest failed: ${t.javaClass.simpleName}", t)
         } finally {
             image.close()
         }

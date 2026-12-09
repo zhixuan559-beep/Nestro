@@ -75,8 +75,10 @@ class MikaPhoneAgentExecutionEnvironment(
         val recovered = reconnectChannel?.invoke(channel)
             ?: return "连接断了，自动重连没成功。点继续重试。"
         channel = recovered
-        return if (runBlocking(Dispatchers.IO) { channel.dumpHierarchyXml() } != null) null
-        else "已重连，但画面还是没出来。点继续重试。"
+        // 第18轮照 Mika：空屏 dump 读不到不等于通道坏——帧和层级都随目标 App 来。
+        // 重连成功就放行开 App，真帧断言在 launchPackageResult 开 App 后做；
+        // 旧版在这里暂停整任务，App 永远开不起来、小窗永远等画面。
+        return null
     }
 
     private fun dumpNodes(): List<MikaShellScreenReader.Node>? {
@@ -283,8 +285,24 @@ class MikaPhoneAgentExecutionEnvironment(
             )
         }
         val code = runBlocking(Dispatchers.IO) { channel.launchAppCode(packageName) }
+        if (code != MikaLaunchCode.OK) {
+            return PhoneAgentExecutionEnvironment.LaunchResult(
+                success = false,
+                humanDetail = MikaLaunchCode.humanMessage(code, appLabel(packageName)),
+            )
+        }
+        // 第18轮真帧断言段：开 App 后限时 5s 等真帧；无帧且层级也读不到，
+        // 明确报哪一段断了（帧没产生/没回传），给重试出路，不无限等画面。
+        // 无帧但层级可读则放行（预览降级不堵任务）。
+        val framed = runBlocking(Dispatchers.IO) { channel.awaitFrame(FRAME_AFTER_LAUNCH_TIMEOUT_MS) }
+        if (!framed && dumpNodes() == null) {
+            return PhoneAgentExecutionEnvironment.LaunchResult(
+                success = false,
+                humanDetail = "${appLabel(packageName)}打开了，但画面没出来，点继续重试",
+            )
+        }
         return PhoneAgentExecutionEnvironment.LaunchResult(
-            success = code == MikaLaunchCode.OK,
+            success = true,
             humanDetail = MikaLaunchCode.humanMessage(code, appLabel(packageName)),
         )
     }
@@ -390,6 +408,11 @@ class MikaPhoneAgentExecutionEnvironment(
         val moved = channel.moveTaskBack(taskIdOnDisplay)
         if (moved) prefs.edit().remove(handoffKey(taskId)).commit()
         moved
+    }
+
+    private companion object {
+        /** 第18轮：开目标 App 后等真帧上限，超时走层级双判。 */
+        const val FRAME_AFTER_LAUNCH_TIMEOUT_MS = 5_000L
     }
 
     private fun redact(value: String): String = PhoneAgentRiskPolicy.redactSensitiveText(value)
