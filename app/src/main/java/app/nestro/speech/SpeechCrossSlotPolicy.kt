@@ -28,21 +28,25 @@ object SpeechCrossSlotPolicy {
             baseUrl = targetPreset.baseUrl,
             apiKey = source.apiKey,
             model = "",
-            voice = targetPreset.effectiveVoice(null),
+            // 第18轮：带源槽已选音色（目标清单内才带），旧版恒取预置默认，
+            // 用户选的音色在跨槽推导时被丢掉，朗读就不是设置的声音。
+            voice = targetPreset.effectiveVoice(source.voice),
             inputModel = targetPreset.model,
             outputModel = targetPreset.model,
             presetId = targetPreset.id
         )
     }
 
-    // 优先级：当前槽 > 旧槽 > 从另一槽派生
+    // 优先级：当前槽 > 从另一槽派生 > 旧槽
+    // 第18轮：旧单份配置排最后——它会盖住跨槽推导的当前厂家（如 DeepSeek），
+    // 朗读就用了旧配置的模型/音色，不是用户现在设置的声音。
     fun resolve(
         kind: SpeechPresetKind,
         slot: SpeechProviderConfig?,
         legacy: SpeechProviderConfig?,
         otherSlot: SpeechProviderConfig?
     ): SpeechProviderConfig? {
-        return slot ?: legacy ?: derive(otherSlot, kind)
+        return slot ?: derive(otherSlot, kind) ?: legacy
     }
 
     // 取厂家前缀：去掉 -asr / -tts 后缀

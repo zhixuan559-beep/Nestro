@@ -206,9 +206,14 @@ class TurnVoiceCallController(
                         history.removeAt(0)
                     }
                 }
-                val audio = outputProvider.synthesize(reply, ttsConfig)
-                if (running.get() && !closed.get()) {
-                    playSynthesizedAudio(audio)
+                // 第18轮：回话分句合成播放，首句先出声，不等整段合成完
+                // （旧版整段 synthesize 慢/失败就整通没回话）。
+                for (chunk in ReadAloudChunker.chunk(reply)) {
+                    if (!running.get() || closed.get()) break
+                    val audio = outputProvider.synthesize(chunk, ttsConfig)
+                    if (running.get() && !closed.get()) {
+                        playSynthesizedAudio(audio)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
