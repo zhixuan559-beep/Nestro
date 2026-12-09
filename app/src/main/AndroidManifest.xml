@@ -65,12 +65,16 @@
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="specialUse|mediaProcessing" tools:node="merge">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated phone automation task" />
         </service>
-        <!-- 第17轮：虚拟屏占位页，建会话后由助手在虚拟屏启动出真帧；不导出、不进最近任务。 -->
+        <!-- 第18轮照 Mika 自家页：占位页只对持有 INTERACT_ACROSS_USERS_FULL 的调用方开放
+             （shell 助手有，普通 App 没有），助手才能把它开到虚拟屏出真帧；
+             旧版 exported=false+singleInstance，启动被拒/旧任务不迁屏都静默无帧。 -->
         <activity
             android:name=".phone.virtualdisplay.mika.VirtualDisplayPlaceholderActivity"
-            android:exported="false"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"
             android:excludeFromRecents="true"
-            android:launchMode="singleInstance"
+            android:launchMode="standard"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity
             android:name=".MainActivity"
