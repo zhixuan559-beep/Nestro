@@ -2742,6 +2742,8 @@ fun NestroApp(initialPage: String = "home") {
                         helperConnected = phoneAgentHelperConnected,
                         environmentActive = activePhoneEnvironment != null,
                         paired = phoneAgentPaired,
+                        // 第17轮④：操作中横幅一律隐藏，不播报连接状态。
+                        operating = operatingTaskIds.isNotEmpty(),
                     )
                     if (phoneAgentBannerState != PhoneAgentBannerState.HIDDEN) {
                         val bannerTitle = when (phoneAgentBannerState) {

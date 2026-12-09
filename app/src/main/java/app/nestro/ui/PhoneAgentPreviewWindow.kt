@@ -232,7 +232,7 @@ internal fun PhoneAgentPreviewWindow(
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
-                                "虚拟屏画面没出来，多半是无线调试断了",
+                                "画面没出来，连接可能断了",
                                 color = Muted,
                                 style = NestroTypeScale.groupLabel
                             )
@@ -242,7 +242,7 @@ internal fun PhoneAgentPreviewWindow(
                                 }
                             } else {
                                 Text(
-                                    "请确认无线调试已开启",
+                                    "点继续重试",
                                     color = Muted,
                                     style = NestroTypeScale.groupLabel
                                 )
