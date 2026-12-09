@@ -249,10 +249,12 @@ class SelfExperienceWalkthroughTest {
         // 合并节点的 OnClick，绕开命中测试；节点若真无 OnClick 会当场抛错，不静默。
         composeRule.onNodeWithText("语音模型", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         waitForText("语音识别")
-        composeRule.onNodeWithText("语音识别", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("语音合成", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("OpenAI", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("AssemblyAI", substring = false).assertIsDisplayed()
+        // #2279：语音分类页内容可滚，「语音合成」等行可能停在折叠线下，
+        // 不滚动直接 assertIsDisplayed 会抖动失败。先滚到可见再断言，检查不削弱。
+        composeRule.onNodeWithText("语音识别", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("语音合成", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("OpenAI", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("AssemblyAI", substring = false).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("OpenAI", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         // #1923 教训：直接等「API Key」显示 30 秒超时——分不清没跳页还是标签在折叠线下。
         // 两步等：先等节点进树（跳页成功），再滚到可见（语音/视频 Key 页标签在可滚列里）。
@@ -266,8 +268,8 @@ class SelfExperienceWalkthroughTest {
         waitForText("视频模型")
         composeRule.onNodeWithText("视频模型", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         waitForText("火山引擎 Ark · 即梦 Seedance")
-        composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance", substring = false).assertIsDisplayed()
-        composeRule.onNodeWithText("阿里云百炼 · 万相", substring = false).assertIsDisplayed()
+        composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance", substring = false).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("阿里云百炼 · 万相", substring = false).performScrollTo().assertIsDisplayed()
         // #1929 同语音行：performClick 静默失效，改走 performSemanticsAction（见上文注释）。
         composeRule.onNodeWithText("火山引擎 Ark · 即梦 Seedance", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         waitForTextInView("API Key")
