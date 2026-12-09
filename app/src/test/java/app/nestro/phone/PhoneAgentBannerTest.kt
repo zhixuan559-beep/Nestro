@@ -46,6 +46,27 @@ class PhoneAgentBannerTest {
         )
     }
 
+    /** 第17轮④：操作中横幅恒隐藏——断连/重连/环境缺失都不播报。 */
+    @Test
+    fun operatingAlwaysHidesBanner() {
+        for (helperConnected in listOf(true, false)) {
+            for (environmentActive in listOf(true, false)) {
+                for (paired in listOf(true, false)) {
+                    assertEquals(
+                        PhoneAgentBannerState.HIDDEN,
+                        resolvePhoneAgentBanner(
+                            page = "chat",
+                            helperConnected = helperConnected,
+                            environmentActive = environmentActive,
+                            paired = paired,
+                            operating = true,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     @Test
     fun pairedButHelperDisconnectedShowsPairedDisconnectedInsteadOfMissingPairing() {
         assertEquals(

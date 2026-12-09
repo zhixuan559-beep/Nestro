@@ -21,7 +21,7 @@ class Round16RecoveryPolicyTest {
     fun pauseMessageContent() {
         val m = PhoneAgentRecoveryPolicy.pauseMessage(2, 5, "点击确认")
         assertTrue(m.contains("3/5"))
-        assertTrue(m.contains("无线调试"))
+        assertFalse(m.contains("无线调试"))
         assertTrue(m.contains("继续"))
         assertFalse(m.contains("status="))
     }
