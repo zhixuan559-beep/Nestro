@@ -313,13 +313,15 @@ internal class MikaVirtualDisplayService(
             val roots = mutableListOf<AccessibilityNodeInfo>()
             try {
                 for (i in 0 until windowsByDisplay.size()) {
+                    // SparseArray 的键就是 displayId；不用 window.displayId（API 30，minSdk 26 会 lint 红）。
+                    val windowDisplayId = windowsByDisplay.keyAt(i)
                     val windows = windowsByDisplay.valueAt(i) as? List<*> ?: continue
                     for (item in windows) {
                         val window = item as? AccessibilityWindowInfo ?: continue
                         val root = runCatching { window.root }.getOrNull()
                         if (root != null) roots += root
                         snapshots += MikaWindowSnapshot(
-                            displayId = window.displayId,
+                            displayId = windowDisplayId,
                             root = root?.let { snapshotNode(it, depth = 0, budget = intArrayOf(MAX_HIERARCHY_NODES)) },
                         )
                     }
