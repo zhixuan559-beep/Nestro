@@ -65,6 +65,13 @@
         <service android:name="androidx.work.impl.foreground.SystemForegroundService" android:foregroundServiceType="specialUse|mediaProcessing" tools:node="merge">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User-initiated phone automation task" />
         </service>
+        <!-- 第17轮：虚拟屏占位页，建会话后由助手在虚拟屏启动出真帧；不导出、不进最近任务。 -->
+        <activity
+            android:name=".phone.virtualdisplay.mika.VirtualDisplayPlaceholderActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"
