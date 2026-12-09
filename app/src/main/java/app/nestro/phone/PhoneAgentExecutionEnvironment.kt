@@ -24,6 +24,17 @@ interface PhoneAgentExecutionEnvironment {
     fun scroll(direction: String): Boolean
     fun openUrl(rawUrl: String): Boolean
     fun launchPackage(packageName: String): Boolean
+
+    /**
+     * 第17轮③：带人话原因的启动结果。失败时 humanDetail 是给用户看的
+     * 下一步（如「微信正在你手机主屏上开着，先切走或关掉它，再点继续」），
+     * 执行器原样透传，不再只报「目标未匹配或动作未成功」。
+     */
+    fun launchPackageResult(packageName: String): LaunchResult =
+        if (launchPackage(packageName)) LaunchResult(success = true)
+        else LaunchResult(success = false, humanDetail = "这个应用没打开成功，点继续重试")
+
+    data class LaunchResult(val success: Boolean, val humanDetail: String = "")
     fun pressBack(): Boolean
     fun verifyVisibleText(expected: String): Boolean
     fun activePackageName(): String?

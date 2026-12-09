@@ -55,7 +55,7 @@ object PhoneAgentAgent {
             return Result(PhoneAgentExecutor.Outcome.CANCELLED, "任务已取消")
         }
         val service = PhoneAgentExecutionEnvironmentProvider.active
-            ?: return pause(dao, taskId, "无线调试助手尚未连接，请先在手机控制页完成配对", taskContext)
+            ?: return pause(dao, taskId, "助手还没连上，请先在手机控制页完成配对", taskContext)
         if (!service.hasValidGrant()) return pause(dao, taskId, "没有有效的任务授权", taskContext)
         if (afterUserHandoff && !service.resumeAfterUserHandoff(taskId)) {
             return pause(dao, taskId, "无法将用户接管的应用任务恢复到隔离执行屏，请检查虚拟屏状态后重试。", taskContext)

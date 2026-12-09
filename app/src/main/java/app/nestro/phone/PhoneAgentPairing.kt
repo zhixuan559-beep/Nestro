@@ -25,13 +25,19 @@ enum class PhoneAgentBannerState {
     MISSING_ENVIRONMENT,
 }
 
-/** 首页横幅判定（纯函数）：在首页或聊天页时，配对与环境缺任一项就显示；配对优先。 */
+/**
+ * 首页横幅判定（纯函数）：在首页或聊天页时，配对与环境缺任一项就显示；配对优先。
+ * 第17轮④：操作中（operating=true）一律隐藏——用的时候不播报连接状态，
+ * 重连进行中也不弹；状态只在手机控制/设置页看，异常真断由任务暂停文案说话。
+ */
 fun resolvePhoneAgentBanner(
     page: String,
     helperConnected: Boolean,
     environmentActive: Boolean,
     paired: Boolean = false,
+    operating: Boolean = false,
 ): PhoneAgentBannerState {
+    if (operating) return PhoneAgentBannerState.HIDDEN
     if (page != "home" && page != "chat") return PhoneAgentBannerState.HIDDEN
     if (!helperConnected) {
         return if (paired) PhoneAgentBannerState.PAIRED_DISCONNECTED else PhoneAgentBannerState.MISSING_PAIRING

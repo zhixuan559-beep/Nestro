@@ -97,12 +97,12 @@ object PhoneAgentExecutor {
             return ExecutionResult(Outcome.CANCELLED, 0, emptyList(), "任务已取消")
         }
         val agentStates = RoomAgentTaskStateStore(dao)
-        // 第16轮操作整链：环境脱落（无线调试断开）先自动重连再派活，不直接卡死；
+        // 第16轮操作整链：环境脱落（连接断开）先自动重连再派活，不直接卡死；
         // 重连仍失败才暂停说人话，点继续可重试。
         val service = PhoneAgentExecutionEnvironmentProvider.active
             ?: PhoneAgentExecutionEnvironmentProvider.recoverer?.invoke()
         if (service == null) {
-            val reason = "无线调试还没连上，自动重连没成功。请确认无线调试已开启，然后点击继续重试。"
+            val reason = "连接还没恢复，自动重连没成功。点继续重试。"
             PhoneAgentTaskStore.updateProgress(dao, taskId, PhoneAgentTaskStore.STATUS_PAUSED, task.currentStep)
             taskContext.pause(reason)
             return ExecutionResult(Outcome.PAUSED, 0, emptyList(), reason)
@@ -221,9 +221,11 @@ object PhoneAgentExecutor {
                                 is Action.LaunchApp -> {
                                     val beforePackage = service.activePackageName()
                                     val beforeText = service.captureVisibleText()
-                                    val launched = service.launchPackage(executingAction.packageName)
+                                    // 第17轮③：启动失败原因透传人话（如微信在主屏开着先切走）。
+                                    val launch = service.launchPackageResult(executingAction.packageName)
+                                    if (!launch.success) actionOutput = launch.humanDetail
                                     delay(1000)
-                                    launched && (service.activePackageName() != beforePackage || service.screenTextChanged(beforeText))
+                                    launch.success && (service.activePackageName() != beforePackage || service.screenTextChanged(beforeText))
                                 }
                                 is Action.DownloadAsset -> {
                                     val imported = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -271,8 +273,9 @@ object PhoneAgentExecutor {
                         val success = attempt.getOrDefault(false)
                         // 第16轮：失败详情只说中文人话，英文异常原文永不直出到对话。
                         val detail = if (failure != null) {
-                            PhoneAgentRecoveryPolicy.humanDetail(failure.message, "这一步没执行成功，请确认无线调试仍开启后重试")
-                        } else if (success) actionOutput.ifBlank { "动作已执行并核验" } else "目标未匹配或动作未成功"
+                            PhoneAgentRecoveryPolicy.humanDetail(failure.message, "这一步没执行成功，点继续重试")
+                        } else if (success) actionOutput.ifBlank { "动作已执行并核验" }
+                        else actionOutput.ifBlank { "目标未匹配或动作未成功" }
                         AgentToolResult(success = success, output = detail, error = if (success) "" else detail)
                     }
             val toolLease = AgentToolLeaseRegistry.open(taskId, catalog, setOf(toolId))

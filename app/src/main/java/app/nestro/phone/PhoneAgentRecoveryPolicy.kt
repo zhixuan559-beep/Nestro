@@ -15,7 +15,7 @@ object PhoneAgentRecoveryPolicy {
         val step = stepIndex + 1
         val label = actionLabel.trim().ifEmpty { "当前操作" }
         return "第 $step/$totalSteps 步（$label）时读不到虚拟屏界面，" +
-            "已自动重连仍未恢复。请确认无线调试已开启，然后点击继续重试。"
+            "已自动重连仍未恢复。点继续重试。"
     }
 
     // 中文原样，英文/空回退
